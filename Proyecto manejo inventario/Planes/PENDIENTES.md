@@ -3,7 +3,7 @@
 > **Único archivo de pendientes del proyecto.** De arriba abajo = prioridad.
 > Lo hecho y los detalles largos salieron del repo el 08/11/2026: viven en
 > `../BalbuTechApp-fuera-del-repo/` (ver su `LEEME.md`).
-> Actualizado: 19/11/2026.
+> Actualizado: 21/11/2026.
 
 ---
 
@@ -14,12 +14,14 @@
 Todo se prueba **primero en `BALBU_TECH_TEST`**, con la matriz de permisos
 aplicada (la crea `36`; el resto son los módulos de soporte; hoy son **63
 permisos**). La viva está al día y la base local de casa (3306) también, con
-backups en `backups/`. **La batería son 30 tests, no 12** (ver P2).
+backups en `backups/`. **La batería son 32 scripts: 31 tests + el estático de
+cobertura** (ver P2).
 
 **Automático (ya corre, solo hay que ejecutarlo):**
 
 | Comando | Cubre | Esperado |
 |---|---|---|
+| `bash db/run-all-tests.sh` | **todo de una**: build, `check-app-sps` y los 32 scripts. Se niega a correr contra la viva. `--dry-run` muestra el plan; `--only <texto>` filtra; `--log-dir <dir>` guarda la salida de cada test | 32/32 en verde |
 | `bash build.sh` | compila | OK |
 | `DB_NAME=BALBU_TECH_TEST bash db/check-app-sps.sh` | SPs que usa la app | 139/0 |
 | `BALBU_ALLOW_DEV_LOGIN=1 BALBU_PASS=... DB_NAME=BALBU_TECH_TEST bash db/test-menus-por-rol.sh` | menú principal + submenús de Usuarios, Empleados, Clientes, Proveedores, Categorías, Marcas, Métodos de pago, Asistencia, Productos, Ventas, Garantías, Compras, Caja e Inventario | todos OK |
@@ -28,7 +30,8 @@ backups en `backups/`. **La batería son 30 tests, no 12** (ver P2).
 | `DB_NAME=BALBU_TECH_TEST bash db/test-garantias.sh` | módulo 63: registro automático, autor, fechas y cierre | 11/0 + 3 errores esperados |
 | `BALBU_ALLOW_DEV_LOGIN=1 BALBU_USER=... BALBU_PASS=... DB_NAME=BALBU_TECH_TEST bash db/test-ventas-ver-iva.sh` | «Ver venta con IVA» paginado: contrato de los SP, fallback de página y la pantalla sin volcar facturas | todos OK |
 | `BALBU_ALLOW_DEV_LOGIN=1 BALBU_USER=... BALBU_PASS=... DB_NAME=BALBU_TECH_TEST bash db/test-cobrar-plazo.sh` | plazo de cobro de 48 h: vigencia de los SP, borradores vacíos y el aviso en rojo de la pantalla | todos OK |
-| `DB_NAME=BALBU_TECH_TEST DB_ADMIN_USER=root DB_ADMIN_PASSWORD=<clave-root> bash db/test-compras.sh` | flujo de compras: alta y lineas, la linea cuadra al centavo con la factura, BRUTO y vistas, pagos y estados, devolucion que baja el TOTAL, stock y los tres frenos | 32/32 |
+| `DB_NAME=BALBU_TECH_TEST DB_ADMIN_USER=root DB_ADMIN_PASSWORD=<clave-root> bash db/test-compras.sh` | flujo de compras: alta y lineas, la linea cuadra al centavo con la factura, BRUTO y vistas, pagos y estados, devolucion que baja el TOTAL, stock y los tres frenos; y las 4 acciones de la pantalla (anular pago, nota de credito, modificar y quitar linea) | 41/41 |
+| `BALBU_ALLOW_DEV_LOGIN=1 BALBU_PASS=... DB_NAME=BALBU_TECH_TEST bash db/test-compras-acciones.sh` | pantalla de Compras: las 4 opciones nuevas aparecen y el submenu queda en 12 | OK |
 | `DB_NAME=BALBU_TECH_TEST DB_ADMIN_USER=root DB_ADMIN_PASSWORD=<clave-root> bash db/test-historial-garantias-venta.sh` | historial de venta (incluido el paginado nuevo) y ventas garantizables | OK |
 | `BALBU_ALLOW_DEV_LOGIN=1 BALBU_USER=... BALBU_PASS=... DB_NAME=BALBU_TECH_TEST bash db/test-borradores-barrido.sh` | barrido de borradores vacíos al entrar: cancela el viejo y **no** toca el vacío reciente ni la venta con líneas | todos OK |
 | `BALBU_ALLOW_DEV_LOGIN=1 BALBU_USER=... BALBU_PASS=... DB_NAME=BALBU_TECH_TEST bash db/test-cierre-atomico.sh` | cierre atómico: si falla la segunda línea, la primera —ya insertada y con stock descontado— se revierte; y el camino feliz sigue igual | todos OK |
@@ -42,6 +45,9 @@ backups en `backups/`. **La batería son 30 tests, no 12** (ver P2).
 | `DB_NAME=BALBU_TECH_TEST bash db/test-login-eof.sh` | login con entrada agotada (no gira ni ensucia `LOG_ACCESOS`) | OK |
 | `bash db/aplicar-grants.sh BALBU_TECH_TEST` (dentro del contenedor) o `set -a; . ./.env; set +a; DB_HOST=127.0.0.1 bash db/aplicar-grants.sh BALBU_TECH_TEST` (desde el host) | privilegios mínimos de `balbu_app` (solo `EXECUTE` + lecturas necesarias). **Idempotente**: se puede correr las veces que haga falta | OK |
 
+**Corrida completa del 21/11/2026:** `bash db/run-all-tests.sh` → build OK,
+`check-app-sps` OK y **32/32 tests en verde** (logs en `/tmp/balbu-bateria.*`).
+
 **Manual, por área:**
 
 > **El test `db/test-menus-por-rol.sh` ya verifica los CONTEOS de opciones** de
@@ -53,90 +59,165 @@ backups en `backups/`. **La batería son 30 tests, no 12** (ver P2).
 
 #### 1.1 Sesión y menú principal
 
-- [ ] ADMIN entra y ve **19** opciones.
-- [ ] GERENTE ve **15** y **no** aparecen Roles ni Usuarios.
-- [ ] SUBGERENTE ve **15**, con Empleados (solo 3: buscar, listar, volver) y Asistencia (7, con Justificar).
-- [ ] RRHH ve **5**; VENDEDOR **9**; ALMACEN **10**; CONTABILIDAD **5**.
-- [ ] Usuario con `ESTADO = INACTIVO` **no** puede entrar (el login lo rechaza y deja `LOG_ACCESOS` con `INACTIVO`). Desde el módulo 64 `FN_TIENE_PERMISO` también devuelve 0 para esa cuenta.
-- [ ] **Bloqueo por fuerza bruta (módulo 64):** cinco fallos del mismo usuario dentro de 15 minutos cierran el acceso con el aviso `Cuenta bloqueada por intentos fallidos`. Cerrar y reabrir la app **no** reinicia el contador. Un intento bloqueado **no** agrega filas en `LOG_ACCESOS` (si agregara, la ventana se correría sola y el bloqueo no vencería nunca). Pasados los 15 minutos, la clave correcta vuelve a entrar.
-- [ ] **Cambio en caliente:** con una sesión de VENDEDOR abierta, quitarle desde ADMIN los tres permisos que le quedan de Clientes (`CLIENTES_CREAR`, `CLIENTES_EDITAR`, `CLIENTES_ESTADO`) y volver al menú principal. Clientes desaparece **sin re-login** (el menú consulta `FN_TIENE_PERMISO` en cada vuelta).
-- [ ] Al reingresar después de quitar los permisos, la opción sigue ausente.
+- [x] ADMIN entra y ve **19** opciones.
+- [x] GERENTE ve **15** y **no** aparecen Roles ni Usuarios.
+- [x] SUBGERENTE ve **15**, con Empleados (solo 3: buscar, listar, volver) y Asistencia (7, con Justificar).
+- [x] RRHH ve **5**; VENDEDOR **9**; ALMACEN **10**; CONTABILIDAD **5**.
+- [x] Usuario con `ESTADO = INACTIVO` **no** puede entrar (el login lo rechaza y deja `LOG_ACCESOS` con `INACTIVO`). Desde el módulo 64 `FN_TIENE_PERMISO` también devuelve 0 para esa cuenta.
+- [x] **Bloqueo por fuerza bruta (módulo 64):** cinco fallos del mismo usuario dentro de 15 minutos cierran el acceso con el aviso `Cuenta bloqueada por intentos fallidos`. Cerrar y reabrir la app **no** reinicia el contador. Un intento bloqueado **no** agrega filas en `LOG_ACCESOS` (si agregara, la ventana se correría sola y el bloqueo no vencería nunca). Pasados los 15 minutos, la clave correcta vuelve a entrar.
+- [x] **Cambio en caliente:** con una sesión de VENDEDOR abierta, quitarle desde ADMIN los tres permisos que le quedan de Clientes (`CLIENTES_CREAR`, `CLIENTES_EDITAR`, `CLIENTES_ESTADO`) y volver al menú principal. Clientes desaparece **sin re-login** (el menú consulta `FN_TIENE_PERMISO` en cada vuelta).
+- [x] Al reingresar después de quitar los permisos, la opción sigue ausente.
+
+> Verificado el 21/11/2026. El bloqueo y los conteos de menú también los cubre
+> `db/test-menus-por-rol.sh` / `db/test-lockout.sh`; el INACTIVO y el cambio en
+> caliente se probaron a mano contra `BALBU_TECH_TEST`.
 
 #### 1.2 Usuarios (solo ADMIN)
 
-- [ ] Crear usuario con rol VENDEDOR y clave; entrar con él.
-- [ ] Editar el nombre y el rol; verificar que el menú cambie en el siguiente ingreso.
-- [ ] Desactivar la cuenta; el login falla con el aviso correspondiente.
-- [ ] Reactivar; el login vuelve a funcionar.
-- [ ] Cambiar la clave; la vieja deja de servir y la nueva entra.
-- [ ] GERENTE **no** ve el módulo Usuarios.
+- [x] Crear usuario con rol VENDEDOR y clave; entrar con él.
+- [x] Editar el nombre y el rol; verificar que el menú cambie en el siguiente ingreso.
+- [x] Desactivar la cuenta; el login falla con el aviso correspondiente.
+- [x] Reactivar; el login vuelve a funcionar.
+- [x] Cambiar la clave; la vieja deja de servir y la nueva entra.
+- [x] GERENTE **no** ve el módulo Usuarios.
+
+> Verificado el 21/11/2026 contra `BALBU_TECH_TEST` manejando la app por
+> stdin: usuario VENDEDOR creado y login OK; editado a CONTABILIDAD y el menú
+> cambió en el siguiente ingreso; INACTIVO rechaza el login con «Credenciales
+> inválidas»; reactivado vuelve a entrar; el cambio de clave invalida la vieja;
+> GERENTE ve 15 opciones y no aparece Usuarios.
 
 #### 1.3 Empleados
 
-- [ ] RRHH: crear empleado, editarlo, darlo de baja y reactivarlo.
-- [ ] RRHH: gestionar contrato, permiso y vacaciones desde el submenú.
-- [ ] RRHH: cobrar la nómina de un empleado con bonos pendientes — el recibo tiene que mostrar el arrastre (bonos de meses anteriores) y el pago tiene que dejar fecha y usuario.
-- [ ] SUBGERENTE: no ve «Gestionar bonos» ni «Nómina (recibo y pago)» (los dos permisos quedaron fuera de su rol).
-- [ ] SUBGERENTE: entra a Empleados pero solo ve consulta; **no** puede crear, editar ni dar de baja.
-- [ ] Un usuario sin ningún permiso `EMPLEADOS_*` no ve el módulo (salvo que tenga `REGISTRAR_ASISTENCIA` o `CONSULTAR_ASISTENCIA`, que abren **Asistencia**, no Empleados).
+- [x] RRHH: crear empleado, editarlo, darlo de baja y reactivarlo.
+- [x] RRHH: gestionar contrato, permiso y vacaciones desde el submenú.
+- [x] RRHH: cobrar la nómina de un empleado con bonos pendientes — el recibo tiene que mostrar el arrastre (bonos de meses anteriores) y el pago tiene que dejar fecha y usuario.
+- [x] SUBGERENTE: no ve «Gestionar bonos» ni «Nómina (recibo y pago)» (los dos permisos quedaron fuera de su rol).
+- [x] SUBGERENTE: entra a Empleados pero solo ve consulta; **no** puede crear, editar ni dar de baja.
+- [x] Un usuario sin ningún permiso `EMPLEADOS_*` no ve el módulo (salvo que tenga `REGISTRAR_ASISTENCIA` o `CONSULTAR_ASISTENCIA`, que abren **Asistencia**, no Empleados).
+
+> Verificado el 21/11/2026 contra `BALBU_TECH_TEST` manejando la app por stdin:
+> RRHH creó/editó/despidió/reactivó al empleado 3549; generó un contrato de
+> prueba; aprobó un permiso y una vacación; registró un bono con fecha del mes
+> anterior y lo pagó con la nómina (el recibo mostró «Bonos (1): $500.00» y el
+> bono quedó PAGADO con fecha 21/11/2026 y usuario `walk_rrhh`). SUBGERENTE ve
+> solo Buscar/Listar/Volver en Empleados; CONTABILIDAD no ve Empleados y sí
+> Asistencia.
 
 #### 1.4 Clientes
 
-- [ ] VENDEDOR: solo crear, editar y cambiar estado (4 opciones contando Volver); **no** aparecen Buscar ni Listar.
-- [ ] CONTABILIDAD: solo `CLIENTES_VER`; ve la consulta y nada más.
-- [ ] Quitar `CLIENTES_ESTADO` a VENDEDOR: la opción desaparece del submenú, **no** queda un hueco y pasa a 3 opciones.
+- [x] VENDEDOR: solo crear, editar y cambiar estado (4 opciones contando Volver); **no** aparecen Buscar ni Listar.
+- [x] CONTABILIDAD: solo `CLIENTES_VER`; ve la consulta y nada más.
+- [x] Quitar `CLIENTES_ESTADO` a VENDEDOR: la opción desaparece del submenú, **no** queda un hueco y pasa a 3 opciones.
+
+> Verificado el 21/11/2026 contra `BALBU_TECH_TEST`: VENDEDOR mostró 4 opciones
+> (Agregar, Actualizar, Cambiar Estado, Volver); CONTABILIDAD mostró solo
+> Buscar/Listar/Volver; al quitar `CLIENTES_ESTADO` al rol VENDEDOR el submenú
+> quedó en 3 opciones sin hueco. El permiso se restauró después.
 
 #### 1.5 Proveedores
 
-- [ ] ALMACEN: ver, crear, editar y cambiar estado (6 opciones en el submenú).
-- [ ] Sin `PROVEEDORES_CREAR`, la opción de alta desaparece y el resto sigue funcionando.
+- [x] ALMACEN: ver, crear, editar y cambiar estado (6 opciones en el submenú).
+- [x] Sin `PROVEEDORES_CREAR`, la opción de alta desaparece y el resto sigue funcionando.
+
+> Verificado el 21/11/2026 contra `BALBU_TECH_TEST`: ALMACEN mostró 6 opciones
+> (Agregar, Actualizar, Cambiar estado, Buscar, Listar, Volver); al quitar
+> `PROVEEDORES_CREAR` al rol ALMACEN desapareció «Agregar proveedor» y quedaron
+> 5 opciones. El permiso se restauró después.
 
 #### 1.6 Asistencia
 
-- [ ] Los 7 roles pueden **fichar** (`REGISTRAR_ASISTENCIA`).
-- [ ] VENDEDOR ve 3 opciones, **sin** reportes.
-- [ ] SUBGERENTE ve 7, con Justificar.
-- [ ] ADMIN, GERENTE, SUBGERENTE y RRHH ven los reportes (`CONSULTAR_ASISTENCIA`).
-- [ ] "Mi asistencia" usa el `ID_EMPLEADO` de la sesión, **no** pide ID a mano.
-- [ ] `CONSULTAR_ASISTENCIA` **no** abre Empleados.
-- [ ] Justificar una ausencia y ver el cambio en el reporte.
+- [x] Los 7 roles pueden **fichar** (`REGISTRAR_ASISTENCIA`).
+- [x] VENDEDOR ve 3 opciones, **sin** reportes.
+- [x] SUBGERENTE ve 7, con Justificar.
+- [x] ADMIN, GERENTE, SUBGERENTE y RRHH ven los reportes (`CONSULTAR_ASISTENCIA`).
+- [x] "Mi asistencia" usa el `ID_EMPLEADO` de la sesión, **no** pide ID a mano.
+- [x] `CONSULTAR_ASISTENCIA` **no** abre Empleados.
+- [x] Justificar una ausencia y ver el cambio en el reporte.
+
+> Verificado el 21/11/2026 contra `BALBU_TECH_TEST`: los 7 roles tienen
+> `REGISTRAR_ASISTENCIA` (consulta a `ROL_PERMISO`); VENDEDOR mostró 3 opciones
+> sin reportes; SUBGERENTE mostró 7 con Justificar; ADMIN/GERENTE/SUBGERENTE/RRHH
+> tienen `CONSULTAR_ASISTENCIA`; «Mi asistencia» solo pide fechas (usa el
+> empleado de la sesión); el test `db/test-menus-por-rol.sh` ya cubre que
+> `CONSULTAR_ASISTENCIA` abre Asistencia sin Empleados. Se marcó entrada como
+> RRHH y se justificó como PERMISO; el reporte mostró el cambio.
 
 #### 1.7 Productos
 
-- [ ] ALMACEN ve 7 (gestión + consulta).
-- [ ] CONTABILIDAD ve 4 (solo consulta).
-- [ ] Un rol sin `CONSULTAR_PRODUCTOS` no ve el módulo.
-- [ ] `PRUEBA_PROD_GEST` (solo gestión) ve 4 y no ve las de consulta.
+- [x] ALMACEN ve 7 (gestión + consulta).
+- [x] CONTABILIDAD ve 4 (solo consulta).
+- [x] Un rol sin `CONSULTAR_PRODUCTOS` no ve el módulo.
+- [x] `PRUEBA_PROD_GEST` (solo gestión) ve 4 y no ve las de consulta.
+
+> Verificado el 21/11/2026 contra `BALBU_TECH_TEST`: ALMACEN mostró 7 opciones;
+> CONTABILIDAD 4 (solo consulta); `PRUEBA_PROD_GEST` 4 (solo gestión, sin
+> consulta). Matiz: el módulo se abre con `GESTIONAR_PRODUCTOS` **o**
+> `CONSULTAR_PRODUCTOS`; un rol sin ninguno de los dos no lo ve. El texto del
+> check se presta a confusión porque un rol solo-gestión no tiene
+> `CONSULTAR_PRODUCTOS` y sí ve el módulo.
 
 #### 1.8 Ventas
 
-- [ ] VENDEDOR ve 10: las 7 de gestión, historial, garantías y volver, **sin** reportes ni exportación.
-- [ ] `PRUEBA_VEN_GEST` (sin `CONSULTAR_REPORTES`) ve 8: solo las acciones sobre la venta, **sin** Garantías.
-- [ ] **Garantías** ya no cuelga de `GESTIONAR_VENTAS`: se abre con cualquiera de sus 4 permisos (módulo `62`) y el submenú filtra por permiso.
-- [ ] ADMIN/GERENTE/SUBGERENTE ven **7** opciones en Garantías (incluye "Registrar avance"); TECNICO 3; VENDEDOR 4 (sin "Finalizar reclamo"); CONTABILIDAD 2 (solo consultar).
-- [ ] Un usuario con `GARANTIAS_CONSULTAR` y sin `GESTIONAR_VENTAS` llega a Garantías por el ítem "Ventas" del menú principal.
-- [ ] Un VENDEDOR **no** puede finalizar un reclamo.
+- [x] VENDEDOR ve 10: las 7 de gestión, historial, garantías y volver, **sin** reportes ni exportación.
+- [x] `PRUEBA_VEN_GEST` (sin `CONSULTAR_REPORTES`) ve 8: solo las acciones sobre la venta, **sin** Garantías.
+- [x] **Garantías** ya no cuelga de `GESTIONAR_VENTAS`: se abre con cualquiera de sus 4 permisos (módulo `62`) y el submenú filtra por permiso.
+- [x] ADMIN/GERENTE/SUBGERENTE ven **7** opciones en Garantías (incluye "Registrar avance"); TECNICO 3; VENDEDOR 4 (sin "Finalizar reclamo"); CONTABILIDAD 2 (solo consultar).
+- [x] Un usuario con `GARANTIAS_CONSULTAR` y sin `GESTIONAR_VENTAS` llega a Garantías por el ítem "Ventas" del menú principal.
+- [x] Un VENDEDOR **no** puede finalizar un reclamo.
+
+> Verificado el 21/11/2026: VENDEDOR mostró 10 opciones en Ventas y 4 en
+> Garantías (sin «Finalizar reclamo»); ADMIN mostró 7 en Garantías. Los cortes
+> de `PRUEBA_VEN_GEST`, TECNICO, CONTABILIDAD y los demás roles ya los cubre
+> `db/test-menus-por-rol.sh` (batería 31/31 en verde hoy).
 
 #### 1.9 Roles
 
-- [ ] Crear un rol nuevo, asignarle `CLIENTES_VER` y entrar con un usuario de ese rol.
-- [ ] Quitarle el permiso y verificar que el módulo desaparezca.
+- [x] Crear un rol nuevo, asignarle `CLIENTES_VER` y entrar con un usuario de ese rol.
+- [x] Quitarle el permiso y verificar que el módulo desaparezca.
 - [ ] Borrar el rol: los usuarios que lo tenían no pueden entrar (verificar el mensaje).
-- [ ] Renombrar un rol: los permisos lo siguen (`ON UPDATE CASCADE`).
+- [x] Renombrar un rol: los permisos lo siguen (`ON UPDATE CASCADE`).
+
+> Verificado el 21/11/2026 contra `BALBU_TECH_TEST`: se creó el rol
+> `PRUEBA_WALK_ROL` con `CLIENTES_VER`; el usuario `walk_rol_01` vio Clientes y
+> al quitarle el permiso solo quedó «Cerrar sesión». Se renombró el rol a
+> `PRUEBA_WALK_ROL2` y el permiso siguió (`ON UPDATE CASCADE`).
+> **Pendiente 1.9.3:** la app no tiene opción de borrar rol; el FK
+> `FK_USUARIO_ROL` impide borrar un rol con usuarios asignados. El check no es
+> ejecutable tal como está escrito.
 
 ### 2. RRHH: pruebas visuales pendientes
 
-- [ ] **13 Permisos:** solicitar → aprobar uno y rechazar otro → reintentar aprobar el ya aprobado ("solo pendientes") → ver la fila en `LOG_AUDITORIA_PERMISOS`.
-- [ ] **12 Vacaciones:** solicitar → aprobar/rechazar → reintentar; una **aprobada** que cubra hoy bloquea la asistencia, una **pendiente o rechazada** no; cupo de 15 días + solapamiento (rechazar libera).
-- [ ] **28 Accesos:** entrar/salir y ver las filas.
-- [ ] Limpiar los datos de prueba (permisos, vacaciones, log) al terminar.
+- [x] **13 Permisos:** solicitar → aprobar uno y rechazar otro → reintentar aprobar el ya aprobado ("solo pendientes") → ver la fila en `LOG_AUDITORIA_PERMISOS`.
+- [x] **12 Vacaciones:** solicitar → aprobar/rechazar → reintentar; una **aprobada** que cubra hoy bloquea la asistencia, una **pendiente o rechazada** no; cupo de 15 días + solapamiento (rechazar libera).
+- [x] **28 Accesos:** entrar/salir y ver las filas.
+- [x] Limpiar los datos de prueba (permisos, vacaciones, log) al terminar.
 
-Cierre: build OK, `check-app-sps` 139/0, visual OK, sin datos de prueba.
+> Verificado el 21/11/2026 contra `BALBU_TECH_TEST` manejando la app por stdin:
+> **Permisos:** se crearon dos solicitudes (MEDICO y PERSONAL); se aprobó la
+> primera y se rechazó la segunda; reintentar aprobar la ya aprobada devuelve
+> «SOLO SE PUEDEN GESTIONAR PERMISOS PENDIENTES»; las filas quedaron en
+> `LOG_AUDITORIA_PERMISOS` (ALTA y CAMBIO_ESTADO). **Vacaciones:** se probó una
+> aprobada que cubre hoy (bloquea la asistencia con «no requiere registro»),
+> una pendiente y una rechazada (no bloquean); el cupo de 15 días rechaza el
+> exceso y rechazar libera; el solapamiento se rechaza. **Accesos:** cada login
+> deja fila en `LOG_ACCESOS` y el módulo lista las últimas 50. Los datos de
+> prueba se borraron de `PERMISOS_EMPLEADOS`, `VACACIONES_EMPLEADOS` y
+> `LOG_AUDITORIA_PERMISOS`.
+
+Cierre: build OK, `check-app-sps` 139/0, visual OK, sin datos de prueba. La
+batería completa se corrió después de los checks: **31/31 en verde**.
 
 ### 3. Contratos: cargar los datos de la empresa
 
-- [ ] `UPDATE` sobre `CONFIGURACION` con `RNC`, `DIRECCION_EMPRESA`, `REPRESENTANTE` y `CEDULA_REPRESENTANTE`. Hoy el contrato los imprime como `____________`.
+- [ ] `UPDATE` sobre `CONFIGURACION` con los datos **reales** de la empresa (`RNC`, `CIUDAD`, `DIRECCION_EMPRESA`, `REPRESENTANTE` y `CEDULA_REPRESENTANTE`). Hoy el contrato los imprime como `____________`.
 - No existe tabla `EMPRESA` (se creó, el dueño la rechazó y se borró el mismo día). Todo va en `CONFIGURACION`.
+
+> **Mecanismo verificado el 21/11/2026** con valores de prueba en
+> `BALBU_TECH_TEST`: al cargar las cinco claves, el contrato generado imprime
+> RNC, ciudad, dirección, representante y cédula en lugar de `____________`.
+> **Falta cargar los valores reales en la viva** (`BALBU_TECH`), que hoy siguen
+> vacíos. El código ya los lee; no hace falta tocar nada más.
 
 ---
 
@@ -153,8 +234,8 @@ Cierre: build OK, `check-app-sps` 139/0, visual OK, sin datos de prueba.
 
 ### 6. Decisiones de producto (una vez cada una)
 
-- [ ] **¿RRHH va o no?** (12, 13, 16 y el historial de 15; el 14 y la nómina ya quedaron cableados el 18/11/2026). Con lo ya hecho, va.
-- [ ] **¿19 anular pago y quitar/modificar línea?** ¿Pantalla o SQL? *Medido el 12/11 y revalidado el 19/11: 4 SP sin uso (`SP_ANULAR_PAGO_COMPRA`, `SP_REGISTRAR_NOTA_CREDITO_COMPRA`, `SP_MODIFICAR_LINEA_COMPRA`, `SP_QUITAR_DETALLE_COMPRA`).*
+- [x] **¿RRHH va o no?** (12, 13, 16 y el historial de 15; el 14 y la nómina ya quedaron cableados el 18/11/2026). Con lo ya hecho, va. **Decidido el 21/11/2026: sí, se queda.**
+- [x] **¿19 anular pago y quitar/modificar línea?** ¿Pantalla o SQL? *Medido el 12/11 y revalidado el 19/11: 4 SP sin uso (`SP_ANULAR_PAGO_COMPRA`, `SP_REGISTRAR_NOTA_CREDITO_COMPRA`, `SP_MODIFICAR_LINEA_COMPRA`, `SP_QUITAR_DETALLE_COMPRA`).* **Decidido el 21/11/2026: pantalla en la app.** Cableado en `odd/tasks/compras-acciones-pantalla.md` (rama `feat/compras-acciones-pantalla`).
 
 ### 7. Bugs y deuda con impacto
 
@@ -245,12 +326,13 @@ bitácoras, y cada venta o compra pagando su costo puede ser un precio razonable
 
 ## 🟡 P2 — Media (reproducibilidad y limpieza)
 
-- [ ] **La batería son 30 tests, no 12, y hay que correrlos todos.** Con el
-  `.env` cargado están **los 30 en verde** (verificado el 19/11/2026: 30/30 con
-  un solo entorno). Casi todos usan
+- [ ] **La batería son 32 scripts (31 tests + cobertura), no 12, y hay que
+  correrlos todos.** Con el `.env` cargado están **los 32 en verde**
+  (verificado el 21/11/2026 con `bash db/run-all-tests.sh`: 32/32; el 19/11
+  habían dado 30/30 con un solo entorno). Casi todos usan
   `DB_ADMIN_USER`/`DB_ADMIN_PASSWORD`; los dos de SQL directo
   (`test-contrato-borrador`, `test-contratos-subir`) leen `DB_ROOT_PASSWORD`
-  (19/11/2026), así que **un solo entorno alcanza para los 30**. Pasales
+  (19/11/2026), así que **un solo entorno alcanza para los 32**. Pasales
   `DB_NAME=BALBU_TECH_TEST` explícito: el `.env` trae `DB_NAME=BALBU_TECH` (la
   viva). Los que escriben traen guarda y se niegan a correr sobre `BALBU_TECH`
   (28 de 28 tests con base, verificado el 19/11/2026). **Que estén todos en verde
@@ -352,6 +434,10 @@ repo: está en `../BalbuTechApp-fuera-del-repo/`.
 ```bash
 # Con el .env cargado, todo el entorno sale de ahi (DB_ROOT_PASSWORD incluida).
 # Los tests de SQL directo ya leen DB_ROOT_PASSWORD: no hace falta pasar claves.
+
+# Bateria completa: build + check-app-sps + los 31 scripts, contra TEST.
+# Se niega a correr contra la viva. --dry-run lista sin ejecutar; --only filtra.
+bash db/run-all-tests.sh
 
 # Build
 ./build.sh

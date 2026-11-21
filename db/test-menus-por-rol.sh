@@ -1727,11 +1727,13 @@ else
 
     submenu_com_rp=$(awk '/=== MODULO DE COMPRAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_com_rp")
     n_sub_com_rp=$(printf '%s\n' "$submenu_com_rp" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_com_rp" -ne 3 ]; then
-        echo "FALLO $ROL_COM_RP: $n_sub_com_rp opciones en el submenu, se esperaban 3"
+    if [ "$n_sub_com_rp" -ne 7 ]; then
+        echo "FALLO $ROL_COM_RP: $n_sub_com_rp opciones en el submenu, se esperaban 7"
         fail=1; fallos=$((fallos+1))
     fi
-    for label in "Compra rapida (carrito)" "Pagar compra" "Volver al Menu Principal"; do
+    for label in "Compra rapida (carrito)" "Pagar compra" "Anular pago" \
+                 "Nota de credito" "Modificar linea" "Quitar linea" \
+                 "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_com_rp" | grep -Fq "$label"; then
             echo "FALLO $ROL_COM_RP: falta la opcion '$label' en el submenu"
             fail=1; fallos=$((fallos+1))
@@ -1746,20 +1748,20 @@ else
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK $ROL_COM_RP (2 opciones en el menu principal y 3 en el submenu)"
+        echo "OK $ROL_COM_RP (2 opciones en el menu principal y 7 en el submenu)"
     fi
 fi
 
 # ---------------------------------------------------------------------------
 # ALMACEN con los 6 permisos de Compras (23/10/2026): ve el submenu historico
-# completo de 8 opciones (las 7 acciones mas Volver).
+# completo de 12 opciones (las 11 acciones mas Volver).
 # ---------------------------------------------------------------------------
 fallos_previos=$fallos
 salida_com_alm="$TMP/out-compras-almacen.txt"
 # Entrada: Enter del "Presione Enter", 8 = Compras (su menu queda Asistencia,
 # Mis permisos, Mis vacaciones, Proveedores, Categorias, Marcas, Productos,
-# Compras, Inventario y Cerrar sesion), 8 = Volver.
-printf '\n8\n8\n' | BALBU_USER="prueba_r7_alm" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+# Compras, Inventario y Cerrar sesion), 12 = Volver.
+printf '\n8\n12\n' | BALBU_USER="prueba_r7_alm" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_com_alm" 2>&1
 rc_com_alm=$?
 
@@ -1772,13 +1774,14 @@ elif [ "$rc_com_alm" -ne 0 ]; then
 else
     submenu_com_alm=$(awk '/=== MODULO DE COMPRAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_com_alm")
     n_sub_com_alm=$(printf '%s\n' "$submenu_com_alm" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_com_alm" -ne 8 ]; then
-        echo "FALLO ALMACEN/Compras: $n_sub_com_alm opciones en el submenu, se esperaban 8"
+    if [ "$n_sub_com_alm" -ne 12 ]; then
+        echo "FALLO ALMACEN/Compras: $n_sub_com_alm opciones en el submenu, se esperaban 12"
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Compra rapida (carrito)" "Ver compra con IVA" \
                  "Devolucion de compra" "Reporte por periodo" "Pagar compra" \
-                 "Precios por suplidor" "Cancelar compra" \
+                 "Precios por suplidor" "Cancelar compra" "Anular pago" \
+                 "Nota de credito" "Modificar linea" "Quitar linea" \
                  "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_com_alm" | grep -Fq "$label"; then
             echo "FALLO ALMACEN/Compras: falta la opcion '$label' en el submenu"
@@ -1787,7 +1790,7 @@ else
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK ALMACEN/Compras (8 opciones)"
+        echo "OK ALMACEN/Compras (12 opciones)"
     fi
 fi
 

@@ -282,6 +282,18 @@ UPDATE PERMISO_POR_RUTINA SET PERMISO = 'COMPRAS_VER'
  WHERE RUTINA IN ('SP_COMPRAS_ULTIMAS_PAGINADO', 'SP_CONTAR_COMPRAS',
                   'SP_COMPRAS_PENDIENTES_PAGINADO', 'SP_CONTAR_COMPRAS_PENDIENTES');
 
+-- (21/11/2026) Acciones de la pantalla de Compras. El heuristico de arriba
+-- mandaba SP_MODIFICAR_LINEA_COMPRA a COMPRAS_VER (un permiso de lectura) y
+-- SP_REGISTRAR_NOTA_CREDITO_COMPRA a COMPRAS_REGISTRAR. Se alinean con la
+-- pantalla: anular pago y nota de credito son movimientos financieros
+-- (COMPRAS_PAGAR); modificar y quitar linea cambian el contenido de la compra
+-- (COMPRAS_REGISTRAR). SP_PAGOS_POR_COMPRA es el listado que abre "Anular pago".
+UPDATE PERMISO_POR_RUTINA SET PERMISO = 'COMPRAS_PAGAR'
+ WHERE RUTINA IN ('SP_ANULAR_PAGO_COMPRA', 'SP_REGISTRAR_NOTA_CREDITO_COMPRA',
+                  'SP_PAGOS_POR_COMPRA');
+UPDATE PERMISO_POR_RUTINA SET PERMISO = 'COMPRAS_REGISTRAR'
+ WHERE RUTINA IN ('SP_MODIFICAR_LINEA_COMPRA', 'SP_QUITAR_DETALLE_COMPRA');
+
 -- (08/11/2026) Ventas paginado: los tres listados los abren pantallas que
 -- exigen GESTIONAR_VENTAS (cobrar, anular pago y devolucion), y es el mismo
 -- permiso que ya tienen sus hermanas sin paginar.

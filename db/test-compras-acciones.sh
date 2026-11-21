@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# (21/11/2026) Test de la pantalla de Compras: las 4 acciones que antes solo
+# existian como SP sin llamador. Verifica que el submenu las muestre para un
+# rol con los permisos finos.
+#
+# Cubre:
+#   1. El submenu de Compras muestra "Anular pago", "Nota de credito",
+#      "Modificar linea" y "Quitar linea" para ADMIN (tiene COMPRAS_PAGAR y
+#      COMPRAS_REGISTRAR).
+#   2. El total de opciones visibles es 12 (8 viejas + 4 nuevas).
+#
+# Uso: DB_NAME=BALBU_TECH_TEST bash db/test-compras-acciones.sh
+set -u
+
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-3306}"
+DB_NAME="${DB_NAME:-BALBU_TECH_TEST}"
+DB_USER="${DB_ADMIN_USER:-balbu_admin}"
+DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD (revisar .env)}"
+APP="${APP:-./output/app}"
+LIMITE="${LIMITE:-20}"
+BALBU_USER="${BALBU_USER:-admin}"
+BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS (revisar .env)}"
+
+if [ "$DB_NAME" = "BALBU_TECH" ]; then
+    echo "NO correr este test contra la base viva ($DB_NAME). Usa BALBU_TECH_TEST." >&2
+    exit 2
+fi
+
+if [ ! -x "$APP" ]; then
+    echo "FALTA el binario $APP: corre 'bash build.sh' primero." >&2
+    exit 1
+fi
+
+cd "$(dirname "$0")/.." || exit 1
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/compras-acciones.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+salida="$TMP/out.txt"
+# El primer Enter consume el login DEV; 14 = Compras; 12 = Volver (12 opciones);
+# 0 = Cerrar sesion.
+printf '\n14\n12\n0\n' | BALBU_ALLOW_DEV_LOGIN=1 BALBU_USER="$BALBU_USER" \
+    BALBU_PASS="$BALBU_PASS" DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_NAME="$DB_NAME" \
+    timeout "$LIMITE" "$APP" >"$salida" 2>&1
+
+fail=0
+if ! grep -q "MODULO DE COMPRAS" "$salida"; then
+    echo "FALLO: no se entro al submenu de Compras"
+    fail=1
+fi
+
+for label in "Anular pago" "Nota de credito" "Modificar linea" "Quitar linea"; do
+    if ! grep -Fq "$label" "$salida"; then
+        echo "FALLO: falta la opcion '$label'"
+        fail=1
+    fi
+done
+
+n=$(sed -n '/MODULO DE COMPRAS/,/Volver al Menu Principal/p' "$salida" | grep -c '^[0-9]\+\. ' || true)
+if [ "$n" -ne 12 ]; then
+    echo "FALLO: $n opciones visibles, se esperaban 12"
+    fail=1
+fi
+
+if [ "$fail" -eq 0 ]; then
+    echo "OK compras-acciones: 4 opciones nuevas y 12 en total"
+fi
+exit "$fail"

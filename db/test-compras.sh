@@ -49,9 +49,12 @@ faltan=$(M -N -e "SELECT COUNT(*) FROM information_schema.ROUTINES
                    WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE='PROCEDURE'
                      AND ROUTINE_NAME IN ('19_SP_INICIAR_COMPRA', '22_SP_AGREGAR_DETALLE_COMPRA',
                                           'SP_REGISTRAR_PAGO_COMPRA', 'SP_REGISTRAR_DEVOLUCION_COMPRA',
-                                          'SP_PROCESAR_DEVOLUCION_COMPRA', 'SP_CANCELAR_COMPRA');")
-if [ "$faltan" != "6" ]; then
-    echo "FALLO: faltan rutinas del flujo de compras ($faltan/6). Aplica el modulo 19 en $DB_NAME." >&2
+                                          'SP_PROCESAR_DEVOLUCION_COMPRA', 'SP_CANCELAR_COMPRA',
+                                          'SP_ANULAR_PAGO_COMPRA', 'SP_REGISTRAR_NOTA_CREDITO_COMPRA',
+                                          'SP_MODIFICAR_LINEA_COMPRA', 'SP_QUITAR_DETALLE_COMPRA',
+                                          'SP_PAGOS_POR_COMPRA');")
+if [ "$faltan" != "11" ]; then
+    echo "FALLO: faltan rutinas del flujo de compras ($faltan/11). Aplica el modulo 19 en $DB_NAME." >&2
     exit 1
 fi
 
@@ -254,6 +257,46 @@ SELECT ROUND(IFNULL(SUM(SUBTOTAL_ORIGINAL), 0), 2) AS SUBTOTAL,
  WHERE ESTADO = 'RECIBIDA'
    AND DATE(FECHA) BETWEEN DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND CURDATE();
 SELECT 'FASE_FIN' AS marca;
+
+-- =====================================================================
+-- G. Acciones de la pantalla: anular pago, nota de credito, modificar y
+--    quitar linea (los 4 SP que antes no tenian llamador).
+-- =====================================================================
+CALL 19_SP_INICIAR_COMPRA(@prov, @emp, @compra3);
+CALL 22_SP_AGREGAR_DETALLE_COMPRA(@compra3, @prod, 3, @pfact);
+
+-- G1. Modificar linea: una sola linea y el TOTAL sube.
+SET @total_antes = (SELECT TOTAL FROM COMPRAS WHERE ID_COMPRA = @compra3);
+CALL SP_MODIFICAR_LINEA_COMPRA(@compra3, @prod, 5, @pfact);
+SELECT IF((SELECT COUNT(*) FROM DETALLE_COMPRA WHERE ID_COMPRA = @compra3 AND ID_PRODUCTO = @prod) = 1,
+  'OK modificar linea deja una sola linea', 'FALLO modificar linea duplico o borro la linea') AS prueba;
+SELECT IF((SELECT TOTAL FROM COMPRAS WHERE ID_COMPRA = @compra3) > @total_antes,
+  'OK modificar linea sube el TOTAL', 'FALLO modificar linea no ajusto el TOTAL') AS prueba;
+
+-- G2. Quitar linea: deja la compra sin lineas y el TOTAL en 0.
+CALL SP_QUITAR_DETALLE_COMPRA(@compra3, @prod);
+SELECT IF((SELECT COUNT(*) FROM DETALLE_COMPRA WHERE ID_COMPRA = @compra3) = 0,
+  'OK quitar linea deja la compra sin lineas', 'FALLO quitar linea no borro la linea') AS prueba;
+SELECT IF((SELECT TOTAL FROM COMPRAS WHERE ID_COMPRA = @compra3) = 0.00,
+  'OK quitar linea deja el TOTAL en 0', 'FALLO quitar linea no dejo el TOTAL en 0') AS prueba;
+
+-- G3. Nota de credito: se registra y SP_PAGOS_POR_COMPRA ve los dos movimientos.
+CALL 22_SP_AGREGAR_DETALLE_COMPRA(@compra3, @prod, 2, @pfact);
+CALL SP_REGISTRAR_PAGO_COMPRA(@compra3, @met, 10.00, @emp);
+CALL SP_REGISTRAR_NOTA_CREDITO_COMPRA(@compra3, 5.00, 'ZZ nota de credito', @emp);
+CALL SP_PAGOS_POR_COMPRA(@compra3);
+SELECT IF((SELECT COUNT(*) FROM PAGOS_COMPRA WHERE ID_COMPRA = @compra3 AND TIPO = 'NOTA_CREDITO') = 1,
+  'OK la nota de credito queda registrada', 'FALLO la nota de credito no se registro') AS prueba;
+SELECT IF((SELECT COUNT(*) FROM PAGOS_COMPRA WHERE ID_COMPRA = @compra3) = 2,
+  'OK SP_PAGOS_POR_COMPRA ve pago y nota', 'FALLO el listado de pagos no ve los dos movimientos') AS prueba;
+
+-- G4. Anular pago: borra el pago y deja la nota.
+SET @pago3 = (SELECT ID_PAGO_COMPRA FROM PAGOS_COMPRA WHERE ID_COMPRA = @compra3 AND TIPO = 'PAGO' LIMIT 1);
+CALL SP_ANULAR_PAGO_COMPRA(@pago3, @emp);
+SELECT IF((SELECT COUNT(*) FROM PAGOS_COMPRA WHERE ID_COMPRA = @compra3 AND TIPO = 'PAGO') = 0,
+  'OK anular pago borra el pago', 'FALLO anular pago no borro el pago') AS prueba;
+SELECT IF((SELECT COUNT(*) FROM PAGOS_COMPRA WHERE ID_COMPRA = @compra3 AND TIPO = 'NOTA_CREDITO') = 1,
+  'OK anular pago no toca la nota de credito', 'FALLO anular pago borro la nota') AS prueba;
 
 ROLLBACK;
 SQL

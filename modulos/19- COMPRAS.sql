@@ -1324,6 +1324,23 @@ LEFT JOIN METODOS_PAGO MP ON PC.ID_METODO_PAGO = MP.ID_METODO_PAGO;
 
 
 /*
+SP_PAGOS_POR_COMPRA (21/11/2026)
+Lista los pagos y notas de credito de una compra. Es el espejo de
+SP_PAGOS_POR_VENTA (39) y lo usa la pantalla "Anular pago" para mostrar
+que se puede anular antes de pedir el ID.
+*/
+DELIMITER //
+DROP PROCEDURE IF EXISTS SP_PAGOS_POR_COMPRA //
+CREATE PROCEDURE SP_PAGOS_POR_COMPRA(IN P_ID_COMPRA INT)
+BEGIN
+    SELECT ID_PAGO_COMPRA, TIPO, NOMBRE_METODO, MONTO, OBSERVACION, FECHA
+      FROM VISTA_RESUMEN_PAGOS_COMPRA WHERE ID_COMPRA = P_ID_COMPRA
+      ORDER BY ID_PAGO_COMPRA;
+END //
+DELIMITER ;
+
+
+/*
 SP_COMPRAS_PENDIENTES (14/10/2026)
 Compras con dinero de por medio para "Cobrar compra".
 Espejo de SP_VENTAS_PENDIENTES (39).

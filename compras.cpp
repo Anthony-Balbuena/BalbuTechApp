@@ -48,7 +48,7 @@ struct CierreCompra {
 // ---------------------------------------------------------------------------
 namespace {
 
-enum class AccionCompra { Registrar, Ver, Devolver, Reportes, Pagar, Precios, Cancelar, Volver };
+enum class AccionCompra { Registrar, Ver, Devolver, Reportes, Pagar, Precios, Cancelar, AnularPago, NotaCredito, ModificarLinea, QuitarDetalle, Volver };
 
 struct OpcionCompra {
     const char* etiqueta;
@@ -65,6 +65,10 @@ static const vector<OpcionCompra>& opcionesCompras() {
         {"Pagar compra",                 "COMPRAS_PAGAR",     AccionCompra::Pagar},
         {"Precios por suplidor",         "COMPRAS_REPORTES",  AccionCompra::Precios},
         {"Cancelar compra",              "COMPRAS_CANCELAR",  AccionCompra::Cancelar},
+        {"Anular pago",                  "COMPRAS_PAGAR",     AccionCompra::AnularPago},
+        {"Nota de credito",              "COMPRAS_PAGAR",     AccionCompra::NotaCredito},
+        {"Modificar linea",              "COMPRAS_REGISTRAR", AccionCompra::ModificarLinea},
+        {"Quitar linea",                 "COMPRAS_REGISTRAR", AccionCompra::QuitarDetalle},
         {"Volver al Menu Principal",     "",                  AccionCompra::Volver}
     };
     return opciones;
@@ -1265,6 +1269,200 @@ static void cancelarCompraUI() {
     }
 }
 
+// (21/11/2026) Anular un pago o una nota de credito de una compra. Muestra los
+// movimientos de la compra (SP_PAGOS_POR_COMPRA) para que el usuario elija el ID.
+static void anularPagoCompraUI() {
+    cout << "\n--- ANULAR PAGO DE COMPRA ---" << endl;
+    try {
+        if (listarComprasPaginado() == 0) {
+            cout << "[!] Sin compras registradas." << endl;
+            return;
+        }
+        int idCompra = (int)leerNumeroConIntentos("ID compra: ", 1, 999999999);
+        std::unique_ptr<sql::PreparedStatement> pl(globalCon->prepareStatement(
+            "CALL SP_PAGOS_POR_COMPRA(?)"));
+        pl->setInt(1, idCompra);
+        std::unique_ptr<sql::ResultSet> rl(pl->executeQuery());
+        const size_t W_ID = 8, W_TIPO = 14, W_MON = 12, W_FEC = 19;
+        const size_t ANCHO = W_ID + W_TIPO + W_MON + W_FEC + 3 * 3;
+        cout << "\n"
+             << tablaCelda("ID_PAGO", W_ID) << " | "
+             << tablaCelda("TIPO", W_TIPO) << " | "
+             << tablaCelda("MONTO", W_MON) << " | "
+             << tablaCelda("FECHA", W_FEC) << "\n"
+             << tablaLinea(ANCHO) << "\n";
+        bool hay = false;
+        while (rl->next()) {
+            hay = true;
+            char monto[24];
+            snprintf(monto, sizeof(monto), "%.2f", (double)rl->getDouble("MONTO"));
+            cout << tablaCelda(to_string(rl->getInt("ID_PAGO_COMPRA")), W_ID) << " | "
+                 << tablaCelda(rl->getString("TIPO"), W_TIPO) << " | "
+                 << tablaCelda(monto, W_MON) << " | "
+                 << tablaCelda(rl->getString("FECHA"), W_FEC) << "\n"
+                 << tablaLinea(ANCHO) << "\n";
+        }
+        drenarResultados(pl.get());
+        if (!hay) {
+            cout << "[!] La compra no tiene pagos." << endl;
+            return;
+        }
+        int idPago = (int)leerNumeroConIntentos("ID pago a anular: ", 1, 999999999);
+        int idEmp = sesionActual.idEmpleado > 0
+                        ? sesionActual.idEmpleado
+                        : (int)leerNumeroConIntentos("ID empleado: ", 1, 999999999);
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
+            "CALL SP_ANULAR_PAGO_COMPRA(?, ?)"));
+        pstmt->setInt(1, idPago);
+        pstmt->setInt(2, idEmp);
+        cout << ">>> " << Recogermensaje(pstmt.get()) << " <<<" << endl;
+        drenarResultados(pstmt.get());
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
+    } catch (const exception &) {
+        cout << ROJO << "No se pudo anular el pago." << RESET << endl;
+    }
+}
+
+// (21/11/2026) Registrar una nota de credito contra una compra.
+static void notaCreditoCompraUI() {
+    cout << "\n--- NOTA DE CREDITO DE COMPRA ---" << endl;
+    try {
+        if (listarComprasPaginado() == 0) {
+            cout << "[!] Sin compras registradas." << endl;
+            return;
+        }
+        int idCompra = (int)leerNumeroConIntentos("ID compra: ", 1, 999999999);
+        double monto = leerNumeroConIntentos("Monto de la nota $: ", 0.01, 999999999.0);
+        string observacion = leerDatoSeguro("Observacion: ");
+        if (observacion.empty()) {
+            cout << "[!] La observacion es obligatoria." << endl;
+            return;
+        }
+        int idEmp = sesionActual.idEmpleado > 0
+                        ? sesionActual.idEmpleado
+                        : (int)leerNumeroConIntentos("ID empleado: ", 1, 999999999);
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
+            "CALL SP_REGISTRAR_NOTA_CREDITO_COMPRA(?, ?, ?, ?)"));
+        pstmt->setInt(1, idCompra);
+        pstmt->setDouble(2, monto);
+        pstmt->setString(3, observacion);
+        pstmt->setInt(4, idEmp);
+        cout << ">>> " << Recogermensaje(pstmt.get()) << " <<<" << endl;
+        drenarResultados(pstmt.get());
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
+    } catch (const exception &) {
+        cout << ROJO << "No se pudo registrar la nota de credito." << RESET << endl;
+    }
+}
+
+// (21/11/2026) Cambiar cantidad o precio de una linea de una compra ABIERTA.
+static void modificarLineaCompraUI() {
+    cout << "\n--- MODIFICAR LINEA DE COMPRA ---" << endl;
+    try {
+        if (listarComprasPaginado() == 0) {
+            cout << "[!] Sin compras registradas." << endl;
+            return;
+        }
+        int idCompra = (int)leerNumeroConIntentos("ID compra: ", 1, 999999999);
+        std::unique_ptr<sql::PreparedStatement> pl(globalCon->prepareStatement(
+            "CALL SP_COMPRA_LINEAS(?)"));
+        pl->setInt(1, idCompra);
+        std::unique_ptr<sql::ResultSet> rl(pl->executeQuery());
+        const size_t W_PROD = 8, W_NOM = 25, W_CAN = 4, W_PRE = 10;
+        const size_t ANCHO = W_PROD + W_NOM + W_CAN + W_PRE + 3 * 3;
+        cout << "\n"
+             << tablaCelda("ID_PROD", W_PROD) << " | "
+             << tablaCelda("PRODUCTO", W_NOM) << " | "
+             << tablaCelda("CANT", W_CAN) << " | "
+             << tablaCelda("PRECIO", W_PRE) << "\n"
+             << tablaLinea(ANCHO) << "\n";
+        bool hay = false;
+        while (rl->next()) {
+            hay = true;
+            char precio[24];
+            snprintf(precio, sizeof(precio), "%.2f", (double)rl->getDouble("PRECIO_UNITARIO"));
+            cout << tablaCelda(to_string(rl->getInt("ID_PRODUCTO")), W_PROD) << " | "
+                 << tablaCelda(rl->getString("NOMBRE"), W_NOM) << " | "
+                 << tablaCelda(to_string(rl->getInt("CANTIDAD")), W_CAN) << " | "
+                 << tablaCelda(precio, W_PRE) << "\n"
+                 << tablaLinea(ANCHO) << "\n";
+        }
+        drenarResultados(pl.get());
+        if (!hay) {
+            cout << "[!] La compra no tiene lineas." << endl;
+            return;
+        }
+        int idProducto = (int)leerNumeroConIntentos("ID producto: ", 1, 999999999);
+        int cantidad = (int)leerNumeroConIntentos("Nueva cantidad: ", 1, 999999999);
+        double precio = leerNumeroConIntentos("Nuevo precio de factura $: ", 0.01, 999999999.0);
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
+            "CALL SP_MODIFICAR_LINEA_COMPRA(?, ?, ?, ?)"));
+        pstmt->setInt(1, idCompra);
+        pstmt->setInt(2, idProducto);
+        pstmt->setInt(3, cantidad);
+        pstmt->setDouble(4, precio);
+        cout << ">>> " << Recogermensaje(pstmt.get()) << " <<<" << endl;
+        drenarResultados(pstmt.get());
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
+    } catch (const exception &) {
+        cout << ROJO << "No se pudo modificar la linea." << RESET << endl;
+    }
+}
+
+// (21/11/2026) Quitar una linea de una compra ABIERTA.
+static void quitarDetalleCompraUI() {
+    cout << "\n--- QUITAR LINEA DE COMPRA ---" << endl;
+    try {
+        if (listarComprasPaginado() == 0) {
+            cout << "[!] Sin compras registradas." << endl;
+            return;
+        }
+        int idCompra = (int)leerNumeroConIntentos("ID compra: ", 1, 999999999);
+        std::unique_ptr<sql::PreparedStatement> pl(globalCon->prepareStatement(
+            "CALL SP_COMPRA_LINEAS(?)"));
+        pl->setInt(1, idCompra);
+        std::unique_ptr<sql::ResultSet> rl(pl->executeQuery());
+        const size_t W_PROD = 8, W_NOM = 25, W_CAN = 4, W_PRE = 10;
+        const size_t ANCHO = W_PROD + W_NOM + W_CAN + W_PRE + 3 * 3;
+        cout << "\n"
+             << tablaCelda("ID_PROD", W_PROD) << " | "
+             << tablaCelda("PRODUCTO", W_NOM) << " | "
+             << tablaCelda("CANT", W_CAN) << " | "
+             << tablaCelda("PRECIO", W_PRE) << "\n"
+             << tablaLinea(ANCHO) << "\n";
+        bool hay = false;
+        while (rl->next()) {
+            hay = true;
+            char precio[24];
+            snprintf(precio, sizeof(precio), "%.2f", (double)rl->getDouble("PRECIO_UNITARIO"));
+            cout << tablaCelda(to_string(rl->getInt("ID_PRODUCTO")), W_PROD) << " | "
+                 << tablaCelda(rl->getString("NOMBRE"), W_NOM) << " | "
+                 << tablaCelda(to_string(rl->getInt("CANTIDAD")), W_CAN) << " | "
+                 << tablaCelda(precio, W_PRE) << "\n"
+                 << tablaLinea(ANCHO) << "\n";
+        }
+        drenarResultados(pl.get());
+        if (!hay) {
+            cout << "[!] La compra no tiene lineas." << endl;
+            return;
+        }
+        int idProducto = (int)leerNumeroConIntentos("ID producto a quitar: ", 1, 999999999);
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
+            "CALL SP_QUITAR_DETALLE_COMPRA(?, ?)"));
+        pstmt->setInt(1, idCompra);
+        pstmt->setInt(2, idProducto);
+        cout << ">>> " << Recogermensaje(pstmt.get()) << " <<<" << endl;
+        drenarResultados(pstmt.get());
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
+    } catch (const exception &) {
+        cout << ROJO << "No se pudo quitar la linea." << RESET << endl;
+    }
+}
+
 static void verPreciosCompraUI() {
     cout << "\n--- PRECIOS POR SUPLIDOR (barato y caro) ---" << endl;
     try {
@@ -1334,6 +1532,10 @@ void ejecutarSubmenuCompras() {
             case AccionCompra::Pagar:     pagarCompraPendienteUI(); break;
             case AccionCompra::Precios:   verPreciosCompraUI(); break;
             case AccionCompra::Cancelar:  cancelarCompraUI(); break;
+            case AccionCompra::AnularPago:     anularPagoCompraUI(); break;
+            case AccionCompra::NotaCredito:    notaCreditoCompraUI(); break;
+            case AccionCompra::ModificarLinea: modificarLineaCompraUI(); break;
+            case AccionCompra::QuitarDetalle:  quitarDetalleCompraUI(); break;
             case AccionCompra::Volver:    return;
         }
         pausar();
