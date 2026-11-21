@@ -62,9 +62,11 @@ GRANT SELECT (ID_EMPLEADO, NOMBRE, CEDULA, CARGO, ESTADO)
 GRANT SELECT (ID_USUARIO, ID_EMPLEADO, ID_ROL, USUARIO, ESTADO)
   ON `__DB__`.USUARIOS TO 'balbu_app'@'__HOST__';
 
--- CONTRATOS: el flujo de contratos pendientes lee estas columnas directo.
-GRANT SELECT (ID_CONTRATO, ID_EMPLEADO, NOMBRE, CEDULA, CARGO, TELEFONO,
-              EMAIL, FECHA_INICIO, FECHA_INGRESO, SALARIO, ESTADO)
+-- CONTRATOS: (21/11/2026) el flujo de contratos pendientes ya no lee SALARIO
+-- directo; lo lee SP_CONTRATOS_PENDIENTES. La app solo necesita las columnas
+-- de sus SELECT/UPDATE directos en contrato.cpp: ID_CONTRATO, CEDULA, ESTADO
+-- y FECHA_INICIO.
+GRANT SELECT (ID_CONTRATO, CEDULA, ESTADO, FECHA_INICIO)
   ON `__DB__`.CONTRATOS TO 'balbu_app'@'__HOST__';
 
 -- Escrituras directas, acotadas a la columna que la app realmente toca.

@@ -110,10 +110,7 @@ void registrarEmpleado() {
         vector<Pendiente> pend;
         {
             std::unique_ptr<sql::PreparedStatement> pp(globalCon->prepareStatement(
-                "SELECT ID_CONTRATO, NOMBRE, CEDULA, CARGO, TELEFONO, EMAIL, "
-                "FECHA_INGRESO, SALARIO FROM CONTRATOS "
-                "WHERE ID_EMPLEADO IS NULL AND ESTADO = 'ACTIVO' "
-                "ORDER BY ID_CONTRATO"));
+                "CALL SP_CONTRATOS_PENDIENTES()"));
             std::unique_ptr<sql::ResultSet> rp(pp->executeQuery());
             while (rp->next()) {
                 Pendiente p;

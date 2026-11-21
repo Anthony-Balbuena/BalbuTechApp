@@ -1016,6 +1016,22 @@ proc_label: BEGIN
 END //
 DELIMITER ;
 
+-- (21/11/2026) Contratos huerfanos para precargar el alta de empleado.
+-- Cierra el SELECT directo sobre CONTRATOS.SALARIO que tenia empleados.cpp.
+-- La guarda de permisos se inyecta despues del import (EMPLEADOS_CREAR).
+DELIMITER //
+DROP PROCEDURE IF EXISTS SP_CONTRATOS_PENDIENTES;
+CREATE PROCEDURE SP_CONTRATOS_PENDIENTES()
+proc_label: BEGIN
+    SELECT ID_CONTRATO, NOMBRE, CEDULA, CARGO, TELEFONO, EMAIL,
+           FECHA_INGRESO, SALARIO
+      FROM CONTRATOS
+     WHERE ID_EMPLEADO IS NULL
+       AND ESTADO = 'ACTIVO'
+     ORDER BY ID_CONTRATO;
+END //
+DELIMITER ;
+
 -- (19/10/2026) Cuando se da de alta al empleado, sus contratos firmados
 -- dejan de estar huerfanos. AFTER INSERT sobre EMPLEADOS: no crea nada, solo
 -- completa el ID que falto al registrar el contrato.
