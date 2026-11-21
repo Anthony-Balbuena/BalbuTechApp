@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# Bateria completa de pruebas de aceptacion (automatico).
+#
+# Corre el build, check-app-sps y todos los tests de db/ contra BALBU_TECH_TEST.
+# Nunca corre contra la base viva: si DB_NAME no empieza con BALBU_TECH_TEST,
+# se niega con exit 2.
+#
+# Uso:
+#   bash db/run-all-tests.sh                 # todo, contra BALBU_TECH_TEST
+#   bash db/run-all-tests.sh --dry-run       # lista los tests sin ejecutar
+#   bash db/run-all-tests.sh --no-build      # sin compilar (usa el binario actual)
+#   bash db/run-all-tests.sh --only nomina   # solo los tests que matcheen
+#   bash db/run-all-tests.sh --log-dir /ruta # guarda la salida de cada test
+#
+# Variables: el .env del repo se carga solo. Lo que venga por entorno gana para
+# DB_*; BALBU_USER/BALBU_PASS salen siempre del .env (credenciales de la app en
+# TEST), para que un BALBU_* personal del shell no rompa los tests.
+#   DB_NAME (default BALBU_TECH_TEST), DB_HOST (default 127.0.0.1 fuera del
+#   contenedor), DB_PORT, DB_ADMIN_USER, DB_ADMIN_PASSWORD, DB_ROOT_PASSWORD.
+#
+# Salida: 0 todo verde, 1 algun fallo, 2 error de configuracion o guarda.
+set -u
+
+cd "$(dirname "$0")/.." || exit 1
+
+DRY=0
+BUILD=1
+ONLY=""
+LOG_DIR=""
+TEST_TIMEOUT="${TEST_TIMEOUT:-300}"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run) DRY=1 ;;
+        --no-build) BUILD=0 ;;
+        --only)
+            shift
+            ONLY="${1:-}"
+            [ -n "$ONLY" ] || { echo "Falta el patron de --only" >&2; exit 2; }
+            ;;
+        --log-dir)
+            shift
+            LOG_DIR="${1:-}"
+            [ -n "$LOG_DIR" ] || { echo "Falta la ruta de --log-dir" >&2; exit 2; }
+            ;;
+        -h|--help)
+            sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            echo "Opcion desconocida: $1" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+# 1. Capturar lo que el llamador paso por entorno (gana sobre el .env).
+CALLER_DB_NAME="${DB_NAME:-}"
+CALLER_DB_HOST="${DB_HOST:-}"
+CALLER_DB_PORT="${DB_PORT:-}"
+CALLER_DB_ADMIN_USER="${DB_ADMIN_USER:-}"
+CALLER_DB_ADMIN_PASSWORD="${DB_ADMIN_PASSWORD:-}"
+CALLER_DB_ROOT_PASSWORD="${DB_ROOT_PASSWORD:-}"
+# BALBU_* no se captura: son las credenciales de la app para los tests y
+# salen siempre del .env. Si el shell del usuario tiene BALBU_USER/BALBU_PASS
+# exportados (p. ej. su usuario personal), no deben pisar al admin de TEST.
+
+# 2. Cargar el .env del repo. Es la fuente de las credenciales de la bateria.
+if [ ! -f .env ]; then
+    echo "Falta .env en el repo. La bateria necesita DB_ADMIN_PASSWORD y BALBU_PASS." >&2
+    exit 2
+fi
+set -a
+. ./.env
+set +a
+
+# 3. Restaurar lo que el llamador paso.
+[ -n "$CALLER_DB_HOST" ] && DB_HOST="$CALLER_DB_HOST"
+[ -n "$CALLER_DB_PORT" ] && DB_PORT="$CALLER_DB_PORT"
+[ -n "$CALLER_DB_ADMIN_USER" ] && DB_ADMIN_USER="$CALLER_DB_ADMIN_USER"
+[ -n "$CALLER_DB_ADMIN_PASSWORD" ] && DB_ADMIN_PASSWORD="$CALLER_DB_ADMIN_PASSWORD"
+[ -n "$CALLER_DB_ROOT_PASSWORD" ] && DB_ROOT_PASSWORD="$CALLER_DB_ROOT_PASSWORD"
+
+# 4. Base de datos: por defecto TEST; nunca la viva.
+if [ -n "$CALLER_DB_NAME" ]; then
+    DB_NAME="$CALLER_DB_NAME"
+else
+    DB_NAME="BALBU_TECH_TEST"
+fi
+case "$DB_NAME" in
+    BALBU_TECH_TEST*) : ;;
+    *)
+        echo "NO correr la bateria contra $DB_NAME. Usa BALBU_TECH_TEST." >&2
+        exit 2
+        ;;
+esac
+
+# 5. Host: dentro del contenedor se usa 'db'; fuera, 127.0.0.1.
+if [ -z "$CALLER_DB_HOST" ]; then
+    if [ -f /.dockerenv ]; then
+        DB_HOST="${DB_HOST:-db}"
+    else
+        DB_HOST="127.0.0.1"
+    fi
+fi
+DB_PORT="${DB_PORT:-3306}"
+export DB_NAME DB_HOST DB_PORT
+export BALBU_ALLOW_DEV_LOGIN=1
+
+# 6. Orden de la bateria: primero lo que documenta el P0, despues el resto.
+ORDEN=(
+    db/test-menus-por-rol.sh
+    db/test-nomina.sh
+    db/test-nomina-pantalla.sh
+    db/test-garantias.sh
+    db/test-ventas-ver-iva.sh
+    db/test-cobrar-plazo.sh
+    db/test-compras.sh
+    db/test-historial-garantias-venta.sh
+    db/test-borradores-barrido.sh
+    db/test-cierre-atomico.sh
+    db/test-contrato-borrador.sh
+    db/test-contratos-subir.sh
+    db/test-asistencia-propia.sh
+    db/test-migracion-roles.sh
+    db/test-lockout.sh
+    db/test-login-servidor.sh
+    db/test-permisos-sp.sh
+    db/test-login-eof.sh
+    db/test-auditoria-permisos.sh
+    db/test-auditoria-producto.sh
+    db/test-auditoria-sistema.sh
+    db/test-auditoria-usuarios.sh
+    db/test-bonos.sh
+    db/test-bonos-pantalla.sh
+    db/test-cambio-clave.sh
+    db/test-garantias-reparaciones.sh
+    db/test-historial-laboral.sh
+    db/test-itbis-exento.sh
+    db/test-menus-eof.sh
+    db/test-usuarios-despedido.sh
+    db/test-cobertura-modulos.sh
+)
+
+TESTS=()
+for t in "${ORDEN[@]}"; do
+    [ -f "$t" ] && TESTS+=("$t")
+done
+ordenados=" ${ORDEN[*]} "
+for t in db/test-*.sh; do
+    [ "$t" = "db/test-run-all-tests.sh" ] && continue
+    case "$ordenados" in *" $t "*) continue ;; esac
+    TESTS+=("$t")
+done
+
+# 7. Filtrar por --only.
+SELECCION=()
+for t in "${TESTS[@]}"; do
+    if [ -n "$ONLY" ]; then
+        case "$t" in *"$ONLY"*) SELECCION+=("$t") ;; esac
+    else
+        SELECCION+=("$t")
+    fi
+done
+if [ "${#SELECCION[@]}" -eq 0 ]; then
+    echo "Ningun test matchea '$ONLY'." >&2
+    exit 2
+fi
+
+# 8. --dry-run: mostrar el plan sin tocar la base.
+if [ "$DRY" = "1" ]; then
+    echo "Bateria: ${#SELECCION[@]} tests"
+    [ -n "$ONLY" ] && echo "Filtro: $ONLY"
+    echo "Base: $DB_NAME en $DB_HOST:$DB_PORT"
+    echo "Usuario: ${DB_ADMIN_USER:-<sin definir>}"
+    if [ "$BUILD" = "1" ] && [ -z "$ONLY" ]; then
+        echo "  1. build (bash build.sh)"
+        echo "  2. check-app-sps (db/check-app-sps.sh)"
+    fi
+    printf '  %s\n' "${SELECCION[@]}"
+    exit 0
+fi
+
+# 9. Credenciales y conexion.
+: "${DB_ADMIN_USER:?Falta DB_ADMIN_USER (revisar .env)}"
+: "${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD (revisar .env)}"
+if ! mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" -p"$DB_ADMIN_PASSWORD" \
+    -N -e "SELECT 1" >/dev/null 2>&1; then
+    echo "FALLO: no conecta a $DB_HOST:$DB_PORT con $DB_ADMIN_USER." >&2
+    exit 2
+fi
+
+# 10. Logs.
+if [ -z "$LOG_DIR" ]; then
+    LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/balbu-bateria.XXXXXX")"
+fi
+mkdir -p "$LOG_DIR"
+
+echo "Bateria: ${#SELECCION[@]} tests contra $DB_NAME en $DB_HOST:$DB_PORT"
+echo "Logs: $LOG_DIR"
+echo
+
+fallos=0
+fallidos=()
+
+# 11. Build.
+if [ "$BUILD" = "1" ] && [ -z "$ONLY" ]; then
+    printf '=== build === '
+    if bash build.sh >"$LOG_DIR/build.log" 2>&1; then
+        echo "OK"
+    else
+        echo "FALLO"
+        echo "El build fallo; no se corre ningun test. Ver $LOG_DIR/build.log" >&2
+        exit 1
+    fi
+fi
+
+# 12. check-app-sps.
+if [ -z "$ONLY" ]; then
+    printf '=== check-app-sps === '
+    if bash db/check-app-sps.sh >"$LOG_DIR/check-app-sps.log" 2>&1; then
+        echo "OK"
+    else
+        echo "FALLO"
+        fallos=$((fallos + 1))
+        fallidos+=("check-app-sps")
+    fi
+fi
+
+# 13. Tests.
+total=${#SELECCION[@]}
+i=0
+for t in "${SELECCION[@]}"; do
+    i=$((i + 1))
+    base="$(basename "$t" .sh)"
+    log="$LOG_DIR/$base.log"
+    inicio=$(date +%s)
+    if timeout "$TEST_TIMEOUT" bash "$t" </dev/null >"$log" 2>&1; then
+        estado="OK"
+    else
+        rc=$?
+        if [ "$rc" -eq 124 ]; then
+            estado="TIMEOUT"
+        else
+            estado="FALLO"
+        fi
+        fallos=$((fallos + 1))
+        fallidos+=("$t")
+    fi
+    fin=$(date +%s)
+    printf '[%2d/%2d] %-34s %-7s %3ss\n' "$i" "$total" "$base" "$estado" "$((fin - inicio))"
+done
+
+# 14. Resumen.
+echo
+echo "=== RESUMEN ==="
+echo "Base: $DB_NAME en $DB_HOST:$DB_PORT"
+echo "Pasan: $((total - fallos)) / $total"
+if [ "$fallos" -gt 0 ]; then
+    echo "Fallan: $fallos"
+    printf '  - %s\n' "${fallidos[@]}"
+    echo "Logs: $LOG_DIR"
+    exit 1
+fi
+echo "Todo en verde. Logs: $LOG_DIR"
+exit 0
