@@ -290,6 +290,8 @@ Fuente: `modulos/21- VENTAS.sql`, seccion DETALLES_VENTA · Revisado: 14/11/2026
 7. stock insuficiente (sin fila de inventario = 0) → `ERROR: STOCK INSUFICIENTE.`
 8. producto repetido → `ERROR: EL PRODUCTO YA ESTA EN ESTA VENTA.`
 9. tasa de ITBIS ausente → `ERROR: FALTA LA TASA ITBIS EN CONFIGURACION.`
+10. tasa de ITBIS en `0` (o con un valor que no es número) →
+    `ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO.`
 
 **Cálculos:**
 - `MONTO_ITBIS = ROUND(subtotal_con_descuento × tasa / 100, 2)`

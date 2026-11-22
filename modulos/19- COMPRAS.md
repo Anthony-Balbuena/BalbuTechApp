@@ -674,6 +674,8 @@ ITBIS)**.
 6. precio `<= 0` → `ERROR: PRECIO INVALIDA.`
 7. producto repetido → `ERROR: PRODUCTO YA AGREGADO.`
 8. tasa de ITBIS ausente → `ERROR: FALTA LA TASA ITBIS EN CONFIGURACION.`
+9. tasa de ITBIS en `0` (o con un valor que no es número) →
+   `ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO.`
 
 Inserta y devuelve `EXITO: PRODUCTO AGREGADO.` o, si el neto iguala o supera el
 precio de venta,
@@ -697,17 +699,25 @@ precio de venta,
 
 #### `SP_MODIFICAR_LINEA_COMPRA(P_ID_COMPRA, P_ID_PRODUCTO, P_CANTIDAD, P_PRECIO)`
 
-**La app no la llama.** Corrige cantidad o precio de una línea de una compra
-`ABIERTA`. **No hace `UPDATE`** (está prohibido por trigger): **borra la línea
-vieja e inserta la nueva**, así los mismos triggers reajustan stock, total,
-bitácora y costo. `P_PRECIO` es de factura, con el mismo cálculo de ITBIS.
+**La app la llama** desde la pantalla de Compras ("Modificar linea") desde el
+21/11/2026. Corrige cantidad o precio de una línea de una compra `ABIERTA`. **No
+hace `UPDATE`** (está prohibido por trigger): **borra la línea vieja e inserta la
+nueva**, así los mismos triggers reajustan stock, total, bitácora y costo.
+`P_PRECIO` es de factura, con el mismo cálculo de ITBIS.
 
 > (21/11/2026) **Misma excepción que el alta:** si el producto es exento
 > (`EXENTO_ITBIS = 1`), `P_PRECIO` se toma como neto y `MONTO_ITBIS` queda en `0.00`.
 
-Valida producto en la compra, compra `ABIERTA`, cantidad y precio positivos y
-producto `ACTIVO`. Devuelve `EXITO: LINEA MODIFICADA.` (+ la advertencia de
-margen si aplica).
+Valida producto en la compra, compra `ABIERTA`, cantidad y precio positivos,
+producto `ACTIVO` y la tasa de ITBIS: ausente →
+`ERROR: FALTA LA TASA ITBIS EN CONFIGURACION.`; en `0` o no numérica →
+`ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO.` Devuelve
+`EXITO: LINEA MODIFICADA.` (+ la advertencia de margen si aplica).
+
+> (22/11/2026) El guard de la tasa está **después** del borrado de la línea vieja.
+> No pierde datos por eso: el `EXIT HANDLER` hace `ROLLBACK` cuando el SP abrió la
+> transacción, que es el caso de la app. Anidado dentro de otra transacción, el
+> rollback queda para quien llama — la intención declarada del SP.
 
 > **Consecuencias del borrar-y-reescribir:** el `ID_DETALLE_COMPRA` cambia (la
 > línea es nueva), y el stock se devuelve y se vuelve a sumar. Las devoluciones

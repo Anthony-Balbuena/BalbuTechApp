@@ -17,6 +17,10 @@
 #   S4  devolucion de linea exenta -> ITBIS reembolsado = 0.00
 #   S4  devolucion de linea gravada con la tasa cambiada despues de vender ->
 #       devuelve el ITBIS que se COBRO, no el que esta vigente hoy
+#   Guarda de la tasa (22/11/2026): con ITBIS = 0 los tres SP avisan que la tasa
+#       debe ser mayor a cero, y sin la fila siguen avisando que falta. Antes,
+#       los dos casos salian con el mismo mensaje de "falta", que mandaba a
+#       buscar una fila que si existe.
 #
 # Todo corre DENTRO de una transaccion que se revierte: no deja datos.
 # Es SQL puro, no necesita el binario de la app.
@@ -145,6 +149,33 @@ SELECT IF((SELECT MONTO_ITBIS_REEMBOLSADO FROM DEVOLUCIONES WHERE ID_DETALLE_VEN
          (SELECT MONTO_ITBIS_REEMBOLSADO FROM DEVOLUCIONES WHERE ID_DETALLE_VENTA = @d2 ORDER BY ID_DEVOLUCION DESC LIMIT 1),
          ' en vez de ', @itbis_esperado));
 
+-- ------------------- GUARDA DE LA TASA DE EMPRESA (22/11/2026) --------------
+-- El 0 % de empresa sigue rechazado: eso es decision de negocio aparte (item 8
+-- del P1). Lo que se prueba aca es que el mensaje diga la verdad. Antes, con
+-- ITBIS = 0, los tres SP cortaban con "FALTA LA TASA ITBIS EN CONFIGURACION",
+-- que manda a buscar una fila que si existe y esta en cero.
+INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA)
+VALUES ('EN_PROCESO', @emp, @cli, 0.00, 'ZZ-TASA-CERO-V', NOW());
+SET @v3 = LAST_INSERT_ID();
+UPDATE CONFIGURACION SET VALOR = '0' WHERE CLAVE = 'ITBIS';
+CALL SP_AGREGAR_DETALLE_VENTA(@v3, @p_gravado, 1, @emp, 0.00);
+CALL 22_SP_AGREGAR_DETALLE_COMPRA(@c2, @p_exento, 1, 100.00);
+CALL SP_MODIFICAR_LINEA_COMPRA(@c1, @p_exento, 3, 100.00);
+
+-- Tasa ausente de verdad: el mensaje de siempre tiene que seguir saliendo.
+-- (La linea de @c1 ya no existe: la borro el modificar rechazado de arriba, que
+-- dentro de esta transaccion no tiene rollback propio. Por eso aca se usa otra.)
+DELETE FROM CONFIGURACION WHERE CLAVE = 'ITBIS';
+CALL SP_AGREGAR_DETALLE_VENTA(@v3, @p_gravado, 1, @emp, 0.00);
+CALL 22_SP_AGREGAR_DETALLE_COMPRA(@c2, @p_exento, 1, 100.00);
+CALL SP_MODIFICAR_LINEA_COMPRA(@c2, @p_gravado, 3, 100.00);
+
+-- Ningun rechazo dejo datos.
+SELECT IF((SELECT COUNT(*) FROM DETALLES_VENTA WHERE ID_VENTA = @v3) = 0,
+  'OK tasa rechazada: la venta quedo sin lineas', 'FALLO un rechazo de tasa agrego la linea igual');
+SELECT IF((SELECT COUNT(*) FROM DETALLE_COMPRA WHERE ID_COMPRA = @c2 AND ID_PRODUCTO = @p_exento) = 0,
+  'OK tasa rechazada: la compra quedo sin la linea nueva', 'FALLO un rechazo de tasa agrego la linea de compra');
+
 ROLLBACK;
 SQL
 )
@@ -153,6 +184,28 @@ echo "$OUT" | grep -E '^(OK|FALLO) ' | sed 's/^/  /'
 
 ok=$(echo "$OUT" | grep -c '^OK ')
 fallo=$(echo "$OUT" | grep -c '^FALLO ')
+
+# --- Guarda de la tasa: los mensajes de un SIGNAL no se leen desde SQL puro,
+# van al stderr de mariadb. Se cuentan: 3 sitios con la tasa en 0 y los mismos
+# 3 con la fila ausente. Contar es robusto y no depende del orden en que se
+# mezclen stdout y stderr. Si un sitio quedara sin arreglar, los dos conteos
+# se mueven y esto falla.
+nueva=$(echo "$OUT" | grep -c 'DEBE SER UN NUMERO MAYOR A CERO')
+falta=$(echo "$OUT" | grep -c 'FALTA LA TASA ITBIS EN CONFIGURACION')
+if [ "$nueva" -eq 3 ]; then
+    echo "  OK con ITBIS=0 los 3 SP avisan que la tasa debe ser mayor a cero"
+    ok=$((ok + 1))
+else
+    echo "  FALLO con ITBIS=0 se esperaban 3 avisos de 'mayor a cero' y hay $nueva"
+    fallo=$((fallo + 1))
+fi
+if [ "$falta" -eq 3 ]; then
+    echo "  OK sin la fila ITBIS los 3 SP siguen diciendo que falta"
+    ok=$((ok + 1))
+else
+    echo "  FALLO con la fila ITBIS borrada se esperaban 3 avisos de 'falta' y hay $falta"
+    fallo=$((fallo + 1))
+fi
 
 if [ "$fallo" -ne 0 ]; then
     echo "FALLO: $fallo de $((ok + fallo)) pruebas de exencion de ITBIS fallaron."

@@ -243,11 +243,15 @@ batería completa se corrió después de los checks: **31/31 en verde**.
 
 ### 8. Hallazgos del mapa de módulos (21/10)
 
-- [ ] **`FN_TASA_ITBIS` no permite 0 %**: cae al 18 por diseño (`IF V_TXT + 0 > 0`).
-  (21/11/2026) **Sigue pendiente y es un tema aparte**: el dueño eligió la exención de
-  ITBIS **por producto** (`PRODUCTOS.EXENTO_ITBIS`, ver `odd/tasks/exencion-itbis.md`),
-  que no toca `FN_TASA_ITBIS` ni la tasa global. Bajar la tasa a 0 sigue siendo el otro
-  camino, con sus propios 5 SP que duplican la regla.
+> **Ítem cerrado el 22/11/2026.** La tasa de empresa en 0 % sigue rechazada a propósito:
+> el dueño eligió la exención **por producto** (`PRODUCTOS.EXENTO_ITBIS`, ver
+> `odd/tasks/exencion-itbis.md`), que no toca `FN_TASA_ITBIS` ni la tasa global. Lo que
+> se arregló fue el mensaje: con `ITBIS = 0` la línea de venta y las dos de compra
+> cortaban diciendo que la tasa **faltaba**, cuando en realidad estaba puesta en cero
+> (y las pantallas de ventas, compras y productos mostraban 18 %). Ahora esos tres SP
+> dicen `ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO.` y el caso de fila
+> ausente conserva su mensaje de siempre; `db/test-itbis-exento.sh` fija los dos. El 0 %
+> global no se va a implementar: la exención por producto cubre el caso real.
 
 ### 9. Inventario: qué SP y qué trigger no llama nadie (12/11/2026, actualizado el 19/11/2026)
 

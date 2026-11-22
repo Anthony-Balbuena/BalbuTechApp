@@ -1724,9 +1724,16 @@ proc_label: BEGIN
 
     -- 2. INSERCIÓN
     -- (11/10/2026) ITBIS con la tasa vigente (foto histórica por línea).
+    -- (22/11/2026) Dos casos distintos: sin la fila la tasa falta de verdad; con
+    -- la fila en 0 (o con un valor que no es numero) esta puesta y no sirve. El
+    -- 0 % de empresa se rechaza a proposito: el mensaje tiene que decir eso.
     SELECT VALOR INTO V_TASA_TXT FROM CONFIGURACION WHERE CLAVE = 'ITBIS';
-    IF V_TASA_TXT IS NULL OR V_TASA_TXT + 0 <= 0 THEN
+    IF V_TASA_TXT IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: FALTA LA TASA ITBIS EN CONFIGURACION.';
+        LEAVE proc_label;
+    END IF;
+    IF V_TASA_TXT + 0 <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO.';
         LEAVE proc_label;
     END IF;
     SET V_TASA = V_TASA_TXT + 0;
@@ -1929,9 +1936,16 @@ proc_label: BEGIN
 
     -- 5. Entra la linea nueva: vuelve a sumar stock y TOTAL
     -- (11/10/2026) ITBIS con la tasa vigente (foto histórica por línea).
+    -- (22/11/2026) Dos casos distintos: sin la fila la tasa falta de verdad; con
+    -- la fila en 0 (o con un valor que no es numero) esta puesta y no sirve. El
+    -- 0 % de empresa se rechaza a proposito: el mensaje tiene que decir eso.
     SELECT VALOR INTO V_TASA_TXT FROM CONFIGURACION WHERE CLAVE = 'ITBIS';
-    IF V_TASA_TXT IS NULL OR V_TASA_TXT + 0 <= 0 THEN
+    IF V_TASA_TXT IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: FALTA LA TASA ITBIS EN CONFIGURACION.';
+        LEAVE proc_label;
+    END IF;
+    IF V_TASA_TXT + 0 <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO.';
         LEAVE proc_label;
     END IF;
     SET V_TASA = V_TASA_TXT + 0;

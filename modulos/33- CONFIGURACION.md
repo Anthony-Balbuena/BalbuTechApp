@@ -64,8 +64,15 @@ ventas, compras y productos para mostrar precios con impuesto.
 > (21/11/2026) **Ojo: esto es la tasa de toda la empresa, no la exención por producto.**
 > Un producto con `PRODUCTOS.EXENTO_ITBIS = 1` no lleva ITBIS en sus líneas de venta ni
 > de compra **sin tocar esta tasa** (ver módulo 9). Son dos mecanismos distintos: bajar
-> la tasa a 0 afecta a todos los productos; la exención es por producto. El 0 %
-> global sigue pendiente en `PENDIENTES.md`.
+> la tasa a 0 afecta a todos los productos; la exención es por producto.
+>
+> (22/11/2026) El 0 % global **no se va a implementar**: la exención por producto cubre
+> el caso real y lo que quedó arreglado es el mensaje. Los tres SP que leen la tasa para
+> calcular (la línea de venta y las dos líneas de compra) mezclaban dos casos distintos:
+> con `ITBIS = 0` cortaban con `ERROR: FALTA LA TASA ITBIS EN CONFIGURACION.`, que manda
+> a buscar una fila que sí existe. Ahora la fila ausente sigue diciendo "falta", y el
+> valor en 0 (o no numérico) dice
+> `ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO.`
 >
 > **No hay tope superior**: un `VALOR` de `999` devuelve `999.00` y
 > `DECIMAL(5,2)` lo corta en silencio. Nada valida que sea un porcentaje.
