@@ -239,9 +239,7 @@ batería completa se corrió después de los checks: **31/31 en verde**.
 
 ### 7. Bugs y deuda con impacto
 
-- [ ] **`CONTRATOS.SALARIO` sigue legible** — el flujo de contratos pendientes lo lee directo (`empleados.cpp:114`). Si se quiere cerrar, hay que pasarlo a un SP.
 - [ ] **`balbu_app` tiene grants sobre `BALBU_TECH_TEST` en el servidor de producción** — no hace falta ahí; quitarlo cuando el test deje de correr contra la misma instancia.
-- [x] **`SP_ACTUALIZAR_VACACIONES`**: validaba solo existencia, `PENDIENTE`, "ya terminó" y fin ≥ inicio. **Cerrado el 21/11/2026**: el SP ahora re-valida solapamiento (excluyendo la propia fila) y que la fecha de inicio no quede en el pasado, y la pantalla de edición existe ("Empleados → Gestionar vacaciones → 3 Editar fechas"). **Decidido el 21/11/2026: editan solo admin/RRHH** (gate `GESTIONAR_VACACIONES_EMPLEADO`), no el dueño de la solicitud. El tope anual ya lo cubría el trigger `TR_VALIDAR_LIMITE_VACACIONES_UPDATE`.
 
 ### 8. Hallazgos del mapa de módulos (21/10)
 
