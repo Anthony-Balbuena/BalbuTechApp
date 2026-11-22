@@ -28,6 +28,12 @@
 # Validar el resultado es mas honesto que confiar en el codigo de salida de un
 # REVOKE que puede no aplicar.
 #
+# (22/11/2026) Los esquemas de prueba ya no llevan grants permanentes de la app
+# en el servidor de la viva (item 7 del P1): se revocaron el 22/11/2026 y ahora
+# db/run-all-tests.sh los repone con este script antes de correr la bateria. Si
+# corres la bateria, los grants de BALBU_TECH_TEST vuelven; los de PRE, TEST_V92
+# y demas esquemas viejos no, porque nadie los repone.
+#
 # Sale 0 si todas las cuentas quedaron bien, 1 si alguna quedo mal o si el
 # archivo de privilegios fallo, 2 si el script no pudo trabajar (sin conexion,
 # sin permisos, esquema o cuentas inexistentes).

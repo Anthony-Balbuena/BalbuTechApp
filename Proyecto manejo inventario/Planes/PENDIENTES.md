@@ -239,7 +239,7 @@ batería completa se corrió después de los checks: **31/31 en verde**.
 
 ### 7. Bugs y deuda con impacto
 
-- [ ] **`balbu_app` tiene grants sobre `BALBU_TECH_TEST` en el servidor de producción** — no hace falta ahí; quitarlo cuando el test deje de correr contra la misma instancia.
+> **Ítem cerrado el 22/11/2026.** Los tres bullets quedaron hechos: `CONTRATOS.SALARIO` (commit `66a4ee2`), `SP_ACTUALIZAR_VACACIONES` con su pantalla de edición (commit `4358e0e`) y los grants de `balbu_app` sobre los esquemas de prueba, revocados el 22/11/2026 (quedan sin privilegios permanentes; la batería los repone sola con `db/aplicar-grants.sh`).
 
 ### 8. Hallazgos del mapa de módulos (21/10)
 

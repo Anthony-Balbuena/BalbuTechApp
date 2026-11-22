@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bateria completa de pruebas de aceptacion (automatico).
 #
-# Corre el build, check-app-sps y todos los tests de db/ contra BALBU_TECH_TEST.
+# Corre el build, check-app-sps, los grants de la app y todos los tests de db/ contra BALBU_TECH_TEST.
 # Nunca corre contra la base viva: si DB_NAME no empieza con BALBU_TECH_TEST,
 # se niega con exit 2.
 #
@@ -226,6 +226,26 @@ if [ -z "$ONLY" ]; then
         fallos=$((fallos + 1))
         fallidos+=("check-app-sps")
     fi
+fi
+
+# 12.b Grants de la app sobre la base de prueba.
+# (22/11/2026) La cuenta de la app ya NO conserva privilegios permanentes sobre
+# los esquemas de prueba en el servidor de la viva (item 7 del P1: solo le
+# quedaba EXECUTE en la viva, que es la forma endurecida). La bateria los repone
+# aca, con root, antes de correr los tests. Es idempotente y valida el
+# resultado, asi que correrlo de mas no ensucia nada. Corre tambien con --only:
+# sin esto, un --only despues del revoke falla con errores de permiso.
+printf '=== grants de la app === '
+if [ -z "${DB_ROOT_PASSWORD:-}" ]; then
+    echo "AVISO (sin DB_ROOT_PASSWORD: se usan los grants que ya tenga la base)"
+elif DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" bash db/aplicar-grants.sh "$DB_NAME" \
+        >"$LOG_DIR/grants.log" 2>&1; then
+    echo "OK"
+else
+    echo "FALLO"
+    fallos=$((fallos + 1))
+    fallidos+=("grants")
+    tail -n 5 "$LOG_DIR/grants.log" >&2
 fi
 
 # 13. Tests.
