@@ -9,14 +9,15 @@ el empleado, se borran sus vacaciones (`ON DELETE CASCADE`).
 **Es consultado por:** `ASISTENCIA_EMPLEADOS` (11) — solo una vacación
 `APROBADO` bloquea el registro y la justificación de asistencia.
 **La usa la app:** `vacaciones.cpp` — `misVacacionesUI()` para el historial y
-la solicitud propia; `gestionarVacacionesUI()` para que RRHH/ADMIN apruebe o
-rechace pendientes.
+la solicitud propia; `gestionarVacacionesUI()` para que RRHH/ADMIN apruebe,
+rechace o corrija las fechas de las pendientes.
 
 > **Pantallas:** "Mis vacaciones" en el menú principal (permiso
-> `SOLICITAR_PERMISO`, el mismo de "Mis permisos") y "17. Gestionar
+> `SOLICITAR_PERMISO`, el mismo de "Mis permisos") y "13. Gestionar
 > vacaciones" dentro del submenú de Empleados (gate `GESTIONAR_VACACIONES_EMPLEADO`).
+> El empleado no edita: la edición de fechas vive en la pantalla de gestión.
 
-Fuente: `modulos/12- VACACIONES_EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 21/10/2026.
+Fuente: `modulos/12- VACACIONES_EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 21/11/2026.
 
 ## Tablas
 
@@ -105,27 +106,43 @@ refrescar el historial propio después de cada solicitud.
 
 ### `SP_ACTUALIZAR_VACACIONES(P_ID_VACACION, P_NUEVA_INICIO, P_NUEVA_FIN)`
 
-Registro inexistente → `ERROR: REGISTRO DE VACACIONES NO ENCONTRADO.`
-Estado distinto de `PENDIENTE` →
-`ERROR: SOLO SE PUEDEN MODIFICAR VACACIONES PENDIENTES.`
-Ya terminadas (`FECHA_FIN < CURDATE()`) →
-`ERROR: NO SE PUEDEN MODIFICAR VACACIONES QUE YA TERMINARON.`
-Fechas efectivas invertidas (combinando lo enviado y lo actual) →
-`ERROR: LA FECHA DE FIN NO PUEDE SER MENOR A LA DE INICIO.`
+Corrige las fechas de una solicitud **`PENDIENTE`**. Un parámetro en `NULL`
+deja la fecha como estaba. Es lo que llama la opción "Editar fechas" de la
+pantalla de gestión.
 
-Actualiza con `COALESCE` (NULL conserva) y repite `AND ESTADO = 'PENDIENTE'`
+**Validaciones en orden (`SIGNAL 45000`):**
+1. ID inexistente → `ERROR: REGISTRO DE VACACIONES NO ENCONTRADO.`
+2. estado distinto de `PENDIENTE` →
+   `ERROR: SOLO SE PUEDEN MODIFICAR VACACIONES PENDIENTES.`
+3. ya terminada (`FECHA_FIN < CURDATE()`) →
+   `ERROR: NO SE PUEDEN MODIFICAR VACACIONES QUE YA TERMINARON.`
+4. fecha de inicio efectiva anterior a hoy →
+   `ERROR: LA FECHA DE INICIO NO PUEDE SER ANTERIOR A HOY.`
+5. fechas efectivas invertidas (combinando lo enviado y lo actual) →
+   `ERROR: LA FECHA DE FIN NO PUEDE SER MENOR A LA DE INICIO.`
+6. solapamiento con otra solicitud **no `RECHAZADO`** del mismo empleado
+   (mismo criterio de tres cruces que el alta) →
+   `ERROR: EL EMPLEADO YA TIENE VACACIONES PENDIENTES O APROBADAS EN ESE RANGO.`
+
+Actualiza con las fechas efectivas y repite `AND ESTADO = 'PENDIENTE'`
 como guarda atómica. Devuelve
 `EXITO: VACACIONES (ID: <id>) ACTUALIZADAS CORRECTAMENTE PARA EL EMPLEADO ID: <id>.`
 
-> **Huecos conocidos (21/10/2026, verificados ejecutando el SP):**
-> - **No re-valida el solapamiento** con otras vacaciones (el alta sí): una
->   pendiente se puede mover encima de una aprobada y devuelve `EXITO`.
-> - **No valida que la fecha nueva sea futura**: solo mira que la vacación no
->   haya terminado, así que se puede editar hacia el pasado.
+> **Huecos cerrados (21/11/2026):** hasta esta fecha el SP no re-validaba el
+> solapamiento (se podía mover una pendiente encima de una aprobada y devolvía
+> `EXITO`) ni miraba que la fecha quedara en el pasado. Se cerraron al cablear
+> la pantalla de edición, que los hacía alcanzables.
 >
-> El tope de 15 días sí se re-valida por el trigger
-> `TR_VALIDAR_LIMITE_VACACIONES_UPDATE`. Ninguno de los dos huecos es alcanzable
-> desde la app: la pantalla de vacaciones solo lista y da de alta.
+> **Ojo con la regla 4:** se valida sobre las fechas **efectivas**, así que una
+> solicitud que ya arrancó (inicio en el pasado, fin todavía futuro) no se puede
+> editar: para ese caso queda aprobar o rechazar. Es la misma regla del alta,
+> que tampoco acepta fechas pasadas.
+>
+> **Solapamiento:** el chequeo excluye la propia fila (`ID_VACACION <>
+> P_ID_VACACION`); si no, cualquier edición se rechazaría contra sí misma.
+>
+> El tope de 15 días lo re-valida el trigger
+> `TR_VALIDAR_LIMITE_VACACIONES_UPDATE`.
 
 ### `SP_REPORTE_DIAS_CONSUMIDOS(P_ID_EMPLEADO)`
 
@@ -186,12 +203,15 @@ cuente dos veces. Mismo mensaje de error.
    solicitud": fecha inicio y fecha fin (`YYYY-MM-DD`). Llama a
    `SP_SOLICITAR_VACACIONES`, muestra `MENSAJE` o el error SQL y refresca el
    historial. No edita ni borra.
-2. **Gestión (RRHH/ADMIN):** "Empleados" → "17. Gestionar vacaciones". Lista
+2. **Gestión (RRHH/ADMIN):** "Empleados" → "13. Gestionar vacaciones". Lista
    los pendientes con `SP_LISTAR_VACACIONES_PENDIENTES`, pide el ID y la
-   acción (1 aprobar / 2 rechazar), llama a `SP_GESTIONAR_VACACION` y muestra
-   `MENSAJE` o el error SQL. Repite hasta que el usuario elige 0. Una
+   acción (1 aprobar / 2 rechazar / 3 editar fechas). Aprobar y rechazar
+   llaman a `SP_GESTIONAR_VACACION`; editar pide las fechas nuevas (Enter deja
+   la que estaba) y llama a `SP_ACTUALIZAR_VACACIONES`. En los tres casos
+   muestra `MENSAJE` o el error SQL. Repite hasta que el usuario elige 0. Una
    solicitud ya resuelta vuelve a fallar con "solo se pueden gestionar
-   vacaciones pendientes": no hay doble resolución.
+   vacaciones pendientes": no hay doble resolución. Editar no cambia el
+   estado: la solicitud sigue `PENDIENTE`.
 3. **Efecto en asistencia (módulo 11):** una vacación **`APROBADO`** que cubre
    la fecha bloquea el registro y la justificación de asistencia. Una
    `PENDIENTE` o `RECHAZADO` no bloquea.
@@ -202,10 +222,14 @@ cuente dos veces. Mismo mensaje de error.
   inclusive), por SP y por trigger. Reservan las pendientes y las aprobadas;
   las rechazadas liberan cupo.
 - **Sin solapamiento** con vacaciones pendientes o aprobadas (las rechazadas
-  no bloquean).
-- **No se solicitan vacaciones en el pasado** (alta).
-- **No se editan vacaciones aprobadas, rechazadas ni terminadas**; la UI no
-  edita.
+  no bloquean). Vale para el alta y para la edición de fechas.
+- **La fecha de inicio no puede quedar en el pasado**: ni al solicitar ni al
+  editar.
+- **Solo se editan solicitudes `PENDIENTE` que no hayan terminado.** Las
+  aprobadas, las rechazadas y las ya terminadas no se tocan, y editar no
+  cambia el estado.
+- **Quién edita las fechas:** RRHH/ADMIN (gate
+  `GESTIONAR_VACACIONES_EMPLEADO`). El empleado solo pide y mira su historial.
 - **Estados:** `PENDIENTE` (default), `APROBADO`, `RECHAZADO`.
 - **Una sola resolución**: solo una solicitud `PENDIENTE` pasa a `APROBADO` o
   `RECHAZADO`; el SP no permite volver a gestionarla.

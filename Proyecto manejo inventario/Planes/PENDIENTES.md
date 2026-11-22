@@ -241,7 +241,7 @@ batería completa se corrió después de los checks: **31/31 en verde**.
 
 - [ ] **`CONTRATOS.SALARIO` sigue legible** — el flujo de contratos pendientes lo lee directo (`empleados.cpp:114`). Si se quiere cerrar, hay que pasarlo a un SP.
 - [ ] **`balbu_app` tiene grants sobre `BALBU_TECH_TEST` en el servidor de producción** — no hace falta ahí; quitarlo cuando el test deje de correr contra la misma instancia.
-- [ ] **`SP_ACTUALIZAR_VACACIONES`**: al cablear la edición, validar solapamiento y fecha futura (hoy no lo hace; no es alcanzable desde la UI). **No se borra**: es la base de esa pantalla y el trigger `TR_VALIDAR_LIMITE_VACACIONES_UPDATE` ya cubre el tope anual.
+- [x] **`SP_ACTUALIZAR_VACACIONES`**: validaba solo existencia, `PENDIENTE`, "ya terminó" y fin ≥ inicio. **Cerrado el 21/11/2026**: el SP ahora re-valida solapamiento (excluyendo la propia fila) y que la fecha de inicio no quede en el pasado, y la pantalla de edición existe ("Empleados → Gestionar vacaciones → 3 Editar fechas"). **Decidido el 21/11/2026: editan solo admin/RRHH** (gate `GESTIONAR_VACACIONES_EMPLEADO`), no el dueño de la solicitud. El tope anual ya lo cubría el trigger `TR_VALIDAR_LIMITE_VACACIONES_UPDATE`.
 
 ### 8. Hallazgos del mapa de módulos (21/10)
 
@@ -300,7 +300,7 @@ rutinas distintas y ningún nombre repetido**. De las que la app no llama:
 | `SP_REPORTE_VENTAS` | 24 | La app usa `_PAGINADO`, pero esta queda "por compatibilidad" (lo dice el `39`) y `check-app-sps.sh` la exige con mapeo `CONSULTAR_REPORTES` |
 | `SP_ESTADO_BLOQUEO_LOGIN` | 28 | `check-app-sps.sh` la exige, `test-lockout.sh` la usa y `mapear-permisos.sql` la mapea. Borrarla es decisión de negocio, no de limpieza |
 | `SP_OBTENER_LOG_USUARIOS` | 29 | Es el único lector de `LOG_USUARIOS`: si Qt le da pantalla, los triggers dejan de ser huérfanos |
-| `SP_ACTUALIZAR_VACACIONES` | 12 | Es la base de la pantalla de edición (ítem 7); le falta la validación, no el uso |
+| `SP_ACTUALIZAR_VACACIONES` | 12 | La usa la pantalla de edición (ítem 7, cableada el 21/11/2026) y `check-app-sps.sh` la exige con mapeo `GESTIONAR_VACACIONES_EMPLEADO` |
 
 #### 9.2 Triggers que escriben donde nadie lee
 
