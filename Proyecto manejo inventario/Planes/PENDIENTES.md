@@ -253,58 +253,126 @@ batería completa se corrió después de los checks: **31/31 en verde**.
 > ausente conserva su mensaje de siempre; `db/test-itbis-exento.sh` fija los dos. El 0 %
 > global no se va a implementar: la exención por producto cubre el caso real.
 
-### 9. Inventario: qué SP y qué trigger no llama nadie (12/11/2026, actualizado el 19/11/2026)
+### 9. Inventario: qué SP y qué trigger no llama nadie (re-medido el 22/11/2026)
 
 Medido con `bash db/cobertura-modulos.sh` (estático, no abre la base) y cruzado
-contra los SP que la app llama y los que esos llaman: **191 definiciones, 191
-rutinas distintas y ningún nombre repetido**. De las que la app no llama:
+contra los SP que la app llama y los que esos llaman: **194 definiciones y 28 sin
+uso, en 18 módulos** (el 12/11 eran 191 y 33). Los cinco que salieron son
+exactamente los que se cablearon: `SP_ANULAR_PAGO_COMPRA`,
+`SP_REGISTRAR_NOTA_CREDITO_COMPRA`, `SP_MODIFICAR_LINEA_COMPRA` y
+`SP_QUITAR_DETALLE_COMPRA` (pantalla de Compras, 21/11) más `SP_ACTUALIZAR_VACACIONES`
+(pantalla de edición, 22/11).
 
-- **33 no las llama nadie**: ni la app, ni otro SP, ni un `CALL` de importación.
-- **4 las llama otro SP**: `SP_EXIGIR_PERMISO`, `SP_REGISTRAR_ACCESO`,
+- **4 los llama otro SP**: `SP_EXIGIR_PERMISO`, `SP_REGISTRAR_ACCESO`,
   `SP_MARCAR_GARANTIAS_VENCIDAS` y `PARA_ACTUALIZARDATOS`. Son infraestructura
   interna: no se tocan.
 
-- [ ] **¿Qué se borra del inventario de SP y triggers?** Está todo listado y
-  clasificado abajo. La decisión es **por grupo**, no por SP suelto.
+> **"Sin llamador" no es "borrable".** El script mide *nadie lo llama*, no *nadie
+> lo usa*. Antes de borrar cualquiera tienen que darse las cuatro: que no lo exija
+> `db/check-app-sps.sh` (ni su bloque MAPEO), que ningún test lo use, que no esté
+> documentado como intencional y que no sea la base de una pantalla prevista.
 
-#### 9.1 Las 33 sin llamador
+- [ ] **¿Qué se borra del inventario de SP y triggers?** Clasificado abajo por lo
+  que **hoy** lo referencia. La decisión es **por grupo**, no por SP suelto.
 
-**a) API sin pantalla — Qt probablemente las quiera, no borrar (27):**
+#### 9.1 Los 28 sin llamador, por lo que los referencia
 
-| Módulo | SP |
+**a) En el contrato de `check-app-sps.sh` (8) — borrarlos obliga a tocar el chequeo:**
+
+| SP | Módulo | Cómo lo exige hoy |
+|---|---|---|
+| `SP_BUSCAR_MARCA`, `SP_LISTAR_MARCAS` | 2 | lista de SPs requeridos |
+| `SP_REPORTE_STOCK_CRITICO` | 9 | lista de SPs requeridos |
+| `SP_KARDEX_PRODUCTO`, `SP_KARDEX_TODOS` | 17 | lista de SPs requeridos |
+| `SP_COMPRAS_ULTIMAS` | 39 | lista de SPs requeridos |
+| `SP_ESTADO_BLOQUEO_LOGIN` | 28 | lista de SPs requeridos + `test-lockout.sh` + mapeo |
+| `SP_REPORTE_VENTAS` | 24 | bloque MAPEO (`CONSULTAR_REPORTES`), no la lista |
+
+> Ninguno de estos aparece en el código de la app: el chequeo los pide porque se
+> generó desde un `grep 'CALL'` viejo. La decisión es si el chequeo se achica o si
+> estos vuelven a tener pantalla.
+
+**b) Usados por tests (4) — borrarlos rompe la batería:**
+
+| SP | Módulo | Quién lo usa |
+|---|---|---|
+| `6_SP_CONSULTAR_HISTORIAL_REGISTRO`, `6_SP_LISTAR_AUDITORIA_GENERAL` | 6 | `test-auditoria-sistema.sh` |
+| `SP_AUMENTO_POR_CARGO` | 8 | `test-historial-laboral.sh` |
+| `SP_LIMPIAR_AUDITORIA` | 6 | `test-auditoria-sistema.sh` |
+
+> **`SP_LIMPIAR_AUDITORIA` es el único destructivo del inventario**: `DELETE FROM
+> AUDITORIA_SISTEMA` de lo más viejo que `P_DIAS` (con guarda de días ≥ 1) y nadie
+> lo llama. O se retira, o espera una pantalla de mantenimiento con permiso propio.
+> En el resto del grupo, se retiran SP **y** test juntos o no se tocan.
+
+**c) Sin ninguna referencia (14) — los únicos candidatos limpios:**
+
+Agrupados por **por qué** están desconectados (medido el 22/11/2026, con el archivo y la
+línea que ocupa su lugar):
+
+| Por qué está sin conexión | SP |
 |---|---|
-| 1 Categorías | `1_SP_CATEGORIAS_POR_FECHA` |
-| 2 Marcas | `SP_BUSCAR_MARCA`, `SP_LISTAR_MARCAS` |
-| 3 Roles | `SP_LISTAR_ROLES` |
-| 6 Auditoría | `6_SP_CONSULTAR_HISTORIAL_REGISTRO`, `6_SP_LISTAR_AUDITORIA_GENERAL`, `SP_LIMPIAR_AUDITORIA` |
-| 7 Clientes | `SP_LISTAR_CLIENTES` |
-| 8 Empleados | `SP_ANIVERSARIOS_MES`, `SP_AUMENTO_POR_CARGO`, `SP_BUSQUEDA_RAPIDA_EMPLEADOS`, `SP_CONSULTAR_EMPLEADOS`, `SP_REPORTE_NOMINA_TOTAL` |
-| 9 Productos | `SP_REPORTE_STOCK_CRITICO` |
-| 10 Usuarios | `SP_BUSCAR_USUARIOS_FILTRADO` |
-| 12 Vacaciones | `SP_CONSULTAR_EMPLEADOS_DE_VACACIONES`, `SP_REPORTE_DIAS_CONSUMIDOS`, `SP_VALIDAR_CUPO_VACACIONES` |
-| 17 Inventario | `SP_KARDEX_PRODUCTO`, `SP_KARDEX_TODOS` |
-| 19 Compras | `SP_ASIGNAR_FACTURA_COMPRA`, `SP_ANULAR_PAGO_COMPRA`, `SP_REGISTRAR_NOTA_CREDITO_COMPRA` |
-| 21 Ventas | `SP_ASIGNAR_FACTURA_VENTA` |
-| 22 Detalle de compra | `SP_MODIFICAR_LINEA_COMPRA`, `SP_QUITAR_DETALLE_COMPRA` |
-| 39 Lecturas | `SP_COMPRAS_ULTIMAS` |
+| La app resuelve eso con un `SELECT` directo; el SP es la versión de biblioteca que la pantalla no adoptó | `SP_LISTAR_CLIENTES` (7, `clientes.cpp:211` y `:228`), `SP_CONSULTAR_EMPLEADOS` y `SP_BUSQUEDA_RAPIDA_EMPLEADOS` (8, `empleados.cpp:223`, `:374`, `:398`) |
+| Existe un hermano que la app sí usa | `SP_LISTAR_ROLES` (3, usa `SP_BUSCAR_ROLES`), `SP_BUSCAR_USUARIOS_FILTRADO` (10, usa `SP_BUSCAR_USUARIOS`), `1_SP_CATEGORIAS_POR_FECHA` (1, usa `SP_LISTAR_CATEGORIAS`) |
+| La pantalla nunca se construyó | `SP_ANIVERSARIOS_MES` y `SP_REPORTE_NOMINA_TOTAL` (8), `SP_CONSULTAR_EMPLEADOS_DE_VACACIONES` y `SP_REPORTE_DIAS_CONSUMIDOS` (12), `SP_OBTENER_LOG_USUARIOS` (29) |
+| **Capacidad inalcanzable** | `SP_ASIGNAR_FACTURA_COMPRA` (19), `SP_ASIGNAR_FACTURA_VENTA` (21) |
+| **Regla que no se aplica** | `SP_VALIDAR_CUPO_VACACIONES` (12) |
 
-**b) Sin cablear a propósito, no es deuda (2):**
+> Ninguno aparece en el código de la app, ni en un test, ni en el chequeo, ni siquiera
+> en `PERMISO_POR_RUTINA`. Ojo: este grupo y el ítem **P-6** ("cablear o retirar lo
+> construido y no cableado") son el mismo hilo — conviene decidirlos juntos para no
+> tener dos listas que se contradicen.
+
+> **Los dos que NO son código muerto:**
+>
+> **`SP_VALIDAR_CUPO_VACACIONES` — es una regla incumplida.** El "no dejar más de la
+> mitad del personal de un cargo de vacaciones a la vez" existe **sólo** en este SP: no
+> la consulta el alta de vacaciones (`SP_SOLICITAR_VACACIONES`), ni la aprobación
+> (`SP_GESTIONAR_VACACION`), ni la app, ni ningún trigger (grep fuera del módulo 12:
+> vacío). Está escrita en la doc del módulo como regla de negocio y **hoy no se cumple
+> en ningún camino**. Decisión: cablearla, o retirarla del manual **y** borrar el SP.
+>
+> **`SP_ASIGNAR_FACTURA_COMPRA` / `SP_ASIGNAR_FACTURA_VENTA` — son la única puerta a un
+> dato que hoy no se puede cargar.** Verificado quién escribe `COMPRAS.FACTURA` y
+> `VENTAS.FACTURA`: **sólo** esos dos SP (`19:328`, `21:319`), ningún trigger ni otro
+> SP. Y ninguna pantalla los llama: la app usa la palabra "FACTURA" como **rótulo del
+> ID** de la compra/venta (`compras.cpp:905`, `ventas.cpp:514`), así que la columna real
+> del número de factura del proveedor queda **siempre vacía**. Decisión: cablearla (una
+> acción "poner factura" en Compras/Ventas) o retirarla junto con la columna.
+>
+> **Para decidir:** los primeros once son reportes y listados sin riesgo (conservarlos no
+> cuesta nada en runtime: un SP que nadie ejecuta no se ejecuta); los otros tres son de
+> negocio, no de limpieza.
+
+> **Fuga de sueldos — resuelta el 22/11/2026 (no era limpieza, era seguridad).** Tres de
+> estos SP devuelven o usan el sueldo y los alcanzaba un rol que no debería. Se arregló
+> **sin borrar nada**:
+>
+> | SP | Qué pasaba | Arreglo |
+> |---|---|---|
+> | `SP_CONSULTAR_EMPLEADOS` (8) | Es `DEFINER`, así que **saltea** el grant de columna de la app, y devolvía `SALARIO`. Lo alcanza `EMPLEADOS_VER` (que también tiene SUBGERENTE). **Demostrado**: con sesión de `prueba.subgerente` devolvió la tabla con los sueldos. | Se le quitó la columna `SALARIO` (sigue siendo la búsqueda general). |
+> | `SP_REPORTE_NOMINA_TOTAL` (8) | Lo alcanzaba `CONSULTAR_REPORTES` (GERENTE, SUBGERENTE y CONTABILIDAD incluidos). | Pasa a exigir `GESTIONAR_SUELDOS`. |
+> | `SP_REGISTRAR_LIQUIDACION` (16) | Mapeo sin sentido: `GESTIONAR_VENTAS`, que tiene **VENDEDOR** → podía registrar una liquidación (usa el sueldo y lo devuelve en el mensaje). | Pasa a exigir `GESTIONAR_SUELDOS`. |
+>
+> Se creó el permiso **`GESTIONAR_SUELDOS`** (ADMIN, RRHH y CONTABILIDAD — los tres roles
+> que definió el dueño para "quién ve sueldos"). La pantalla de nómina y el recibo **no** se
+> tocaron (decisión del dueño: "solo los 3 SP"). Test: los casos 6/7/8 de
+> `db/test-permisos-sp.sh` fijan los roles del permiso, cortan a SUBGERENTE y VENDEDOR en
+> los dos SP, y comprueban que `SP_CONSULTAR_EMPLEADOS` ya no devuelve `SALARIO`.
+>
+> **Pendiente anotado aparte:** GERENTE sigue viendo el sueldo por el recibo
+> (`SP_GENERAR_RECIBO_EMPLEADO`, permiso `GESTIONAR_NOMINA`) y por los SP de alta
+> (`EMPLEADOS_CREAR` / `EMPLEADOS_EDITAR`). Si se quiere cerrar del todo, es la decisión
+> "nómina completa" que quedó descartada por ahora.
+
+**d) Intencionalmente sin cablear (2):**
 
 | Módulo | SP | Nota |
 |---|---|---|
 | 14 Bonos empleados | `SP_ACTUALIZAR_BONO` | Corregir el monto de un bono sin rastro es peor que anularlo y volver a registrarlo, que deja historia. |
-| 16 Liquidaciones | `SP_REGISTRAR_LIQUIDACION` | Parkeado con el módulo 16 (ítem 5). |
+| 16 Liquidaciones | `SP_REGISTRAR_LIQUIDACION` | Parkeado con el módulo 16 (ítem 5). Sigue sin pantalla; el 22/11/2026 se le corrigió el permiso a `GESTIONAR_SUELDOS` (antes caía en `GESTIONAR_VENTAS`). |
 
-**c) Se quedan por compatibilidad o porque cierran una puerta (4):**
-
-| SP | Dónde | Por qué se queda |
-|---|---|---|
-| `SP_REPORTE_VENTAS` | 24 | La app usa `_PAGINADO`, pero esta queda "por compatibilidad" (lo dice el `39`) y `check-app-sps.sh` la exige con mapeo `CONSULTAR_REPORTES` |
-| `SP_ESTADO_BLOQUEO_LOGIN` | 28 | `check-app-sps.sh` la exige, `test-lockout.sh` la usa y `mapear-permisos.sql` la mapea. Borrarla es decisión de negocio, no de limpieza |
-| `SP_OBTENER_LOG_USUARIOS` | 29 | Es el único lector de `LOG_USUARIOS`: si Qt le da pantalla, los triggers dejan de ser huérfanos |
-| `SP_ACTUALIZAR_VACACIONES` | 12 | La usa la pantalla de edición (ítem 7, cableada el 21/11/2026) y `check-app-sps.sh` la exige con mapeo `GESTIONAR_VACACIONES_EMPLEADO` |
-
-#### 9.2 Triggers que escriben donde nadie lee
+#### 9.2 Triggers que escriben donde nadie lee (re-verificado el 22/11/2026)
 
 Criterio: la tabla destino no la nombra la app, ni la lee un SP alcanzable desde
 la app, ni la lee una vista que esos SP consulten. **15 triggers distintos, en 6
@@ -323,6 +391,21 @@ Matiz importante: `LOG_USUARIOS` y `AUDITORIA_SISTEMA` **sí** tienen SP de lect
 (`SP_OBTENER_LOG_USUARIOS`, los `6_*`), pero esos SP tampoco se llaman. Si Qt les
 da pantalla, los triggers dejan de ser huérfanos. La decisión es de negocio: son
 bitácoras, y cada venta o compra pagando su costo puede ser un precio razonable.
+
+> **Re-verificado el 22/11/2026.** La vara es "nadie la **lee**", no "nadie la
+> nombra". Medido sobre las 6 tablas del cuadro (rutinas y vistas que las nombran):
+>
+> - `HISTORIAL_MOVIMIENTOS_PRODUCTO` la escriben los 3 triggers **y** tres SP
+>   alcanzables desde la app (`SP_CANCELAR_VENTA`, `SP_CANCELAR_COMPRA` y
+>   `SP_MOVER_STOCK`, que anotan movimientos compensatorios), y **ninguna rutina ni
+>   vista la consulta**: los 4 SP del módulo 32 no la tocan. Se sostiene.
+> - `HISTORIAL_ESTADOS_COMPRA` y `HISTORIAL_LABORAL_EMPLEADO` están limpias de punta
+>   a punta: **0 rutinas y 0 vistas** las nombran.
+> - Las que sí tienen lector, lo tienen **sin llamador**: `AUDITORIA_SISTEMA` la leen
+>   los dos `6_*` y `SP_LIMPIAR_AUDITORIA` (más el escrito de `SP_FINALIZAR_RECLAMO`,
+>   que sí llama la app), y `LOG_USUARIOS` la leen `SP_OBTENER_LOG_USUARIOS` y la
+>   vista `VIEW_HISTORIAL_CAMBIOS_USUARIOS`. `HISTORIAL_ESTADOS_PRODUCTO` la lee la
+>   vista `VISTA_ULTIMOS_MOVIMIENTOS`.
 
 ---
 

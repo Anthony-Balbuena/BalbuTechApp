@@ -116,7 +116,10 @@ Actualización parcial: `NULL` conserva.
 
 ### `SP_REPORTE_NOMINA_TOTAL()`
 
-**La app no la llama.** Devuelve **2 result sets**: resumen de activos
+**La app no la llama.** Desde el 22/11/2026 exige **`GESTIONAR_SUELDOS`**
+(ADMIN, RRHH y CONTABILIDAD): agrega sueldos, y antes lo alcanzaba cualquier rol
+con `CONSULTAR_REPORTES` (GERENTE y SUBGERENTE incluidos). Devuelve **2 result
+sets**: resumen de activos
 (`TOTAL_EMPLEADOS`, `GASTO_MENSUAL_NOMINA`, `SUELDO_MINIMO`, `SUELDO_MAXIMO`,
 `SUELDO_PROMEDIO`) y desglose `CARGO / EMPLEADOS_POR_CARGO / TOTAL_POR_CARGO`.
 Si no hay activos, un único result set con
@@ -125,8 +128,11 @@ Si no hay activos, un único result set con
 ### `SP_CONSULTAR_EMPLEADOS(P_ID_EMPLEADO, P_FILTRO_NOMBRE)`
 
 **La app no la llama.** Si llega ID, filtra por ID; si no, por nombre parcial;
-si ambos vacíos, lista todo. Devuelve 10 columnas (sin `FECHA_REGISTRO`),
-ordenado por ID **descendente**.
+si ambos vacíos, lista todo. Ordenado por ID **descendente**. Desde el
+22/11/2026 **no devuelve `SALARIO`** (9 columnas, sin `FECHA_REGISTRO` ni
+`SALARIO`): es una búsqueda general abierta a `EMPLEADOS_VER` y el SP es
+`DEFINER`, así que salteaba el grant de columna que la app sí tiene. El sueldo
+sale por los SP de nómina (`GESTIONAR_NOMINA`) y de sueldo (`GESTIONAR_SUELDOS`).
 
 ### `SP_AUMENTO_POR_CARGO(P_ID_EMPLEADO, P_CARGO, P_PORCENTAJE)`
 

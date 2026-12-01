@@ -355,6 +355,11 @@ SP_CONSULTAR_EMPLEADOS
 Busqueda de empleados por ID o por nombre.
 Si llega el ID prioriza ese; si no, busca por nombre con coincidencia
 parcial; si ambos vienen vacios trae la lista completa.
+(22/11/2026) NO devuelve SALARIO: es dato sensible y este SP es una busqueda
+general, abierta a EMPLEADOS_VER (que tambien tiene SUBGERENTE). El SP es
+DEFINER, asi que saltea el grant de columna de la app: la unica forma de no
+filtrar el sueldo por aca es no seleccionarlo. El sueldo sale por los SP de
+nomina (GESTIONAR_NOMINA) y por los de sueldo (GESTIONAR_SUELDOS).
 */
 DROP PROCEDURE IF EXISTS  SP_CONSULTAR_EMPLEADOS ;
 CREATE PROCEDURE SP_CONSULTAR_EMPLEADOS(
@@ -372,7 +377,6 @@ BEGIN
         CEDULA,
         NOMBRE,
         CARGO,
-        SALARIO,
         TELEFONO,
         EMAIL,
         FECHA_INGRESO,

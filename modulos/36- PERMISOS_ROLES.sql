@@ -149,6 +149,14 @@ INSERT INTO PERMISOS (NOMBRE_PERMISO, DESCRIPCION) VALUES
 -- de pagarla. Va aparte de bonos porque no es lo mismo: bonos es cargar y
 -- anular plata suelta, nomina es cerrar el mes de una persona.
 ('GESTIONAR_NOMINA', 'Ver el recibo de nomina y pagarlo'),
+-- (22/11/2026) Datos de sueldo: el reporte de nomina total (agrega sueldos) y la
+-- liquidacion (usa el sueldo y lo devuelve en el mensaje) son dato sensible y
+-- estaban al alcance de roles que no deberian verlos (GERENTE, SUBGERENTE y,
+-- por un mapeo sin sentido, hasta VENDEDOR en la liquidacion). Va aparte de
+-- GESTIONAR_NOMINA a proposito: NO da la pantalla de nomina, solo la capacidad
+-- de leer/registrar sueldo. Los 3 roles autorizados son ADMIN, RRHH y
+-- CONTABILIDAD (los mismos que definio el dueno para "quien ve sueldos").
+('GESTIONAR_SUELDOS', 'Consultar reportes de sueldo y registrar liquidaciones'),
 ('CLIENTES_VER', 'Consultar y buscar clientes'),
 ('CLIENTES_CREAR', 'Registrar clientes'),
 ('CLIENTES_EDITAR', 'Actualizar datos de clientes'),
@@ -208,6 +216,9 @@ ON DUPLICATE KEY UPDATE ROL_NOMBRE = ROL_NOMBRE;
 -- GERENTE: todo lo operativo, menos la administracion de roles y usuarios
 -- (crear roles y usuarios es exclusivo de ADMIN). Los 7 permisos finos de
 -- Empleados y los 4 de Clientes entran por este SELECT (no estan en el NOT IN).
+-- (22/11/2026) GESTIONAR_SUELDOS queda afuera: el sueldo es dato sensible y el
+-- dueno definio que solo lo ven ADMIN, RRHH y CONTABILIDAD. GERENTE conserva
+-- GESTIONAR_NOMINA (la pantalla de nomina), que es otra decision aparte.
 INSERT INTO ROL_PERMISO (ROL_NOMBRE, ID_PERMISO)
 SELECT 'GERENTE', ID_PERMISO
 FROM PERMISOS
@@ -217,7 +228,8 @@ WHERE NOMBRE_PERMISO NOT IN (
     'USUARIOS_CREAR',
     'USUARIOS_EDITAR',
     'USUARIOS_ESTADO',
-    'USUARIOS_CLAVE'
+    'USUARIOS_CLAVE',
+    'GESTIONAR_SUELDOS'
 )
 ON DUPLICATE KEY UPDATE ROL_NOMBRE = ROL_NOMBRE;
 
@@ -245,6 +257,9 @@ WHERE NOMBRE_PERMISO NOT IN (
     'GESTIONAR_BONOS_EMPLEADO',
     -- (18/11/2026) Lo mismo con la nomina: quien paga el mes es gerencia.
     'GESTIONAR_NOMINA',
+    -- (22/11/2026) Y con el sueldo: dato sensible, solo ADMIN, RRHH y
+    -- CONTABILIDAD. El SUBGERENTE es el adversario real de este SP.
+    'GESTIONAR_SUELDOS',
     'GESTIONAR_CONTRATOS'
 )
 ON DUPLICATE KEY UPDATE ROL_NOMBRE = ROL_NOMBRE;
@@ -265,6 +280,8 @@ WHERE NOMBRE_PERMISO IN (
     'GESTIONAR_VACACIONES_EMPLEADO',
     'GESTIONAR_BONOS_EMPLEADO',
     'GESTIONAR_NOMINA',
+    -- (22/11/2026) RRHH ve el sueldo: es uno de los 3 roles autorizados.
+    'GESTIONAR_SUELDOS',
     'GESTIONAR_CONTRATOS',
     'CONSULTAR_REPORTES',
     'CONSULTAR_ASISTENCIA',
@@ -352,6 +369,9 @@ ON DUPLICATE KEY UPDATE ROL_NOMBRE = ROL_NOMBRE;
 
 -- CONTABILIDAD: solo consulta. Sin ventas, stock, personal ni permisos.
 -- (22/10/2026) Clientes: solo CLIENTES_VER (antes CONSULTAR_CLIENTES).
+-- (22/11/2026) Suma GESTIONAR_SUELDOS: el dueno definio que contabilidad ve
+-- los sueldos (reporte de nomina y liquidaciones). Sigue sin la pantalla de
+-- nomina, que es GESTIONAR_NOMINA y no se le dio.
 INSERT INTO ROL_PERMISO (ROL_NOMBRE, ID_PERMISO)
 SELECT 'CONTABILIDAD', ID_PERMISO
 FROM PERMISOS
@@ -359,7 +379,8 @@ WHERE NOMBRE_PERMISO IN (
     'CONSULTAR_REPORTES',
     'CONSULTAR_PRODUCTOS',
     'CLIENTES_VER',
-    'REGISTRAR_ASISTENCIA'
+    'REGISTRAR_ASISTENCIA',
+    'GESTIONAR_SUELDOS'
 )
 ON DUPLICATE KEY UPDATE ROL_NOMBRE = ROL_NOMBRE;
 

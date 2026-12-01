@@ -205,6 +205,54 @@ case "$rechazos_nomina" in
     0) fallo "el rechazo de la nomina no quedo registrado en LOG_PERMISO_SP" ;;
 esac
 
+# --- 6) Datos de sueldo: el permiso y sus roles ----------------------------
+# (22/11/2026) La regla del dueno: el sueldo lo ven ADMIN, RRHH y CONTABILIDAD.
+# GESTIONAR_SUELDOS tiene que existir y estar SOLO en esos tres roles.
+roles_sueldo=$(QA -N -e "SELECT GROUP_CONCAT(RP.ROL_NOMBRE ORDER BY RP.ROL_NOMBRE SEPARATOR ',')
+                           FROM ROL_PERMISO RP JOIN PERMISOS P ON P.ID_PERMISO = RP.ID_PERMISO
+                          WHERE P.NOMBRE_PERMISO = 'GESTIONAR_SUELDOS';")
+if [ "$roles_sueldo" != "ADMIN,CONTABILIDAD,RRHH" ]; then
+    fallo "GESTIONAR_SUELDOS quedo en '$roles_sueldo' (esperado ADMIN,CONTABILIDAD,RRHH)"
+fi
+
+# --- 7) Sueldo: SUBGERENTE y VENDEDOR se cortan en los dos SP --------------
+# El reporte (lee sueldos) y la liquidacion (usa el sueldo y lo devuelve).
+# Se usa un CALL denegado a proposito: la guarda corta ANTES del cuerpo, asi
+# que no inserta ninguna liquidacion ni inactiva a nadie.
+for call in "SP_REPORTE_NOMINA_TOTAL()" \
+            "SP_REGISTRAR_LIQUIDACION($EMP, CURDATE(), 1, 1000, 'RENUNCIA', 'prueba')"; do
+    rutina="${call%%(*}"
+    salida=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN_SUB'; CALL $call;" 2>&1)
+    if ! printf '%s' "$salida" | grep -q "SIN PERMISO"; then
+        fallo "SUBGERENTE pudo llamar $rutina (exige GESTIONAR_SUELDOS)"
+    fi
+done
+salida=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN'; CALL SP_REPORTE_NOMINA_TOTAL();" 2>&1)
+if ! printf '%s' "$salida" | grep -q "SIN PERMISO"; then
+    fallo "VENDEDOR pudo llamar SP_REPORTE_NOMINA_TOTAL (exige GESTIONAR_SUELDOS)"
+fi
+
+# --- 8) SP_CONSULTAR_EMPLEADOS ya no devuelve SALARIO ---------------------
+# SUBGERENTE tiene EMPLEADOS_VER, asi que puede llamarlo: lo que no puede es
+# recibir el sueldo. El SP es DEFINER y saltea el grant de columna, por eso la
+# proteccion es que la columna no exista en el SELECT.
+salida=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN_SUB'; CALL SP_CONSULTAR_EMPLEADOS(NULL, NULL);" 2>&1)
+# La llamada tiene que HABER PASADO: si la guarda la cortara, las dos
+# comprobaciones de abajo pasarian en verde sin probar nada (el output no
+# tendria ni SALARIO ni 1000.00 porque no tendria nada).
+if printf '%s' "$salida" | grep -qE "SIN PERMISO|SESION INVALIDA"; then
+    fallo "SP_CONSULTAR_EMPLEADOS nego la llamada a SUBGERENTE (deberia permitirla, sin sueldo)"
+fi
+if ! printf '%s' "$salida" | grep -q "ID_EMPLEADO"; then
+    fallo "SP_CONSULTAR_EMPLEADOS no devolvio la lista (falta el encabezado ID_EMPLEADO)"
+fi
+if printf '%s' "$salida" | grep -qi "SALARIO"; then
+    fallo "SP_CONSULTAR_EMPLEADOS todavia devuelve la columna SALARIO"
+fi
+if printf '%s' "$salida" | grep -q "1000.00"; then
+    fallo "SP_CONSULTAR_EMPLEADOS filtro un sueldo (1000.00)"
+fi
+
 # Y el permiso correcto si pasa no se prueba aca: de eso se ocupa
 # db/test-nomina-pantalla.sh, que entra a la pantalla con un rol que tiene
 # GESTIONAR_NOMINA y nada mas, dibuja el recibo, cobra y lee el detalle. Este

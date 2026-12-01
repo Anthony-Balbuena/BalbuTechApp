@@ -36,6 +36,11 @@ Fuente: `modulos/16- LIQUIDACIONES.sql` · Base: `BALBU_TECH` · Revisado: 20/10
 
 ### `SP_REGISTRAR_LIQUIDACION(P_ID_EMPLEADO, P_FECHA, P_ANIOS, P_SALARIO, P_MOTIVO, P_OBSERVACION)`
 
+> 22/11/2026: exige **`GESTIONAR_SUELDOS`** (ADMIN, RRHH y CONTABILIDAD). Antes
+> caía en `GESTIONAR_VENTAS`, que tiene **VENDEDOR**: un vendedor podía registrar
+> una liquidación —que usa el sueldo y lo devuelve en el mensaje— sin ser de
+> nómina.
+
 **Manejo transaccional:** si no hay transacción abierta (`@@in_transaction =
 0`) abre una propia y la cierra con `COMMIT`; si hay una externa, no la
 cierra. Un `EXIT HANDLER FOR SQLEXCEPTION` hace `ROLLBACK` solo si la

@@ -117,8 +117,12 @@ ON DUPLICATE KEY UPDATE PERMISO = VALUES(PERMISO);
 -- área o que quedaban sin mapeo. Sin esto quedan en SIN_MAPEO y con exigencia
 -- cortarían llamadas legítimas.
 UPDATE PERMISO_POR_RUTINA SET PERMISO = 'GESTIONAR_VENTAS'
- WHERE RUTINA IN ('SP_MARCAR_GARANTIAS_VENCIDAS', 'SP_REGISTRAR_LIQUIDACION',
+ WHERE RUTINA IN ('SP_MARCAR_GARANTIAS_VENCIDAS',
                   'SP_REGISTRAR_DEVOLUCION', 'SP_DEVOLUCION_PENDIENTE_POR_DETALLE');
+-- (22/11/2026) SP_REGISTRAR_LIQUIDACION salio de este paraguas: GESTIONAR_VENTAS
+-- lo tiene VENDEDOR, asi que un vendedor podia registrar una liquidacion (que
+-- usa el sueldo y lo devuelve en el mensaje). Ahora exige GESTIONAR_SUELDOS,
+-- abajo con el resto de las correcciones de sueldo.
 -- (15/11/2026) SP_REGISTRAR_AVANCE_REPARACION salio de este paraguas: lo tenia
 -- GESTIONAR_VENTAS, que VENDEDOR tiene, asi que un vendedor podia llamar el
 -- avance de reparacion - justo el SP que mueve el stock de repuestos. Ahora va
@@ -157,6 +161,15 @@ DELETE FROM PERMISO_POR_RUTINA WHERE RUTINA = 'SP_LISTAR_BONOS';
 UPDATE PERMISO_POR_RUTINA SET PERMISO = 'GESTIONAR_NOMINA'
  WHERE RUTINA IN ('SP_GENERAR_RECIBO_EMPLEADO', 'SP_PAGAR_NOMINA_EMPLEADO',
                   'SP_LISTAR_BONOS_PENDIENTES_EMPLEADO');
+-- (22/11/2026) Datos de sueldo (item 9, grupo C). El heuristico manda el reporte
+-- de nomina a CONSULTAR_REPORTES (GERENTE, SUBGERENTE y CONTABILIDAD lo tienen)
+-- y la liquidacion a GESTIONAR_VENTAS (lo tiene VENDEDOR): los dos SP quedaban
+-- al alcance de roles que no deben ver sueldo. Ahora exigen GESTIONAR_SUELDOS,
+-- que solo tienen ADMIN, RRHH y CONTABILIDAD (los 3 roles que definio el dueno).
+-- SP_CONSULTAR_EMPLEADOS no entra aca: su fuga se cierra quitandole la columna
+-- SALARIO (es una busqueda general, no un SP de sueldo).
+UPDATE PERMISO_POR_RUTINA SET PERMISO = 'GESTIONAR_SUELDOS'
+ WHERE RUTINA IN ('SP_REPORTE_NOMINA_TOTAL', 'SP_REGISTRAR_LIQUIDACION');
 UPDATE PERMISO_POR_RUTINA SET PERMISO = 'EMPLEADOS_VER'
  WHERE RUTINA = 'SP_ANIVERSARIOS_MES';
 UPDATE PERMISO_POR_RUTINA SET PERMISO = 'GESTIONAR_ROLES'
@@ -395,6 +408,13 @@ UPDATE PERMISO_POR_RUTINA SET EXIGIR = 1
 UPDATE PERMISO_POR_RUTINA SET EXIGIR = 1
  WHERE RUTINA IN ('SP_GENERAR_RECIBO_EMPLEADO', 'SP_PAGAR_NOMINA_EMPLEADO',
                   'SP_LISTAR_BONOS_PENDIENTES_EMPLEADO');
+
+-- (22/11/2026) Datos de sueldo: prender la exigencia de las dos rutinas. No las
+-- llama nadie todavia, asi que prenderlas no cierra ninguna puerta legitima; y
+-- con el interruptor global SECRETO_SISTEMA.EXIGIR_PERMISO_SP en 0, EXIGIR es
+-- lo unico que decide si la guarda corta o solo registra.
+UPDATE PERMISO_POR_RUTINA SET EXIGIR = 1
+ WHERE RUTINA IN ('SP_REPORTE_NOMINA_TOTAL', 'SP_REGISTRAR_LIQUIDACION');
 
 -- (21/11/2026) Exencion de ITBIS: SP_MARCAR_PRODUCTO_EXENTO es una escritura del
 -- catalogo. El heuristico le propone GESTIONAR_PRODUCTOS (corregido arriba) pero
