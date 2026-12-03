@@ -143,7 +143,12 @@ Devuelve `EXITO: COMPRA #<id> CANCELADA Y MERCANCIA REVERTIDA.`
 
 ### `SP_ASIGNAR_FACTURA_COMPRA(P_ID_COMPRA, P_FACTURA)`
 
-**La app no la llama** hoy (la factura se asigna por otra vía o queda `NULL`).
+**Pantalla:** Compras → "Asignar factura del proveedor", con permiso
+`COMPRAS_REGISTRAR`. Pide el ID de compra y el número (máximo 30 caracteres).
+La acción no exige `COMPRAS_VER`; el SP valida la existencia y el estado.
+El número guardado aparece en "Ver compra con IVA" como "Factura del proveedor",
+separado del ID interno. No genera un NCF ni modifica pagos, líneas o totales.
+La opción Volver conserva su numeración anterior.
 
 - Factura vacía/nula → `ERROR: LA FACTURA NO PUEDE ESTAR VACIA.`
 - Compra inexistente → `ERROR: LA COMPRA NO EXISTE.`
@@ -157,6 +162,9 @@ Devuelve `EXITO: COMPRA #<id> CANCELADA Y MERCANCIA REVERTIDA.`
 > dos pasan la validación y choca el índice (`1062`). El `EXIT HANDLER` detecta
 > `SQLSTATE 23000` y devuelve el **mismo mensaje amigable** en vez del error
 > técnico. Es el patrón correcto: validar + confiar en el índice.
+
+Prueba: `db/test-compra-factura.sh` ejecuta la pantalla y los controles de permisos
+en una copia descartable de TEST; elimina su base y cuenta SQL al terminar.
 
 ### `SP_REPORTE_PERIODO_COMPRA(P_DESDE, P_HASTA)`
 
@@ -882,4 +890,3 @@ productos con `FN_COSTO_COMPRA_VIGENTE`.
 - **El total y el costo se recalculan solos**, nunca a mano.
 - **Una compra cancelada no deja costo fantasma** en el producto.
 - **Sin `USE` hardcodeado:** la base la define el `--database` del import.
-

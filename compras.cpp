@@ -48,7 +48,7 @@ struct CierreCompra {
 // ---------------------------------------------------------------------------
 namespace {
 
-enum class AccionCompra { Registrar, Ver, Devolver, Reportes, Pagar, Precios, Cancelar, AnularPago, NotaCredito, ModificarLinea, QuitarDetalle, Volver };
+enum class AccionCompra { Registrar, Ver, Devolver, Reportes, Pagar, Precios, Cancelar, AnularPago, NotaCredito, ModificarLinea, QuitarDetalle, Volver, AsignarFactura };
 
 struct OpcionCompra {
     const char* etiqueta;
@@ -69,7 +69,8 @@ static const vector<OpcionCompra>& opcionesCompras() {
         {"Nota de credito",              "COMPRAS_PAGAR",     AccionCompra::NotaCredito},
         {"Modificar linea",              "COMPRAS_REGISTRAR", AccionCompra::ModificarLinea},
         {"Quitar linea",                 "COMPRAS_REGISTRAR", AccionCompra::QuitarDetalle},
-        {"Volver al Menu Principal",     "",                  AccionCompra::Volver}
+        {"Volver al Menu Principal",     "",                  AccionCompra::Volver},
+        {"Asignar factura del proveedor", "COMPRAS_REGISTRAR", AccionCompra::AsignarFactura}
     };
     return opciones;
 }
@@ -536,6 +537,9 @@ static void mostrarFacturaCompra(int idCompra) {
         printf("ID: %d | Proveedor: %s | Fecha: %s | Estado: %s\n",
                rh->getInt("ID_COMPRA"), rh->getString("PROVEEDOR").c_str(),
                rh->getString("FECHA").c_str(), rh->getString("ESTADO").c_str());
+        if (!rh->isNull("FACTURA")) {
+            cout << "Factura del proveedor: " << rh->getString("FACTURA") << endl;
+        }
         double vItbis = rh->getDouble("ITBIS");
         double vSub = rh->getDouble("SUBTOTAL");
         double vTotal = rh->getDouble("TOTAL_CON_IVA");
@@ -1504,6 +1508,35 @@ static void verPreciosCompraUI() {
     }
 }
 
+static void asignarFacturaCompraUI() {
+    cout << "\n--- ASIGNAR FACTURA DEL PROVEEDOR ---" << endl;
+    try {
+        // Do not require COMPRAS_VER to perform a COMPRAS_REGISTRAR action.
+        int idCompra = (int)leerNumeroConIntentos("ID compra: ", 1, 999999999);
+        string factura = leerDatoSeguro("Numero de factura del proveedor (max. 30 caracteres): ");
+        size_t caracteres = 0;
+        for (unsigned char c : factura) {
+            if ((c & 0xC0) != 0x80) ++caracteres;
+        }
+        if (caracteres > 30) {
+            cout << ROJO << "[!] La factura admite como maximo 30 caracteres." << RESET << endl;
+            return;
+        }
+        std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+            "CALL SP_ASIGNAR_FACTURA_COMPRA(?, ?)"));
+        ps->setInt(1, idCompra);
+        ps->setString(2, factura);
+        string mensaje = Recogermensaje(ps.get());
+        drenarResultados(ps.get());
+        const bool error = mensaje.rfind("Error DB:", 0) == 0 || mensaje.rfind("ERROR:", 0) == 0;
+        cout << (error ? ROJO : VERDE) << mensaje << RESET << endl;
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
+    } catch (const exception &e) {
+        cout << ROJO << "No se pudo asignar la factura: " << e.what() << RESET << endl;
+    }
+}
+
 // Submenu de compras: arma la lista visible con los permisos de la sesion,
 // numera sobre lo visible y despacha por accion. Cada accion pide su permiso
 // fino (COMPRAS_REGISTRAR, VER, DEVOLVER, REPORTES, PAGAR o CANCELAR).
@@ -1537,6 +1570,7 @@ void ejecutarSubmenuCompras() {
             case AccionCompra::ModificarLinea: modificarLineaCompraUI(); break;
             case AccionCompra::QuitarDetalle:  quitarDetalleCompraUI(); break;
             case AccionCompra::Volver:    return;
+            case AccionCompra::AsignarFactura: asignarFacturaCompraUI(); break;
         }
         pausar();
     }

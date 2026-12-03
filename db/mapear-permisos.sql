@@ -311,6 +311,10 @@ UPDATE PERMISO_POR_RUTINA SET PERMISO = 'COMPRAS_PAGAR'
 UPDATE PERMISO_POR_RUTINA SET PERMISO = 'COMPRAS_REGISTRAR'
  WHERE RUTINA IN ('SP_MODIFICAR_LINEA_COMPRA', 'SP_QUITAR_DETALLE_COMPRA');
 
+-- Invoice assignment writes purchase metadata, never a read-only operation.
+UPDATE PERMISO_POR_RUTINA SET PERMISO = 'COMPRAS_REGISTRAR', EXIGIR = 1
+ WHERE RUTINA = 'SP_ASIGNAR_FACTURA_COMPRA';
+
 -- (08/11/2026) Ventas paginado: los tres listados los abren pantallas que
 -- exigen GESTIONAR_VENTAS (cobrar, anular pago y devolucion), y es el mismo
 -- permiso que ya tienen sus hermanas sin paginar.

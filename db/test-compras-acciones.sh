@@ -7,7 +7,7 @@
 #   1. El submenu de Compras muestra "Anular pago", "Nota de credito",
 #      "Modificar linea" y "Quitar linea" para ADMIN (tiene COMPRAS_PAGAR y
 #      COMPRAS_REGISTRAR).
-#   2. El total de opciones visibles es 12 (8 viejas + 4 nuevas).
+#   2. Incluye asignacion de factura: 13 opciones; Volver conserva el numero 12.
 #
 # Uso: DB_NAME=BALBU_TECH_TEST bash db/test-compras-acciones.sh
 set -u
@@ -50,20 +50,20 @@ if ! grep -q "MODULO DE COMPRAS" "$salida"; then
     fail=1
 fi
 
-for label in "Anular pago" "Nota de credito" "Modificar linea" "Quitar linea"; do
+for label in "Anular pago" "Nota de credito" "Modificar linea" "Quitar linea" "Asignar factura del proveedor"; do
     if ! grep -Fq "$label" "$salida"; then
         echo "FALLO: falta la opcion '$label'"
         fail=1
     fi
 done
 
-n=$(sed -n '/MODULO DE COMPRAS/,/Volver al Menu Principal/p' "$salida" | grep -c '^[0-9]\+\. ' || true)
-if [ "$n" -ne 12 ]; then
-    echo "FALLO: $n opciones visibles, se esperaban 12"
+n=$(awk '/=== MODULO DE COMPRAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida" | grep -c '^[0-9]\+\. ' || true)
+if [ "$n" -ne 13 ]; then
+    echo "FALLO: $n opciones visibles, se esperaban 13"
     fail=1
 fi
 
 if [ "$fail" -eq 0 ]; then
-    echo "OK compras-acciones: 4 opciones nuevas y 12 en total"
+    echo "OK compras-acciones: asignar factura y acciones previas, 13 en total"
 fi
 exit "$fail"

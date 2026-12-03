@@ -253,11 +253,14 @@ batería completa se corrió después de los checks: **31/31 en verde**.
 > ausente conserva su mensaje de siempre; `db/test-itbis-exento.sh` fija los dos. El 0 %
 > global no se va a implementar: la exención por producto cubre el caso real.
 
-### 9. Inventario: qué SP y qué trigger no llama nadie (re-medido el 22/11/2026)
+### 9. Inventario: qué SP y qué trigger no llama nadie
 
 Medido con `bash db/cobertura-modulos.sh` (estático, no abre la base) y cruzado
-contra los SP que la app llama y los que esos llaman: **194 definiciones y 28 sin
-uso, en 18 módulos** (el 12/11 eran 191 y 33). Los cinco que salieron son
+contra los SP que la app llama y los que esos llaman: **194 definiciones y 27 sin
+uso, en 17 módulos** tras cablear `SP_ASIGNAR_FACTURA_COMPRA` en la pantalla de
+Compras. El número del proveedor se carga con `COMPRAS_REGISTRAR` y se muestra
+separado del ID interno; la asignación en Ventas sigue pendiente.
+Los cinco que ya habían salido antes son
 exactamente los que se cablearon: `SP_ANULAR_PAGO_COMPRA`,
 `SP_REGISTRAR_NOTA_CREDITO_COMPRA`, `SP_MODIFICAR_LINEA_COMPRA` y
 `SP_QUITAR_DETALLE_COMPRA` (pantalla de Compras, 21/11) más `SP_ACTUALIZAR_VACACIONES`
@@ -275,7 +278,7 @@ exactamente los que se cablearon: `SP_ANULAR_PAGO_COMPRA`,
 - [ ] **¿Qué se borra del inventario de SP y triggers?** Clasificado abajo por lo
   que **hoy** lo referencia. La decisión es **por grupo**, no por SP suelto.
 
-#### 9.1 Los 28 sin llamador, por lo que los referencia
+#### 9.1 Los 27 sin llamador, por lo que los referencia
 
 **a) En el contrato de `check-app-sps.sh` (8) — borrarlos obliga a tocar el chequeo:**
 
@@ -305,7 +308,7 @@ exactamente los que se cablearon: `SP_ANULAR_PAGO_COMPRA`,
 > lo llama. O se retira, o espera una pantalla de mantenimiento con permiso propio.
 > En el resto del grupo, se retiran SP **y** test juntos o no se tocan.
 
-**c) Sin ninguna referencia (14) — los únicos candidatos limpios:**
+**c) Sin ninguna referencia (13) — los únicos candidatos limpios:**
 
 Agrupados por **por qué** están desconectados (medido el 22/11/2026, con el archivo y la
 línea que ocupa su lugar):
@@ -315,7 +318,7 @@ línea que ocupa su lugar):
 | La app resuelve eso con un `SELECT` directo; el SP es la versión de biblioteca que la pantalla no adoptó | `SP_LISTAR_CLIENTES` (7, `clientes.cpp:211` y `:228`), `SP_CONSULTAR_EMPLEADOS` y `SP_BUSQUEDA_RAPIDA_EMPLEADOS` (8, `empleados.cpp:223`, `:374`, `:398`) |
 | Existe un hermano que la app sí usa | `SP_LISTAR_ROLES` (3, usa `SP_BUSCAR_ROLES`), `SP_BUSCAR_USUARIOS_FILTRADO` (10, usa `SP_BUSCAR_USUARIOS`), `1_SP_CATEGORIAS_POR_FECHA` (1, usa `SP_LISTAR_CATEGORIAS`) |
 | La pantalla nunca se construyó | `SP_ANIVERSARIOS_MES` y `SP_REPORTE_NOMINA_TOTAL` (8), `SP_CONSULTAR_EMPLEADOS_DE_VACACIONES` y `SP_REPORTE_DIAS_CONSUMIDOS` (12), `SP_OBTENER_LOG_USUARIOS` (29) |
-| **Capacidad inalcanzable** | `SP_ASIGNAR_FACTURA_COMPRA` (19), `SP_ASIGNAR_FACTURA_VENTA` (21) |
+| **Capacidad inalcanzable** | `SP_ASIGNAR_FACTURA_VENTA` (21) |
 | **Regla que no se aplica** | `SP_VALIDAR_CUPO_VACACIONES` (12) |
 
 > Ninguno aparece en el código de la app, ni en un test, ni en el chequeo, ni siquiera
@@ -332,16 +335,12 @@ línea que ocupa su lugar):
 > vacío). Está escrita en la doc del módulo como regla de negocio y **hoy no se cumple
 > en ningún camino**. Decisión: cablearla, o retirarla del manual **y** borrar el SP.
 >
-> **`SP_ASIGNAR_FACTURA_COMPRA` / `SP_ASIGNAR_FACTURA_VENTA` — son la única puerta a un
-> dato que hoy no se puede cargar.** Verificado quién escribe `COMPRAS.FACTURA` y
-> `VENTAS.FACTURA`: **sólo** esos dos SP (`19:328`, `21:319`), ningún trigger ni otro
-> SP. Y ninguna pantalla los llama: la app usa la palabra "FACTURA" como **rótulo del
-> ID** de la compra/venta (`compras.cpp:905`, `ventas.cpp:514`), así que la columna real
-> del número de factura del proveedor queda **siempre vacía**. Decisión: cablearla (una
-> acción "poner factura" en Compras/Ventas) o retirarla junto con la columna.
+> **`SP_ASIGNAR_FACTURA_VENTA` — sigue sin pantalla.** La asignación del número
+> del proveedor en Compras ya quedó cableada mediante `SP_ASIGNAR_FACTURA_COMPRA`;
+> no se modificó el flujo de Ventas ni se implementó numeración fiscal.
 >
 > **Para decidir:** los primeros once son reportes y listados sin riesgo (conservarlos no
-> cuesta nada en runtime: un SP que nadie ejecuta no se ejecuta); los otros tres son de
+> cuesta nada en runtime: un SP que nadie ejecuta no se ejecuta); los otros dos son de
 > negocio, no de limpieza.
 
 > **Fuga de sueldos — resuelta el 22/11/2026 (no era limpieza, era seguridad).** Tres de
@@ -425,11 +424,9 @@ bitácoras, y cada venta o compra pagando su costo puede ser un precio razonable
 - [ ] **`db/crear-usuarios.sh` no existe**: buscar el comando de provisión de la máquina del trabajo y compararlo con `balbu_app` / `balbu_admin`.
 - [ ] **Sidecar `.borrador`** guarda PII en texto plano junto al HTML (registrado y aceptado por el dueño).
 - [ ] **`contratos/firmados/`**: sin listado, renombre ni limpieza; la administra RRHH a mano.
-- [ ] **P-6**: decidir cablear o retirar lo construido y no cableado. **Al 19/11/2026
-  quedan solo liquidaciones (16) y 5 SP del módulo 19** (`SP_ASIGNAR_FACTURA_COMPRA`,
-  `SP_ANULAR_PAGO_COMPRA`, `SP_REGISTRAR_NOTA_CREDITO_COMPRA`,
-  `SP_MODIFICAR_LINEA_COMPRA`, `SP_QUITAR_DETALLE_COMPRA`): garantías, reclamos,
-  reparaciones, bonos y nómina ya están cableados y probados.
+- [ ] **P-6**: decidir cablear o retirar lo construido y no cableado (ver ítem 9).
+  Los cinco SP de Compras ya tienen pantalla, incluida la asignación de factura
+  del proveedor. Liquidaciones (16) sigue parqueado; no se retiró ningún SP.
 - [ ] **Reimportar el `19` o el `21` desarma cinco cadenas de `FOLLOWS` (14/11/2026).**
   Los módulos `19` y `21` son ahora agregados completos: reimportarlos recrea sus
   triggers propios **y** los del detalle, y todos se van al final de su grupo. Las

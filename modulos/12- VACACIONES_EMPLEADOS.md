@@ -15,7 +15,8 @@ rechace o corrija las fechas de las pendientes.
 > **Pantallas:** "Mis vacaciones" en el menú principal (permiso
 > `SOLICITAR_PERMISO`, el mismo de "Mis permisos") y "13. Gestionar
 > vacaciones" dentro del submenú de Empleados (gate `GESTIONAR_VACACIONES_EMPLEADO`).
-> El empleado no edita: la edición de fechas vive en la pantalla de gestión.
+> El empleado también puede editar sus solicitudes pendientes desde
+> "Mis vacaciones" → "3. Editar solicitud pendiente". La opción 2 sigue siendo Volver.
 
 Fuente: `modulos/12- VACACIONES_EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 21/11/2026.
 
@@ -100,7 +101,7 @@ de RRHH.
 
 ### `SP_HISTORIAL_VACACIONES_EMPLEADO(P_ID_EMPLEADO)`
 
-Lista `FECHA_INICIO, FECHA_FIN, ESTADO, FECHA_REGISTRO` del empleado, de la
+Lista `ID_VACACION, FECHA_INICIO, FECHA_FIN, ESTADO, FECHA_REGISTRO` del empleado, de la
 solicitud más reciente a la más antigua. La usa `misVacacionesUI()` para
 refrescar el historial propio después de cada solicitud.
 
@@ -108,7 +109,15 @@ refrescar el historial propio después de cada solicitud.
 
 Corrige las fechas de una solicitud **`PENDIENTE`**. Un parámetro en `NULL`
 deja la fecha como estaba. Es lo que llama la opción "Editar fechas" de la
-pantalla de gestión.
+pantalla de gestión y "Editar solicitud pendiente" en "Mis vacaciones".
+
+**Autorización en SQL:** conserva el acceso de gestión mediante
+`GESTIONAR_VACACIONES_EMPLEADO`. Sin ese permiso, exige sesión vigente,
+`SOLICITAR_PERMISO` y que el empleado asociado a la sesión sea el propietario
+de la solicitud. Un ID ajeno falla con `ERROR: ESA SOLICITUD NO ES TUYA.`.
+Reutiliza `SP_EXIGIR_PERMISO` y `FN_USUARIO_SESION`; no confía en un ID de
+empleado enviado por la pantalla. Las conexiones administrativas conservan
+la excepción de mantenimiento existente.
 
 **Validaciones en orden (`SIGNAL 45000`):**
 1. ID inexistente → `ERROR: REGISTRO DE VACACIONES NO ENCONTRADO.`
@@ -202,7 +211,10 @@ cuente dos veces. Mismo mensaje de error.
    el historial con `SP_HISTORIAL_VACACIONES_EMPLEADO` y ofrece "Nueva
    solicitud": fecha inicio y fecha fin (`YYYY-MM-DD`). Llama a
    `SP_SOLICITAR_VACACIONES`, muestra `MENSAJE` o el error SQL y refresca el
-   historial. No edita ni borra.
+   historial. "Editar solicitud pendiente" pide un ID del historial propio y
+   solo permite elegir pendientes. Reutiliza la edición de fechas de gestión:
+   Enter conserva la fecha y dejar ambas vacías no escribe. El SP vuelve a
+   comprobar propietario, permiso y estado. No permite borrar.
 2. **Gestión (RRHH/ADMIN):** "Empleados" → "13. Gestionar vacaciones". Lista
    los pendientes con `SP_LISTAR_VACACIONES_PENDIENTES`, pide el ID y la
    acción (1 aprobar / 2 rechazar / 3 editar fechas). Aprobar y rechazar
@@ -228,8 +240,9 @@ cuente dos veces. Mismo mensaje de error.
 - **Solo se editan solicitudes `PENDIENTE` que no hayan terminado.** Las
   aprobadas, las rechazadas y las ya terminadas no se tocan, y editar no
   cambia el estado.
-- **Quién edita las fechas:** RRHH/ADMIN (gate
-  `GESTIONAR_VACACIONES_EMPLEADO`). El empleado solo pide y mira su historial.
+- **Quién edita las fechas:** quien tenga `GESTIONAR_VACACIONES_EMPLEADO`,
+  o el propietario con `SOLICITAR_PERMISO`. El empleado no puede editar
+  solicitudes de otra persona ni aprobar su propia solicitud por esta vía.
 - **Estados:** `PENDIENTE` (default), `APROBADO`, `RECHAZADO`.
 - **Una sola resolución**: solo una solicitud `PENDIENTE` pasa a `APROBADO` o
   `RECHAZADO`; el SP no permite volver a gestionarla.

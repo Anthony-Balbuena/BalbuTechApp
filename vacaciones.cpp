@@ -20,9 +20,9 @@ using namespace std;
 // Modulo 12-VACACIONES_EMPLEADOS. Se mantiene separado de permisos.cpp para
 // no mezclar dos modulos: cada uno tiene sus propios SP y su propia pantalla.
 // Dos pantallas sobre los mismos SP:
-// - misVacacionesUI(): el empleado ve su historial y pide vacaciones nuevas.
+// - misVacacionesUI(): el empleado ve su historial, solicita y edita pendientes propias.
 // - gestionarVacacionesUI(): RRHH/ADMIN aprueba, rechaza o corrige las fechas
-//   de las pendientes. El empleado no edita: quien lo hace es RRHH/ADMIN.
+//   de las pendientes. La propiedad se comprueba tambien dentro del SP.
 
 // El usuario de la sesion no guarda el ID de empleado: se busca en USUARIOS
 // por USUARIO (el mismo criterio que usa el login para entrar).
@@ -65,9 +65,10 @@ static void mostrarHistorialPropio(int idEmpleado) {
         ps->setInt(1, idEmpleado);
         std::unique_ptr<sql::ResultSet> res(ps->executeQuery());
 
-        const size_t W_INI = 10, W_FIN = 10, W_EST = 10, W_REG = 19;
-        const size_t ANCHO = W_INI + W_FIN + W_EST + W_REG + 3 * 3;
+        const size_t W_ID = 5, W_INI = 10, W_FIN = 10, W_EST = 10, W_REG = 19;
+        const size_t ANCHO = W_ID + W_INI + W_FIN + W_EST + W_REG + 4 * 3;
         cout << "\n"
+             << tablaCelda("ID", W_ID) << " | "
              << tablaCelda("INICIO", W_INI) << " | "
              << tablaCelda("FIN", W_FIN) << " | "
              << tablaCelda("ESTADO", W_EST) << " | "
@@ -79,7 +80,8 @@ static void mostrarHistorialPropio(int idEmpleado) {
             string estado = res->getString("ESTADO");
             const string& color = (estado == "APROBADO") ? VERDE
                                 : (estado == "PENDIENTE") ? AMARILLO : ROJO;
-            cout << tablaCelda(res->getString("FECHA_INICIO"), W_INI) << " | "
+            cout << tablaCelda(to_string(res->getInt("ID_VACACION")), W_ID) << " | "
+                 << tablaCelda(res->getString("FECHA_INICIO"), W_INI) << " | "
                  << tablaCelda(res->getString("FECHA_FIN"), W_FIN) << " | "
                  << color << tablaCelda(estado, W_EST) << RESET << " | "
                  << tablaCelda(res->getString("FECHA_REGISTRO"), W_REG) << "\n"
@@ -122,12 +124,13 @@ static void crearSolicitudVacaciones(int idEmpleado) {
     mostrarMensaje(mensaje);
 }
 
-// Pantalla del empleado: historial + alta, en loop para refrescar la lista
-// despues de cada solicitud. No edita ni borra.
+static void editarSolicitudPropia(int idEmpleado);
+
+// Refresh the employee history after creating or editing a request.
 namespace {
 
 enum class AccionMisVacaciones {
-    NuevaSolicitud, Volver
+    NuevaSolicitud, Volver, EditarSolicitud
 };
 
 struct OpcionMisVacaciones {
@@ -138,11 +141,12 @@ struct OpcionMisVacaciones {
 
 // (24/10/2026) Mismo patron que el resto de los submenus: lista visible
 // numerada y Volver como opcion. El item del menu principal ya pide
-// SOLICITAR_PERMISO, asi que hoy las dos opciones se ven siempre.
+// SOLICITAR_PERMISO; Volver conserva su numero para no cambiar la navegacion.
 static const vector<OpcionMisVacaciones>& opcionesMisVacaciones() {
     static const vector<OpcionMisVacaciones> opciones = {
         {"Nueva solicitud",          "SOLICITAR_PERMISO", AccionMisVacaciones::NuevaSolicitud},
-        {"Volver al Menu Principal", "",                 AccionMisVacaciones::Volver}
+        {"Volver al Menu Principal", "",                 AccionMisVacaciones::Volver},
+        {"Editar solicitud pendiente", "SOLICITAR_PERMISO", AccionMisVacaciones::EditarSolicitud}
     };
     return opciones;
 }
@@ -222,6 +226,15 @@ void misVacacionesUI() {
                 break;
             case AccionMisVacaciones::Volver:
                 return;
+            case AccionMisVacaciones::EditarSolicitud:
+                try {
+                    editarSolicitudPropia(idEmpleado);
+                } catch (const CancelarOperacionException &e) {
+                    cout << "\n[!] " << e.what() << endl;
+                } catch (const exception &e) {
+                    cout << ROJO << "No se pudieron editar las fechas: " << e.what() << RESET << endl;
+                }
+                break;
         }
         pausar();
     }
@@ -282,6 +295,35 @@ static void editarFechasVacacion(const VacacionPendiente& v) {
     string mensaje = Recogermensaje(ps.get());
     drenarResultados(ps.get());
     mostrarMensaje(mensaje);
+}
+
+static void editarSolicitudPropia(int idEmpleado) {
+    vector<VacacionPendiente> pendientes;
+    std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+        "CALL SP_HISTORIAL_VACACIONES_EMPLEADO(?)"));
+    ps->setInt(1, idEmpleado);
+    std::unique_ptr<sql::ResultSet> res(ps->executeQuery());
+    while (res->next()) {
+        if (res->getString("ESTADO") == "PENDIENTE") {
+            pendientes.push_back({res->getInt("ID_VACACION"), "",
+                res->getString("FECHA_INICIO"), res->getString("FECHA_FIN"), ""});
+        }
+    }
+    res.reset();
+    drenarResultados(ps.get());
+    if (pendientes.empty()) {
+        cout << "[!] No tienes solicitudes pendientes para editar." << endl;
+        return;
+    }
+    int id = (int)leerNumeroConIntentos("ID de tu solicitud pendiente (0 = volver): ", 0, 2147483647);
+    if (id == 0) return;
+    for (const auto& v : pendientes) {
+        if (v.id == id) {
+            editarFechasVacacion(v);
+            return;
+        }
+    }
+    cout << ROJO << "[!] Ese ID no pertenece a tus solicitudes pendientes." << RESET << endl;
 }
 
 // Pantalla de RRHH/ADMIN: lista pendientes, resuelve una y vuelve a listar.

@@ -199,6 +199,7 @@ DROP PROCEDURE IF EXISTS SP_HISTORIAL_VACACIONES_EMPLEADO //
 CREATE PROCEDURE SP_HISTORIAL_VACACIONES_EMPLEADO(IN P_ID_EMPLEADO INT)
 BEGIN
     SELECT
+        ID_VACACION,
         FECHA_INICIO,
         FECHA_FIN,
         ESTADO,
@@ -230,6 +231,27 @@ como estaba. Una solicitud ya aprobada o rechazada no se puede editar.
         DECLARE v_estado VARCHAR(20);
         DECLARE v_inicio DATE;
         DECLARE v_fin DATE;
+        DECLARE v_usuario VARCHAR(50);
+        DECLARE v_empleado_sesion INT;
+        DECLARE v_gestiona BOOLEAN DEFAULT FALSE;
+
+        -- Keep the management permission; self-service uses the existing
+        -- request permission and must also prove ownership server-side.
+        SET v_usuario = (SELECT USUARIO FROM USUARIOS WHERE ID_USUARIO = FN_USUARIO_SESION());
+        SET v_empleado_sesion = (SELECT ID_EMPLEADO FROM USUARIOS WHERE ID_USUARIO = FN_USUARIO_SESION());
+        SET v_gestiona = SUBSTRING_INDEX(USER(), '@', 1) IN ('root', 'balbu_admin')
+            OR IFNULL(FN_TIENE_PERMISO(v_usuario, 'GESTIONAR_VACACIONES_EMPLEADO'), 0) = 1;
+        IF v_gestiona THEN
+            CALL SP_EXIGIR_PERMISO('SP_ACTUALIZAR_VACACIONES');
+        ELSE
+            CALL SP_EXIGIR_PERMISO('SP_SOLICITAR_VACACIONES');
+            IF v_usuario IS NULL THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: SESION INVALIDA O VENCIDA.';
+            END IF;
+            IF IFNULL(FN_TIENE_PERMISO(v_usuario, 'SOLICITAR_PERMISO'), 0) = 0 THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: SIN PERMISO PARA ESTA OPERACION.';
+            END IF;
+        END IF;
 
         -- 1. VALIDAR EXISTENCIA (y traer la fila: el resto del SP trabaja
         --    sobre las fechas efectivas, no vuelve a consultarla).
@@ -241,6 +263,10 @@ como estaba. Una solicitud ya aprobada o rechazada no se puede editar.
         IF v_id_empleado IS NULL THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: REGISTRO DE VACACIONES NO ENCONTRADO.';
             LEAVE proc_label;
+        END IF;
+
+        IF NOT v_gestiona AND IFNULL(v_empleado_sesion, -1) <> v_id_empleado THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: ESA SOLICITUD NO ES TUYA.';
         END IF;
 
         -- 2. SOLO SE EDITAN SOLICITUDES PENDIENTES

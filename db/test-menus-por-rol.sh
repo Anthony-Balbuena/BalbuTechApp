@@ -1706,8 +1706,8 @@ fallos_previos=$fallos
 salida_com_rp="$TMP/out-compras-reg-pag.txt"
 # Entrada: Enter del "Presione Enter", 1 = Compras (con este rol es la primera
 # opcion visible: el menu queda Compras y Cerrar sesion),
-# 3 = Volver en un submenu de 3 opciones.
-printf '\n1\n3\n' | BALBU_USER="$USR_COM_RP" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+# 7 = Volver; asignar factura se agrega como opcion 8.
+printf '\n1\n7\n' | BALBU_USER="$USR_COM_RP" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_com_rp" 2>&1
 rc_com_rp=$?
 
@@ -1727,13 +1727,13 @@ else
 
     submenu_com_rp=$(awk '/=== MODULO DE COMPRAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_com_rp")
     n_sub_com_rp=$(printf '%s\n' "$submenu_com_rp" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_com_rp" -ne 7 ]; then
-        echo "FALLO $ROL_COM_RP: $n_sub_com_rp opciones en el submenu, se esperaban 7"
+    if [ "$n_sub_com_rp" -ne 8 ]; then
+        echo "FALLO $ROL_COM_RP: $n_sub_com_rp opciones en el submenu, se esperaban 8"
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Compra rapida (carrito)" "Pagar compra" "Anular pago" \
                  "Nota de credito" "Modificar linea" "Quitar linea" \
-                 "Volver al Menu Principal"; do
+                 "Volver al Menu Principal" "Asignar factura del proveedor"; do
         if ! printf '%s\n' "$submenu_com_rp" | grep -Fq "$label"; then
             echo "FALLO $ROL_COM_RP: falta la opcion '$label' en el submenu"
             fail=1; fallos=$((fallos+1))
@@ -1748,7 +1748,7 @@ else
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK $ROL_COM_RP (2 opciones en el menu principal y 7 en el submenu)"
+        echo "OK $ROL_COM_RP (2 opciones en el menu principal y 8 en el submenu)"
     fi
 fi
 
@@ -1774,15 +1774,15 @@ elif [ "$rc_com_alm" -ne 0 ]; then
 else
     submenu_com_alm=$(awk '/=== MODULO DE COMPRAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_com_alm")
     n_sub_com_alm=$(printf '%s\n' "$submenu_com_alm" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_com_alm" -ne 12 ]; then
-        echo "FALLO ALMACEN/Compras: $n_sub_com_alm opciones en el submenu, se esperaban 12"
+    if [ "$n_sub_com_alm" -ne 13 ]; then
+        echo "FALLO ALMACEN/Compras: $n_sub_com_alm opciones en el submenu, se esperaban 13"
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Compra rapida (carrito)" "Ver compra con IVA" \
                  "Devolucion de compra" "Reporte por periodo" "Pagar compra" \
                  "Precios por suplidor" "Cancelar compra" "Anular pago" \
                  "Nota de credito" "Modificar linea" "Quitar linea" \
-                 "Volver al Menu Principal"; do
+                 "Volver al Menu Principal" "Asignar factura del proveedor"; do
         if ! printf '%s\n' "$submenu_com_alm" | grep -Fq "$label"; then
             echo "FALLO ALMACEN/Compras: falta la opcion '$label' en el submenu"
             fail=1; fallos=$((fallos+1))
@@ -1790,7 +1790,7 @@ else
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK ALMACEN/Compras (12 opciones)"
+        echo "OK ALMACEN/Compras (13 opciones)"
     fi
 fi
 
@@ -2028,11 +2028,11 @@ elif [ "$rc_mis_vacaciones" -ne 0 ]; then
 else
     submenu_mis_vacaciones=$(awk '/=== MIS VACACIONES ===/{f=1} f{print} f && /Seleccione una opcion:/{exit}' "$salida_mis_vacaciones")
     n_sub_mis_vacaciones=$(printf '%s\n' "$submenu_mis_vacaciones" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_mis_vacaciones" -ne 2 ]; then
-        echo "FALLO ADMIN/Mis vacaciones: $n_sub_mis_vacaciones opciones en el submenu, se esperaban 2"
+    if [ "$n_sub_mis_vacaciones" -ne 3 ]; then
+        echo "FALLO ADMIN/Mis vacaciones: $n_sub_mis_vacaciones opciones en el submenu, se esperaban 3"
         fail=1; fallos=$((fallos+1))
     fi
-    for label in "Nueva solicitud" "Volver al Menu Principal"; do
+    for label in "Nueva solicitud" "Volver al Menu Principal" "Editar solicitud pendiente"; do
         if ! printf '%s\n' "$submenu_mis_vacaciones" | grep -Fq "$label"; then
             echo "FALLO ADMIN/Mis vacaciones: falta la opcion '$label'"
             fail=1; fallos=$((fallos+1))
@@ -2049,7 +2049,7 @@ else
     fi
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK ADMIN/Mis vacaciones (2 opciones, el 0 reimprime)"
+        echo "OK ADMIN/Mis vacaciones (3 opciones, el 0 reimprime)"
     fi
 fi
 
