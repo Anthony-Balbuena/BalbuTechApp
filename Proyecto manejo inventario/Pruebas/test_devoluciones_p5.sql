@@ -3,14 +3,16 @@
 -- Cubre: registrar PENDIENTE sin tocar stock, aprobar (reintegra stock),
 -- rechazar (concatena motivo, libera cuota), reprocesar (error),
 -- sobre-devolver más de lo comprado (error).
--- Uso:  mariadb --force -h 127.0.0.1 -uroot -pXXX BALBU_TECH < test_devoluciones_p5.sql
+-- Uso (solo TEST): mariadb --force -h 127.0.0.1 -uroot -p BALBU_TECH_TEST < test_devoluciones_p5.sql
 -- Cada bloque va en SU PROPIA transaccion con START TRANSACTION ... ROLLBACK.
 -- Residuo esperado: 0 en todas las tablas.
--- Pre: bash db/seed-admin.sh (empleado admin ID 1) + seed-catalogo (marca 1).
+-- Pre: empleado admin ID 1, marca ID 1 y un metodo de pago en la base TEST.
 -- OJO: no usar subselects a VENTAS dentro de INSERT/UPDATE que disparen
 -- triggers sobre VENTAS (ERROR 1442); usar @vars asignadas antes.
 -- Fecha: 09/10/2026.
 -- =============================================================================
+
+SET @metodo = (SELECT ID_METODO_PAGO FROM METODOS_PAGO ORDER BY ID_METODO_PAGO LIMIT 1);
 
 -- --- T1: registrar deja PENDIENTE sin tocar stock ---------------------------------------
 START TRANSACTION;
@@ -30,6 +32,8 @@ VALUES (@p, 10, 1, 'TT1');
 INSERT INTO DETALLES_VENTA (ID_VENTA, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO)
 VALUES (@v, @p, 2, 40.00);
 SELECT @d := ID_DETALLE_VENTA FROM DETALLES_VENTA ORDER BY ID_DETALLE_VENTA DESC LIMIT 1;
+SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v);
+CALL 24_SP_REGISTRAR_PAGO(@v, @metodo, @bruto, 1, NULL);
 -- EXPECT: EXITO + fila PENDIENTE; stock sigue en 8 (10-2).
 CALL SP_REGISTRAR_DEVOLUCION(@d, NULL, 1, 1, 'falla de fabrica', 'BUENO');
 SELECT ESTADO, CANTIDAD FROM DEVOLUCIONES ORDER BY ID_DEVOLUCION DESC LIMIT 1;
@@ -54,6 +58,8 @@ VALUES (@p, 10, 1, 'TT2');
 INSERT INTO DETALLES_VENTA (ID_VENTA, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO)
 VALUES (@v, @p, 2, 40.00);
 SELECT @d := ID_DETALLE_VENTA FROM DETALLES_VENTA ORDER BY ID_DETALLE_VENTA DESC LIMIT 1;
+SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v);
+CALL 24_SP_REGISTRAR_PAGO(@v, @metodo, @bruto, 1, NULL);
 CALL SP_REGISTRAR_DEVOLUCION(@d, NULL, 1, 1, 'falla de fabrica', 'BUENO');
 SELECT @r := ID_DEVOLUCION FROM DEVOLUCIONES ORDER BY ID_DEVOLUCION DESC LIMIT 1;
 -- EXPECT: APROBADA + stock 8 -> 9.
@@ -80,6 +86,8 @@ VALUES (@p, 10, 1, 'TT3');
 INSERT INTO DETALLES_VENTA (ID_VENTA, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO)
 VALUES (@v, @p, 1, 40.00);
 SELECT @d := ID_DETALLE_VENTA FROM DETALLES_VENTA ORDER BY ID_DETALLE_VENTA DESC LIMIT 1;
+SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v);
+CALL 24_SP_REGISTRAR_PAGO(@v, @metodo, @bruto, 1, NULL);
 CALL SP_REGISTRAR_DEVOLUCION(@d, NULL, 1, 1, 'no era lo esperado', 'BUENO');
 SELECT @r := ID_DEVOLUCION FROM DEVOLUCIONES ORDER BY ID_DEVOLUCION DESC LIMIT 1;
 -- EXPECT: RECHAZADA con motivo concatenado; stock intacto en 9.
@@ -106,6 +114,8 @@ VALUES (@p, 10, 1, 'TT4');
 INSERT INTO DETALLES_VENTA (ID_VENTA, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO)
 VALUES (@v, @p, 1, 40.00);
 SELECT @d := ID_DETALLE_VENTA FROM DETALLES_VENTA ORDER BY ID_DETALLE_VENTA DESC LIMIT 1;
+SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v);
+CALL 24_SP_REGISTRAR_PAGO(@v, @metodo, @bruto, 1, NULL);
 CALL SP_REGISTRAR_DEVOLUCION(@d, NULL, 1, 1, 'falla', 'BUENO');
 SELECT @r := ID_DEVOLUCION FROM DEVOLUCIONES ORDER BY ID_DEVOLUCION DESC LIMIT 1;
 CALL 25_SP_PROCESAR_DEVOLUCION(@r, 'APROBADA');
@@ -131,6 +141,8 @@ VALUES (@p, 10, 1, 'TT5');
 INSERT INTO DETALLES_VENTA (ID_VENTA, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO)
 VALUES (@v, @p, 1, 40.00);
 SELECT @d := ID_DETALLE_VENTA FROM DETALLES_VENTA ORDER BY ID_DETALLE_VENTA DESC LIMIT 1;
+SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v);
+CALL 24_SP_REGISTRAR_PAGO(@v, @metodo, @bruto, 1, NULL);
 -- EXPECT: ERROR (cantidad 5 > comprada 1).
 CALL SP_REGISTRAR_DEVOLUCION(@d, NULL, 1, 5, 'muchas', 'BUENO');
 ROLLBACK;

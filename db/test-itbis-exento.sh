@@ -17,6 +17,8 @@
 #   S4  devolucion de linea exenta -> ITBIS reembolsado = 0.00
 #   S4  devolucion de linea gravada con la tasa cambiada despues de vender ->
 #       devuelve el ITBIS que se COBRO, no el que esta vigente hoy
+#   Devoluciones: solo para ventas REALIZADAS, incluso al aprobar una pendiente.
+#       El paginador excluye las otras ventas; cancelar repone el stock completo.
 #   Guarda de la tasa (22/11/2026): con ITBIS = 0 los tres SP avisan que la tasa
 #       debe ser mayor a cero, y sin la fila siguen avisando que falta. Antes,
 #       los dos casos salian con el mismo mensaje de "falta", que mandaba a
@@ -52,9 +54,13 @@ faltan=$(M -N -B -e "SELECT COUNT(*) FROM information_schema.ROUTINES
                                              'SP_REGISTRAR_DEVOLUCION',
                                              '19_SP_INICIAR_COMPRA',
                                              '22_SP_AGREGAR_DETALLE_COMPRA',
-                                             'SP_MARCAR_PRODUCTO_EXENTO');")
-if [ "$faltan" != "5" ]; then
-    echo "FALLO: faltan rutinas de la exencion de ITBIS ($faltan/5)." >&2
+                                             'SP_MARCAR_PRODUCTO_EXENTO',
+                                             '24_SP_REGISTRAR_PAGO', 'SP_ANULAR_PAGO',
+                                             '25_SP_PROCESAR_DEVOLUCION', 'SP_CANCELAR_VENTA',
+                                             'SP_DETALLES_VENDIDOS_PAGINADO',
+                                             'SP_CONTAR_DETALLES_VENDIDOS');")
+if [ "$faltan" != "11" ]; then
+    echo "FALLO: faltan rutinas para las pruebas ($faltan/11)." >&2
     echo "       Falta SP_MARCAR_PRODUCTO_EXENTO o el modulo no esta aplicado en $DB_NAME." >&2
     exit 1
 fi
@@ -79,6 +85,9 @@ SET @cli  = (SELECT ID_CLIENTE  FROM CLIENTES  ORDER BY ID_CLIENTE  LIMIT 1);
 SET @mar  = (SELECT ID_MARCA    FROM MARCAS    ORDER BY ID_MARCA    LIMIT 1);
 SET @cat  = (SELECT ID_CATEGORIA FROM CATEGORIAS ORDER BY ID_CATEGORIA LIMIT 1);
 SET @prov = (SELECT ID_PROVEEDOR FROM PROVEEDORES ORDER BY ID_PROVEEDOR LIMIT 1);
+SET @metodo = (SELECT ID_METODO_PAGO FROM METODOS_PAGO ORDER BY ID_METODO_PAGO LIMIT 1);
+SELECT 'ZZ_TOTAL_ANTES';
+CALL SP_CONTAR_DETALLES_VENDIDOS();
 SET @tasa = (SELECT VALOR + 0 FROM CONFIGURACION WHERE CLAVE = 'ITBIS');
 SET @itbis_esperado = ROUND(100.00 * @tasa / 100, 2);
 
@@ -131,8 +140,80 @@ CALL 22_SP_AGREGAR_DETALLE_COMPRA(@c2, @p_gravado, 2, 100.00);
 SELECT IF((SELECT MONTO_ITBIS FROM DETALLE_COMPRA WHERE ID_COMPRA = @c2 AND ID_PRODUCTO = @p_gravado) > 0,
   'OK compra de producto gravado sigue desglosando ITBIS', 'FALLO compra gravada dejo de desglosar');
 
--- S4: devolucion de la linea EXENTA -> no se devuelve impuesto.
+-- S4: las dos devoluciones validas se registran sobre ventas cobradas al 100 %.
+SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v1);
+CALL 24_SP_REGISTRAR_PAGO(@v1, @metodo, @bruto, @emp, NULL);
+SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v2);
+CALL 24_SP_REGISTRAR_PAGO(@v2, @metodo, @bruto, @emp, NULL);
 SET @d1 = (SELECT ID_DETALLE_VENTA FROM DETALLES_VENTA WHERE ID_VENTA = @v1 AND ID_PRODUCTO = @p_exento);
+SET @d2 = (SELECT ID_DETALLE_VENTA FROM DETALLES_VENTA WHERE ID_VENTA = @v2 AND ID_PRODUCTO = @p_gravado);
+
+-- Las ventas EN_PROCESO no admiten devoluciones: cancelar repone todas sus unidades.
+SET @stock_antes_venta = (SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = @p_exento);
+INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA)
+VALUES ('EN_PROCESO', @emp, @cli, 0.00, 'ZZ-ABIERTA-DEV', NOW());
+SET @v_abierta = LAST_INSERT_ID();
+CALL SP_AGREGAR_DETALLE_VENTA(@v_abierta, @p_exento, 2, @emp, 0.00);
+SET @d_abierta = (SELECT ID_DETALLE_VENTA FROM DETALLES_VENTA WHERE ID_VENTA = @v_abierta);
+SET @stock_vendido = (SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = @p_exento);
+SET @movimientos = (SELECT COUNT(*) FROM MOVIMIENTOS_INVENTARIO WHERE ID_PRODUCTO = @p_exento);
+SELECT 'ZZ_REGISTRO_ABIERTA_INICIO';
+CALL SP_REGISTRAR_DEVOLUCION(@d_abierta, NULL, @emp, 1, 'ZZ venta abierta', 'BUENO');
+SELECT 'ZZ_REGISTRO_ABIERTA_FIN';
+SELECT IF(@stock_vendido = @stock_antes_venta - 2
+          AND (SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v_abierta) = 'EN_PROCESO'
+          AND (SELECT COUNT(*) FROM DEVOLUCIONES WHERE ID_DETALLE_VENTA = @d_abierta) = 0
+          AND (SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = @p_exento) = @stock_vendido
+          AND (SELECT COUNT(*) FROM MOVIMIENTOS_INVENTARIO WHERE ID_PRODUCTO = @p_exento) = @movimientos,
+  'OK venta en proceso rechaza registro sin tocar devoluciones ni stock',
+  'FALLO registro en venta abierta dejo cambios o la venta no desconto stock');
+
+-- La venta puede reabrirse con una devolucion pendiente legitima.
+SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v_abierta);
+CALL 24_SP_REGISTRAR_PAGO(@v_abierta, @metodo, @bruto, @emp, NULL);
+SET @pago = (SELECT ID_PAGO FROM PAGOS WHERE ID_VENTA = @v_abierta);
+CALL SP_REGISTRAR_DEVOLUCION(@d_abierta, NULL, @emp, 1, 'ZZ pendiente al reabrir', 'BUENO');
+SET @devolucion = (SELECT ID_DEVOLUCION FROM DEVOLUCIONES
+                   WHERE ID_DETALLE_VENTA = @d_abierta AND MOTIVO = 'ZZ pendiente al reabrir');
+CALL SP_ANULAR_PAGO(@pago, @emp);
+SELECT 'ZZ_APROBACION_REABIERTA_INICIO';
+CALL 25_SP_PROCESAR_DEVOLUCION(@devolucion, 'APROBADA');
+SELECT 'ZZ_APROBACION_REABIERTA_FIN';
+SELECT 'ZZ_REEMBOLSO_REABIERTA_INICIO';
+CALL 25_SP_PROCESAR_DEVOLUCION(@devolucion, 'REEMBOLSADA');
+SELECT 'ZZ_REEMBOLSO_REABIERTA_FIN';
+SELECT IF((SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v_abierta) = 'EN_PROCESO'
+          AND (SELECT COUNT(*) FROM DEVOLUCIONES WHERE ID_DETALLE_VENTA = @d_abierta) = 1
+          AND EXISTS (SELECT 1 FROM DEVOLUCIONES WHERE ID_DEVOLUCION = @devolucion
+                       AND ESTADO = 'PENDIENTE' AND CANTIDAD = 1 AND MOTIVO = 'ZZ pendiente al reabrir')
+          AND (SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = @p_exento) = @stock_vendido
+          AND (SELECT COUNT(*) FROM MOVIMIENTOS_INVENTARIO WHERE ID_PRODUCTO = @p_exento) = @movimientos,
+  'OK venta reabierta rechaza aprobacion y reembolso sin tocar devolucion ni stock',
+  'FALLO venta reabierta cambio la devolucion pendiente o el stock');
+
+SELECT 'ZZ_PAGINA_INICIO';
+CALL SP_DETALLES_VENDIDOS_PAGINADO(1, 2);
+SELECT 'ZZ_PAGINA_FIN';
+SELECT 'ZZ_PAGINA_ESPERADA', @d2, @d1;
+SELECT 'ZZ_TOTAL_DESPUES';
+CALL SP_CONTAR_DETALLES_VENDIDOS();
+
+CALL SP_CANCELAR_VENTA(@v_abierta, @emp);
+SELECT IF((SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v_abierta) = 'CANCELADA'
+          AND (SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = @p_exento) = @stock_antes_venta,
+  'OK cancelar la venta repone las dos unidades', 'FALLO cancelar no repuso el stock completo');
+SET @movimientos = (SELECT COUNT(*) FROM MOVIMIENTOS_INVENTARIO WHERE ID_PRODUCTO = @p_exento);
+SELECT 'ZZ_REGISTRO_CANCELADA_INICIO';
+CALL SP_REGISTRAR_DEVOLUCION(@d_abierta, NULL, @emp, 1, 'ZZ venta cancelada', 'BUENO');
+SELECT 'ZZ_REGISTRO_CANCELADA_FIN';
+SELECT IF((SELECT COUNT(*) FROM DEVOLUCIONES WHERE ID_DETALLE_VENTA = @d_abierta) = 1
+          AND (SELECT ESTADO FROM DEVOLUCIONES WHERE ID_DEVOLUCION = @devolucion) = 'PENDIENTE'
+          AND (SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = @p_exento) = @stock_antes_venta
+          AND (SELECT COUNT(*) FROM MOVIMIENTOS_INVENTARIO WHERE ID_PRODUCTO = @p_exento) = @movimientos,
+  'OK venta cancelada rechaza registro sin tocar devoluciones ni stock',
+  'FALLO registro en venta cancelada dejo cambios');
+
+-- S4: devolucion de la linea EXENTA -> no se devuelve impuesto.
 CALL SP_REGISTRAR_DEVOLUCION(@d1, NULL, @emp, 1, 'ZZ test exencion', 'BUENO');
 SELECT IF((SELECT MONTO_ITBIS_REEMBOLSADO FROM DEVOLUCIONES WHERE ID_DETALLE_VENTA = @d1 ORDER BY ID_DEVOLUCION DESC LIMIT 1) = 0.00,
   'OK devolucion de linea exenta: ITBIS reembolsado 0.00', 'FALLO devolucion de linea exenta reembolso ITBIS');
@@ -141,7 +222,6 @@ SELECT IF((SELECT MONTO_ITBIS_REEMBOLSADO FROM DEVOLUCIONES WHERE ID_DETALLE_VEN
 -- Se cobro @itbis_esperado al 18; ahora la configuracion dice 10. La devolucion
 -- tiene que devolver lo cobrado, no el 10 % vigente.
 UPDATE CONFIGURACION SET VALOR = '10' WHERE CLAVE = 'ITBIS';
-SET @d2 = (SELECT ID_DETALLE_VENTA FROM DETALLES_VENTA WHERE ID_VENTA = @v2 AND ID_PRODUCTO = @p_gravado);
 CALL SP_REGISTRAR_DEVOLUCION(@d2, NULL, @emp, 1, 'ZZ test exencion', 'BUENO');
 SELECT IF((SELECT MONTO_ITBIS_REEMBOLSADO FROM DEVOLUCIONES WHERE ID_DETALLE_VENTA = @d2 ORDER BY ID_DEVOLUCION DESC LIMIT 1) = @itbis_esperado,
   CONCAT('OK devolucion devuelve el ITBIS cobrado (', @itbis_esperado, '), no el vigente'),
@@ -204,6 +284,60 @@ if [ "$falta" -eq 3 ]; then
     ok=$((ok + 1))
 else
     echo "  FALLO con la fila ITBIS borrada se esperaban 3 avisos de 'falta' y hay $falta"
+    fallo=$((fallo + 1))
+fi
+
+eligibilidad=$(printf '%s\n' "$OUT" | grep -cE '^ERROR 1644 \(45000\)( at line [0-9]+)?: ERROR: SOLO SE PUEDEN DEVOLVER VENTAS REALIZADAS\. SI ESTA EN PROCESO, CANCELE LA VENTA\.$')
+errores=$(printf '%s\n' "$OUT" | grep -c '^ERROR ')
+if [ "$eligibilidad" -eq 4 ] && [ "$errores" -eq 10 ]; then
+    echo "  OK los cuatro rechazos de devolucion informan la regla de elegibilidad, sin errores inesperados"
+    ok=$((ok + 1))
+else
+    echo "  FALLO se esperaban 4 rechazos de devolucion y 10 errores en total; hubo $eligibilidad y $errores"
+    printf '%s\n' "$OUT" | grep '^ERROR '
+    fallo=$((fallo + 1))
+fi
+
+if printf '%s\n' "$OUT" | awk '
+    /^ZZ_REGISTRO_ABIERTA_INICIO$/ { actual = "registro_abierta"; next }
+    /^ZZ_REGISTRO_ABIERTA_FIN$/ { actual = ""; next }
+    /^ZZ_APROBACION_REABIERTA_INICIO$/ { actual = "aprobacion_reabierta"; next }
+    /^ZZ_APROBACION_REABIERTA_FIN$/ { actual = ""; next }
+    /^ZZ_REEMBOLSO_REABIERTA_INICIO$/ { actual = "reembolso_reabierta"; next }
+    /^ZZ_REEMBOLSO_REABIERTA_FIN$/ { actual = ""; next }
+    /^ZZ_REGISTRO_CANCELADA_INICIO$/ { actual = "registro_cancelada"; next }
+    /^ZZ_REGISTRO_CANCELADA_FIN$/ { actual = ""; next }
+    actual != "" && /^ERROR 1644 \(45000\)( at line [0-9]+)?: ERROR: SOLO SE PUEDEN DEVOLVER VENTAS REALIZADAS\. SI ESTA EN PROCESO, CANCELE LA VENTA\.$/ {
+        rechazos[actual]++
+    }
+    END {
+        exit !(rechazos["registro_abierta"] == 1 &&
+               rechazos["aprobacion_reabierta"] == 1 &&
+               rechazos["reembolso_reabierta"] == 1 &&
+               rechazos["registro_cancelada"] == 1)
+    }
+'; then
+    echo "  OK cada registro, aprobacion y reembolso rechazado reporta su error de elegibilidad"
+    ok=$((ok + 1))
+else
+    echo "  FALLO uno o mas rechazos no produjo el error de elegibilidad esperado"
+    fallo=$((fallo + 1))
+fi
+
+if printf '%s\n' "$OUT" | awk -F '\t' '
+    $0 == "ZZ_PAGINA_INICIO" { pagina = 1; next }
+    $0 == "ZZ_PAGINA_FIN" { pagina = 0; next }
+    pagina { ids[++filas] = $1; next }
+    $1 == "ZZ_PAGINA_ESPERADA" && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { d2 = $2; d1 = $3 }
+    $0 == "ZZ_TOTAL_ANTES" { if (getline && $0 ~ /^[0-9]+$/) antes = $0; next }
+    $0 == "ZZ_TOTAL_DESPUES" { if (getline && $0 ~ /^[0-9]+$/) despues = $0; next }
+    END { exit !(filas == 2 && ids[1] == d2 && ids[2] == d1 &&
+                 antes != "" && despues != "" && despues == antes + 2) }
+'; then
+    echo "  OK la pagina y el total incluyen solo lineas de ventas realizadas"
+    ok=$((ok + 1))
+else
+    echo "  FALLO la pagina o el total incluyo lineas no elegibles u omitio lineas realizadas"
     fallo=$((fallo + 1))
 fi
 

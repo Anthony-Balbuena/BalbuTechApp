@@ -57,10 +57,12 @@ Fuente: `modulos/26- DEVOLUCIONES.sql` · Base: `BALBU_TECH` · Revisado: 20/10/
 1. cantidad nula o `<= 0` → `ERROR: LA CANTIDAD DEBE SER MAYOR A 0.`
 2. empleado inexistente → `ERROR: EL EMPLEADO NO EXISTE.`
 3. detalle inexistente → `ERROR: EL DETALLE DE VENTA NO EXISTE.`
-4. garantía informada inexistente → `ERROR: LA GARANTÍA ESPECIFICADA NO EXISTE.`
-5. garantía de **otra** línea →
+4. venta en un estado distinto de `REALIZADA` →
+   `ERROR: SOLO SE PUEDEN DEVOLVER VENTAS REALIZADAS. SI ESTA EN PROCESO, CANCELE LA VENTA.`
+5. garantía informada inexistente → `ERROR: LA GARANTÍA ESPECIFICADA NO EXISTE.`
+6. garantía de **otra** línea →
    `ERROR: LA GARANTÍA NO CORRESPONDE A ESTE DETALLE DE VENTA.`
-6. cantidad mayor a lo vendido menos lo ya devuelto **o pendiente** →
+7. cantidad mayor a lo vendido menos lo ya devuelto **o pendiente** →
    `ERROR: LA CANTIDAD SUPERA EL LÍMITE PERMITIDO (YA SE HAN DEVUELTO O ESTÁN PENDIENTES ALGUNAS UNIDADES).`
 
 **Cálculos:** `SUBTOTAL_REEMBOLSADO` con el descuento de la línea,
@@ -82,13 +84,10 @@ y `MONTO_GANANCIA_REEMBOLSADA = ROUND(ganancia_línea × cantidad / cantidad_lí
 > `TR_BLOQUEAR_CAMBIO_DEVOLUCION` si alguien edita la cantidad a pelo, y
 > `TR_VALIDAR_CUOTA_DEVOLUCION` si inserta directo.
 >
-> **No hay candado (`FOR UPDATE`) ni restricción única en la cuota.** A
-> diferencia de compras — donde `SP_REGISTRAR_DEVOLUCION_COMPRA` bloquea las
-> filas —, dos altas simultáneas de la misma línea pueden pasar las dos y
-> sobrepasar lo vendido. No hay índice que las frene.
->
-> **No se valida la venta de la línea**: se puede registrar una devolución de una
-> venta todavía `EN_PROCESO` (nunca cobrada).
+> El procedimiento bloquea la línea y la venta mientras valida y registra; el
+> trigger vuelve a comprobar el estado con el mismo candado como defensa para
+> inserts directos. Una venta `EN_PROCESO` se cancela con `SP_CANCELAR_VENTA`
+> (si tiene pagos, hay que anularlos primero); la cancelación restituye todo su stock.
 
 ### `25_SP_PROCESAR_DEVOLUCION(P_ID_DEVOLUCION, P_NUEVO_ESTADO)`
 
@@ -97,7 +96,12 @@ y `MONTO_GANANCIA_REEMBOLSADA = ROUND(ganancia_línea × cantidad / cantidad_lí
 
 1. devolución inexistente → `ERROR: LA DEVOLUCIÓN NO EXISTE.`
 2. estado distinto de `PENDIENTE` → `ERROR: ESTA DEVOLUCIÓN YA FUE PROCESADA.`
-3. `UPDATE` del estado y devuelve `EXITO: DEVOLUCIÓN MARCADA COMO <ESTADO>`.
+3. al aprobar o marcar como reembolsada, el trigger exige que la venta siga
+   `REALIZADA`; si no, devuelve el mismo error de elegibilidad que el alta y
+   no cambia la devolución ni el stock. Una solicitud pendiente sí se puede
+   rechazar.
+4. si pasa las validaciones, actualiza el estado y devuelve
+   `EXITO: DEVOLUCIÓN MARCADA COMO <ESTADO>`.
 
 **Lo que dispara el `UPDATE`** (3 triggers, en este orden):
 1. `TR_REINTEGRAR_STOCK_DEVOLUCION` — suma stock y deja la `ENTRADA`/`DEVOLUCION`
@@ -127,7 +131,8 @@ borrar la fila.
 ### `TR_VALIDAR_CUOTA_DEVOLUCION` (`BEFORE INSERT`)
 
 La red del alta directa: detalle inexistente →
-`ERROR: EL DETALLE DE VENTA NO EXISTE.`; cantidad por encima de lo vendido menos
+`ERROR: EL DETALLE DE VENTA NO EXISTE.`; venta distinta de `REALIZADA` → el
+mismo error de elegibilidad del alta; cantidad por encima de lo vendido menos
 lo devuelto/pendiente →
 `ERROR: LA CANTIDAD SUPERA LO VENDIDO (YA HAY DEVOLUCIONES DE ESTE DETALLE).`
 
@@ -137,8 +142,8 @@ Solo en `PENDIENTE → APROBADA` o `PENDIENTE → REEMBOLSADA`: suma la cantidad
 stock y anota `DEVOLUCION` en `MOVIMIENTOS_INVENTARIO` con el empleado de la
 devolución. `RECHAZADA` no toca inventario.
 
-> Suma stock **sin comprobar nada**: devolver mercancía siempre "entra". No hay
-> tope ni validación de estado del producto (`DANADO` también vuelve al stock).
+> El `BEFORE UPDATE` ya validó el estado de la venta. No se valida el estado
+> del producto: `DANADO` también vuelve al stock.
 
 ### `TR_MARCAR_VENTA_DEVUELTA` (`AFTER UPDATE`, `FOLLOWS` el anterior)
 
@@ -154,6 +159,9 @@ parcial **no** la toca.
 
 - Fuera de `PENDIENTE`: **ningún** cambio de estado, cantidad, subtotal o línea →
   `ERROR: LA DEVOLUCION YA FUE PROCESADA O RECHAZADA; SU FILA NO CAMBIA.`
+- Al pasar de `PENDIENTE` a `APROBADA` o `REEMBOLSADA`, bloquea la fila de
+  la venta y comprueba que siga `REALIZADA`, incluso si se anuló un pago
+  después de registrar la devolución.
 - En `PENDIENTE`: se puede editar la cantidad, **revalidando la cuota**
   (`ERROR: LA CANTIDAD SUPERA LO VENDIDO (YA HAY DEVOLUCIONES DE ESTE PRODUCTO).`).
 
@@ -186,6 +194,8 @@ Agrupa por producto, motivo y condición: `PRODUCTO`, `TOTAL_DEVOLUCIONES`,
 
 ## Reglas de negocio
 
+- **Solo se devuelve mercancía de ventas `REALIZADA`.** Para una venta
+  `EN_PROCESO`, la cancelación repone todo el stock.
 - **La devolución no se cobra ni se reembolsa sola**: se registra y se procesa.
 - **No se devuelve más de lo vendido**, contando pendientes y aprobadas;
   rechazar libera cupo.

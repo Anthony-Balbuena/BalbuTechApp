@@ -191,12 +191,14 @@ Una página de `VISTA_RESUMEN_PAGOS`: `ID_PAGO`, `ID_VENTA`, `NOMBRE_METODO`,
 
 ### `SP_DETALLES_VENDIDOS_PAGINADO(P_PAGINA, P_POR_PAGINA)`
 
-Una página de las líneas vendidas (`ID_DETALLE_VENTA`, `ID_VENTA`, `PRODUCTO`,
-`CANTIDAD`), de la más nueva a la más vieja. La usa "Devolucion de venta".
+Una página de las líneas de ventas `REALIZADA` (`ID_DETALLE_VENTA`, `ID_VENTA`,
+`PRODUCTO`, `CANTIDAD`), de la más nueva a la más vieja. La usa "Devolucion de
+venta". No lista líneas de ventas `EN_PROCESO`, `CANCELADA` ni `DEVUELTA`.
 
 ### `SP_CONTAR_DETALLES_VENDIDOS()`
 
-`COUNT(*)` de `DETALLES_VENTA`, para el paginador de la devolución.
+Total de líneas con el mismo filtro `REALIZADA` que la página, para que
+el paginador de la devolución no cuente líneas que no se pueden listar.
 
 > Los seis van con `GESTIONAR_VENTAS`, el mismo permiso que sus hermanas sin
 > paginar y el que exigen las tres pantallas que los llaman.

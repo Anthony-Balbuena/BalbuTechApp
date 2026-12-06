@@ -44,7 +44,8 @@ DROP PROCEDURE IF EXISTS SP_REGISTRAR_DEVOLUCION ;
 
 /*
 SP_REGISTRAR_DEVOLUCION
-Registra una devolucion nueva en estado PENDIENTE.
+Registra una devolucion nueva en estado PENDIENTE solo para una venta REALIZADA.
+Una venta EN_PROCESO se cancela por SP_CANCELAR_VENTA, que repone todo su stock.
 Valida que la cantidad sea posible (sin pasarse de lo ya devuelto), que la
 garantia corresponda a esa venta y calcula el monto a reembolsar.
 NOTA (Parte 5, 07/10/2026): el flujo es de DOS tiempos - aqui solo se
@@ -81,6 +82,7 @@ proc_label: BEGIN
     DECLARE V_GAN_LINEA DECIMAL(10, 2);
     DECLARE V_GAN_DEVUELTA DECIMAL(10, 2);
     DECLARE V_GARANTIA_DETALLE INT;
+    DECLARE V_ESTADO_VENTA VARCHAR(20);
 
     -- 1. Validar que la cantidad sea positiva
     -- (09/10/2026) V4. IFNULL (el NULL pasaba) + empleado inexistente (1452).
@@ -94,18 +96,27 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- 2. Validar existencia del detalle de venta y obtener datos básicos
+    -- 2. Validar existencia del detalle y bloquear la venta durante el alta.
+    -- El trigger vuelve a validar el estado como defensa para inserts directos.
     -- (16/10/2026) Se lee tambien el descuento de la línea: el reembolso es sobre lo cobrado.
     -- (21/11/2026) Y el MONTO_ITBIS guardado en la linea: el ITBIS reembolsado
     -- sale de ahi, no de la tasa vigente.
-    SELECT CANTIDAD, PRECIO_UNITARIO, IFNULL(PORCENTAJE_DESCUENTO, 0), IFNULL(MONTO_ITBIS, 0)
-    INTO V_CANTIDAD_VENDIDA, V_PRECIO_UNITARIO, V_DESC_PCT, V_ITBIS_LINEA
-    FROM DETALLES_VENTA 
-    WHERE ID_DETALLE_VENTA = P_ID_DETALLE_VENTA;
+    SELECT DV.CANTIDAD, DV.PRECIO_UNITARIO, IFNULL(DV.PORCENTAJE_DESCUENTO, 0),
+           IFNULL(DV.MONTO_ITBIS, 0), V.ESTADO
+    INTO V_CANTIDAD_VENDIDA, V_PRECIO_UNITARIO, V_DESC_PCT, V_ITBIS_LINEA, V_ESTADO_VENTA
+    FROM DETALLES_VENTA DV
+    JOIN VENTAS V ON V.ID_VENTA = DV.ID_VENTA
+    WHERE DV.ID_DETALLE_VENTA = P_ID_DETALLE_VENTA
+    FOR UPDATE;
 
     IF V_CANTIDAD_VENDIDA IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL DETALLE DE VENTA NO EXISTE.';
         LEAVE proc_label;
+    END IF;
+
+    IF V_ESTADO_VENTA <> 'REALIZADA' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'ERROR: SOLO SE PUEDEN DEVOLVER VENTAS REALIZADAS. SI ESTA EN PROCESO, CANCELE LA VENTA.';
     END IF;
 
     -- 3. Validar consistencia de la garantía si no es NULL
@@ -198,7 +209,8 @@ DROP PROCEDURE IF EXISTS 25_SP_PROCESAR_DEVOLUCION ;
 25_SP_PROCESAR_DEVOLUCION
 Aprueba, rechaza o marca como reembolsada una devolucion.
 Solo deja cambiar devoluciones que esten en PENDIENTE; si ya fue procesada
-corta con error. Al cambiar el estado, el trigger devuelve el stock solo.
+corta con error. El BEFORE UPDATE exige que la venta siga REALIZADA al
+aprobar o reembolsar; solo entonces el AFTER UPDATE devuelve el stock.
 NOTA (Parte 5, 07/10/2026): al cambiar el estado corren 3 triggers
 AFTER UPDATE en orden de creacion (verificado con ACTION_ORDER):
 TR_REINTEGRAR_STOCK_DEVOLUCION (1) suma el stock y deja la bitacora
@@ -340,6 +352,22 @@ FOR EACH ROW
 BEGIN
     DECLARE V_CANTIDAD_VENDIDA INT;
     DECLARE V_YA_DEVUELTA INT;
+    DECLARE V_ESTADO_VENTA VARCHAR(20);
+
+    -- Una anulacion de pago puede haber reabierto la venta desde el registro.
+    -- Bloquear su fila hasta terminar el cambio que repone el stock.
+    IF OLD.ESTADO = 'PENDIENTE' AND NEW.ESTADO IN ('APROBADA', 'REEMBOLSADA') THEN
+        SELECT V.ESTADO INTO V_ESTADO_VENTA
+          FROM DETALLES_VENTA DV
+          JOIN VENTAS V ON V.ID_VENTA = DV.ID_VENTA
+         WHERE DV.ID_DETALLE_VENTA = NEW.ID_DETALLE_VENTA
+         FOR UPDATE;
+
+        IF NOT (V_ESTADO_VENTA <=> 'REALIZADA') THEN
+            SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: SOLO SE PUEDEN DEVOLVER VENTAS REALIZADAS. SI ESTA EN PROCESO, CANCELE LA VENTA.';
+        END IF;
+    END IF;
 
     IF OLD.ESTADO <> 'PENDIENTE' THEN
         IF NEW.ESTADO <> OLD.ESTADO
@@ -436,8 +464,8 @@ DELIMITER //
 DROP TRIGGER IF EXISTS TR_VALIDAR_CUOTA_DEVOLUCION ;
 /*
 TR_VALIDAR_CUOTA_DEVOLUCION (09/10/2026)
-Lo mismo que el paso 4 de SP_REGISTRAR_DEVOLUCION pero para el INSERT a pelo:
-el detalle debe existir y lo pendiente/aprobado/reembolsado no pasa lo vendido.
+Valida tambien en INSERT directo: el detalle pertenece a una venta REALIZADA
+y lo pendiente/aprobado/reembolsado no pasa lo vendido.
 */
 CREATE TRIGGER TR_VALIDAR_CUOTA_DEVOLUCION
 BEFORE INSERT ON DEVOLUCIONES
@@ -445,12 +473,21 @@ FOR EACH ROW
 BEGIN
     DECLARE V_VENDIDA INT;
     DECLARE V_YA_DEVUELTA INT;
+    DECLARE V_ESTADO_VENTA VARCHAR(20);
 
-    SELECT CANTIDAD INTO V_VENDIDA
-      FROM DETALLES_VENTA WHERE ID_DETALLE_VENTA = NEW.ID_DETALLE_VENTA;
+    SELECT DV.CANTIDAD, V.ESTADO INTO V_VENDIDA, V_ESTADO_VENTA
+      FROM DETALLES_VENTA DV
+      JOIN VENTAS V ON V.ID_VENTA = DV.ID_VENTA
+     WHERE DV.ID_DETALLE_VENTA = NEW.ID_DETALLE_VENTA
+     FOR UPDATE;
 
     IF V_VENDIDA IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL DETALLE DE VENTA NO EXISTE.';
+    END IF;
+
+    IF V_ESTADO_VENTA <> 'REALIZADA' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'ERROR: SOLO SE PUEDEN DEVOLVER VENTAS REALIZADAS. SI ESTA EN PROCESO, CANCELE LA VENTA.';
     END IF;
 
     SELECT IFNULL(SUM(CANTIDAD), 0) INTO V_YA_DEVUELTA
