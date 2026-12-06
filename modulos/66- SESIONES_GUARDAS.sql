@@ -91,7 +91,7 @@ BEGIN
     SELECT S.ID_USUARIO INTO v_id
       FROM SESIONES S
       INNER JOIN USUARIOS U ON U.ID_USUARIO = S.ID_USUARIO
-     WHERE S.TOKEN = v_token AND S.EXPIRA > NOW()
+     WHERE S.TOKEN = v_token COLLATE utf8mb4_unicode_ci AND S.EXPIRA > NOW()
        AND U.ESTADO = 'ACTIVO'
      LIMIT 1;
 
@@ -111,7 +111,9 @@ Con EXIGIR = 0 solo registra; con EXIGIR = 1 corta con SIGNAL.
 Una rutina sin fila en PERMISO_POR_RUTINA se registra como SIN_MAPEO y, si
 alguna vez se pone el modo estricto global, tambien se corta.
 */
-CREATE PROCEDURE SP_EXIGIR_PERMISO(IN P_RUTINA VARCHAR(80))
+CREATE PROCEDURE SP_EXIGIR_PERMISO(
+    IN P_RUTINA VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
+)
 BEGIN
     DECLARE v_exigir TINYINT DEFAULT 0;
     DECLARE v_permiso VARCHAR(80) DEFAULT NULL;
@@ -122,11 +124,11 @@ BEGIN
     DECLARE v_admin TINYINT DEFAULT 0;
 
     SELECT EXIGIR, PERMISO INTO v_exigir, v_permiso
-      FROM PERMISO_POR_RUTINA WHERE RUTINA = P_RUTINA;
+      FROM PERMISO_POR_RUTINA WHERE RUTINA = P_RUTINA COLLATE utf8mb4_unicode_ci;
 
     -- Interruptor global: permite volver a modo auditoria sin redeploy.
     SELECT IFNULL(CAST(VALOR AS UNSIGNED), 0) INTO v_estricto
-      FROM SECRETO_SISTEMA WHERE CLAVE = 'EXIGIR_PERMISO_SP';
+      FROM SECRETO_SISTEMA WHERE CLAVE = 'EXIGIR_PERMISO_SP' COLLATE utf8mb4_unicode_ci;
 
     -- (03/11/2026) Una conexion administrativa (root o balbu_admin) queda
     -- fuera del control: ya tiene ALL PRIVILEGES sobre el esquema, asi que
@@ -234,11 +236,11 @@ BEGIN
     -- 1) Bloqueo: cuenta los fallos posteriores al ultimo EXITOSO.
     SELECT IFNULL(MAX(FECHA_ACCESO), v_desde) INTO v_desde
       FROM LOG_ACCESOS
-     WHERE USUARIO_INTENTADO = P_USUARIO AND ESTADO_INTENTO = 'EXITOSO';
+     WHERE USUARIO_INTENTADO = P_USUARIO COLLATE utf8mb4_unicode_ci AND ESTADO_INTENTO = 'EXITOSO';
 
     SELECT COUNT(*) INTO v_fallos
       FROM LOG_ACCESOS
-     WHERE USUARIO_INTENTADO = P_USUARIO
+     WHERE USUARIO_INTENTADO = P_USUARIO COLLATE utf8mb4_unicode_ci
        AND ESTADO_INTENTO = 'FALLIDO'
        AND FECHA_ACCESO >= NOW() - INTERVAL v_ventana MINUTE
        AND FECHA_ACCESO > v_desde;
@@ -247,7 +249,7 @@ BEGIN
         SELECT IFNULL(CEIL(TIMESTAMPDIFF(SECOND, NOW(),
                       MIN(FECHA_ACCESO) + INTERVAL v_ventana MINUTE) / 60), 1) INTO v_minutos
           FROM LOG_ACCESOS
-         WHERE USUARIO_INTENTADO = P_USUARIO
+         WHERE USUARIO_INTENTADO = P_USUARIO COLLATE utf8mb4_unicode_ci
            AND ESTADO_INTENTO = 'FALLIDO'
            AND FECHA_ACCESO >= NOW() - INTERVAL v_ventana MINUTE
            AND FECHA_ACCESO > v_desde;
@@ -261,7 +263,7 @@ BEGIN
                CONTRASENA, SALT_LOGIN, ITER_LOGIN
           INTO v_id, v_id_emp, v_estado, v_rol, v_serv, v_clave, v_salt, v_iter
           FROM USUARIOS
-         WHERE USUARIO = P_USUARIO
+         WHERE USUARIO = P_USUARIO COLLATE utf8mb4_unicode_ci
          LIMIT 1;
 
         IF v_id IS NULL THEN
@@ -274,7 +276,7 @@ BEGIN
             -- 2) Comparacion segun el formato guardado.
             IF v_serv IS NOT NULL THEN
                 SELECT VALOR INTO v_pepper
-                  FROM SECRETO_SISTEMA WHERE CLAVE = 'PEPPER_LOGIN';
+                  FROM SECRETO_SISTEMA WHERE CLAVE = 'PEPPER_LOGIN' COLLATE utf8mb4_unicode_ci;
                 SET v_esperado = SHA2(CONCAT(IFNULL(v_pepper, ''), P_CREDENCIAL), 256);
                 SET v_ok = (v_esperado = v_serv);
             ELSEIF v_clave IS NOT NULL AND v_clave LIKE 'pbkdf2$%' THEN
@@ -300,7 +302,7 @@ BEGIN
                         END IF;
                         IF v_salt IS NOT NULL THEN
                             SELECT VALOR INTO v_pepper
-                              FROM SECRETO_SISTEMA WHERE CLAVE = 'PEPPER_LOGIN';
+                              FROM SECRETO_SISTEMA WHERE CLAVE = 'PEPPER_LOGIN' COLLATE utf8mb4_unicode_ci;
                             UPDATE USUARIOS
                                SET SALT_LOGIN = v_salt,
                                    ITER_LOGIN = IFNULL(v_iter, 100000),
