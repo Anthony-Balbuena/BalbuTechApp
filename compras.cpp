@@ -1,12 +1,18 @@
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
+#include <cppconn/exception.h>
 #include <cppconn/resultset.h>
 #include <cppconn/statement.h>
 #include "colores.h"
@@ -38,6 +44,110 @@ struct CierreCompra {
     int idEmpleado = 0;
     double subtotal = 0.0;
     double bruto = 0.0;
+    bool requiereRevision = false;
+};
+
+class EstadoCompraIncierto : public runtime_error {
+public:
+    explicit EstadoCompraIncierto(const string &mensaje) : runtime_error(mensaje) {}
+};
+
+// Cada factura de proveedor es una unidad atomica: cabecera, lineas y triggers
+// de inventario confirman juntas. Este guard es dueño exclusivo de la
+// transaccion y nunca confirma una transaccion externa.
+class TransaccionCompra {
+    bool viva = false;
+    bool confirmada = false;
+    bool requiereRevision = false;
+public:
+    TransaccionCompra() {
+        if (globalCon == nullptr)
+            throw EstadoCompraIncierto("La conexión no está disponible.");
+        bool autocommit = false;
+        try {
+            autocommit = globalCon->getAutoCommit();
+        } catch (...) {
+            throw EstadoCompraIncierto("No se pudo verificar autocommit antes de iniciar la compra.");
+        }
+        if (!autocommit)
+            throw EstadoCompraIncierto("La conexión ya tiene una transacción activa.");
+        try {
+            globalCon->setAutoCommit(false);
+            // (05/12/2026) READ COMMITTED solo para esta factura. En REPEATABLE
+            // READ con innodb_snapshot_isolation=1, la compra que espero el
+            // candado del producto detras de otra que si guardo recibia 1020
+            // (su foto del inicio quedo vieja). Con READ COMMITTED cada lectura
+            // ve lo ultimo confirmado y sigue normal. Sin SESSION, MariaDB lo
+            // aplica solo a la proxima transaccion: la conexion compartida
+            // vuelve sola a su nivel normal despues del commit o rollback.
+            // Va despues de autocommit=0 y antes de la primera sentencia.
+            {
+                std::unique_ptr<sql::Statement> nivel(globalCon->createStatement());
+                nivel->execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+            }
+            viva = true;
+        } catch (...) {
+            // Todavia no hubo escrituras. Solo es seguro reintentar si se pudo
+            // revertir el estado parcial y restaurar autocommit.
+            try {
+                globalCon->rollback();
+            } catch (...) {
+                throw EstadoCompraIncierto("No se pudo limpiar el estado de transacción de la conexión.");
+            }
+            try {
+                globalCon->setAutoCommit(true);
+            } catch (...) {
+                throw EstadoCompraIncierto("No se pudo restaurar autocommit en la conexión.");
+            }
+            throw;
+        }
+    }
+
+    bool fueConfirmada() const { return confirmada; }
+
+    bool revertir() noexcept {
+        if (!viva) return !requiereRevision;
+        try {
+            globalCon->rollback();
+        } catch (...) {
+            viva = false;
+            requiereRevision = true;
+            return false;
+        }
+        viva = false;
+        try {
+            globalCon->setAutoCommit(true);
+        } catch (...) {
+            requiereRevision = true;
+            return false;
+        }
+        return true;
+    }
+
+    void confirmar() {
+        if (!viva) throw logic_error("No hay una transaccion de compra activa.");
+        try {
+            globalCon->commit();
+        } catch (...) {
+            // El servidor pudo confirmar aunque se haya perdido la respuesta:
+            // no restaurar autocommit ni ofrecer reintentar a ciegas.
+            viva = false;
+            requiereRevision = true;
+            throw;
+        }
+        viva = false;
+        confirmada = true;
+        try {
+            globalCon->setAutoCommit(true);
+        } catch (...) {
+            requiereRevision = true;
+            throw;
+        }
+    }
+
+    ~TransaccionCompra() { (void)revertir(); }
+    TransaccionCompra(const TransaccionCompra &) = delete;
+    TransaccionCompra &operator=(const TransaccionCompra &) = delete;
 };
 
 // ---------------------------------------------------------------------------
@@ -591,6 +701,50 @@ static void mostrarFacturaCompra(int idCompra) {
     }
 }
 
+// (05/12/2026) Deadlock (1213), espera de candado vencida (1205) o fila
+// cambiada desde la foto de la transaccion (1020, innodb_snapshot_isolation:
+// la compra que hizo fila detras de otra del mismo producto ve su foto vieja):
+// el servidor pide reiniciar, no hay nada malo en los datos. Si la
+// reversion quedo confirmada, la factura entera se puede volver a intentar.
+// Las lineas llegan como "Error DB: <texto>" (Recogermensaje pierde el codigo),
+// por eso tambien se mira el texto del servidor.
+// Devuelve el codigo del conflicto (1213, 1205 o 1020) o 0 si no lo es.
+static int codigoConflictoDeBloqueo(const exception &e) {
+    if (const auto *s = dynamic_cast<const sql::SQLException *>(&e)) {
+        const int codigo = s->getErrorCode();
+        if (codigo == 1213 || codigo == 1205 || codigo == 1020) return codigo;
+    }
+    const string mensaje = e.what();
+    if (mensaje.find("Deadlock found") != string::npos) return 1213;
+    if (mensaje.find("Lock wait timeout exceeded") != string::npos) return 1205;
+    if (mensaje.find("Record has changed since last read") != string::npos) return 1020;
+    return 0;
+}
+
+// Avisa (con el codigo del conflicto) y espera un poco, con algo de azar, antes
+// de rehacer la factura, para que las sesiones no vuelvan a chocar a la vez.
+static void esperarReintentoFactura(int siguienteIntento, int codigo) {
+    cout << AMARILLO << "Conflicto de bloqueo con otra compra (error " << codigo
+         << "); reintentando la factura (intento "
+         << siguienteIntento << " de " << MAX_INTENTOS << ")." << RESET << endl;
+    static std::mt19937 azar{std::random_device{}()};
+    std::uniform_int_distribution<int> extra(0, 150);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150 * (siguienteIntento - 1) + extra(azar)));
+}
+
+[[noreturn]] static void detenerPorEstadoCompraIncierto() {
+    sql::Connection *conexion = globalCon;
+    globalCon = nullptr;
+    if (conexion != nullptr) {
+        try {
+            conexion->close();
+        } catch (...) {
+            cerr << "No se pudo cerrar limpiamente la conexión; el proceso termina para evitar reutilizarla." << endl;
+        }
+    }
+    std::exit(EXIT_FAILURE);
+}
+
 static CierreCompra cerrarCompraNucleo(const vector<LineaCompra> &carrito, int idProvFijo, bool pedirProv) {
     CierreCompra out;
     if (carrito.empty()) return out;
@@ -599,95 +753,201 @@ static CierreCompra cerrarCompraNucleo(const vector<LineaCompra> &carrito, int i
         cout << ROJO << "La sesión no tiene un empleado asociado." << RESET << endl;
         return out;
     }
+    std::unique_ptr<TransaccionCompra> transaccion;
     try {
-        bool iniciada = false;
-        for (int intento = 1; intento <= MAX_INTENTOS && !iniciada; ++intento) {
-            try {
-                if (pedirProv) {
-                    string provStr = leerDatoSeguro("ID proveedor: ");
-                    if (!esNumerico(provStr)) {
-                        cout << ROJO << "ID invalido (intento " << intento << " de " << MAX_INTENTOS << ")." << RESET << endl;
-                        continue;
-                    }
-                    idProv = stoi(provStr);
-                }
-
-                std::unique_ptr<sql::Statement> stmt(globalCon->createStatement());
-                stmt->execute("CALL 19_SP_INICIAR_COMPRA(" + to_string(idProv) + ", " + to_string(idEmp) + ", @nc)");
-                {
-                    std::unique_ptr<sql::ResultSet> r0(stmt->getResultSet());
-                    if (r0) { while (r0->next()) {} }
-                }
-                drenarResultados(stmt.get());
-                std::unique_ptr<sql::Statement> stmt2(globalCon->createStatement());
-                std::unique_ptr<sql::ResultSet> resId(stmt2->executeQuery("SELECT @nc AS IDC"));
-                idCompra = 0;
-                if (resId->next()) {
-                    try { idCompra = resId->getInt("IDC"); } catch (...) { idCompra = 0; }
-                }
-                drenarResultados(stmt2.get());
-                if (idCompra <= 0) {
-                    cout << ROJO << "No se pudo iniciar la compra (intento " << intento << " de " << MAX_INTENTOS << ")." << RESET << endl;
-                    continue;
-                }
-                iniciada = true;
-            } catch (const CancelarOperacionException &) {
-                throw;
-            } catch (const exception &e) {
-                idCompra = 0;
-                cout << ROJO << e.what() << " (intento " << intento << " de " << MAX_INTENTOS << ")." << RESET << endl;
-            }
-        }
-        if (!iniciada) {
-            cout << ROJO << "Compra no iniciada. El carrito se mantiene: volve a elegir Cerrar." << RESET << endl;
+        bool autocommit = false;
+        try {
+            autocommit = globalCon != nullptr && globalCon->getAutoCommit();
+        } catch (const exception &e) {
+            out.requiereRevision = true;
+            cout << ROJO << "No se pudo verificar el estado de la conexión: " << e.what()
+                 << ". No reintentes el cierre." << RESET << endl;
             return out;
         }
-        cout << VERDE << "Compra #" << idCompra << " iniciada." << RESET << endl;
-
-        for (auto &l : carrito) {
-            try {
-                std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
-                    "CALL 22_SP_AGREGAR_DETALLE_COMPRA(?, ?, ?, ?)"));
-                pstmt->setInt(1, idCompra);
-                pstmt->setInt(2, l.idProducto);
-                pstmt->setInt(3, l.cantidad);
-                pstmt->setDouble(4, l.precioCompra);
-                string rLinea = Recogermensaje(pstmt.get());
-                drenarResultados(pstmt.get());
-                if (rLinea.rfind("Error DB:", 0) == 0) throw runtime_error(rLinea);
-            } catch (const exception &e) {
-                cout << ROJO << "Linea " << l.nombre << " fallo: " << e.what() << RESET << endl;
+        if (!autocommit) {
+            out.requiereRevision = true;
+            cout << ROJO << "La conexion ya esta dentro de otra transaccion; no se inicia la compra. Verifica el estado antes de reintentar." << RESET << endl;
+            return out;
+        }
+        // (05/12/2026) Si la cabecera o una linea pierde por un conflicto de
+        // bloqueo (1213/1205/1020) y la reversion quedo confirmada, se rehace la
+        // factura completa (cabecera + todas las lineas), hasta MAX_INTENTOS.
+        // Con reversion incierta nunca se reintenta.
+        bool provElegido = !pedirProv;
+        for (int intentoFactura = 1; ; ++intentoFactura) {
+            bool reintentarFactura = false;
+            int codigoConflicto = 0;
+            bool iniciada = false;
+            for (int intento = 1; intento <= MAX_INTENTOS && !iniciada; ++intento) {
+                std::unique_ptr<TransaccionCompra> intentoTransaccion;
                 try {
-                    std::unique_ptr<sql::PreparedStatement> pc(globalCon->prepareStatement(
-                        "CALL SP_CANCELAR_COMPRA(?, ?)"));
-                    pc->setInt(1, idCompra);
-                    pc->setInt(2, idEmp);
-                    Recogermensaje(pc.get());
-                    drenarResultados(pc.get());
-                    cout << "Compra #" << idCompra << " cancelada para no dejar basura." << endl;
-                } catch (const exception &) {
-                    cout << ROJO << "No se pudo cancelar la compra parcial." << RESET << endl;
+                    if (!provElegido) {
+                        string provStr = leerDatoSeguro("ID proveedor: ");
+                        if (!esNumerico(provStr)) {
+                            cout << ROJO << "ID invalido (intento " << intento << " de " << MAX_INTENTOS << ")." << RESET << endl;
+                            continue;
+                        }
+                        idProv = stoi(provStr);
+                    }
+
+                    // Abrir despues de toda entrada interactiva y antes de crear la cabecera.
+                    intentoTransaccion = std::make_unique<TransaccionCompra>();
+                    std::unique_ptr<sql::Statement> stmt(globalCon->createStatement());
+                    stmt->execute("CALL 19_SP_INICIAR_COMPRA(" + to_string(idProv) + ", " + to_string(idEmp) + ", @nc)");
+                    {
+                        std::unique_ptr<sql::ResultSet> r0(stmt->getResultSet());
+                        if (r0) { while (r0->next()) {} }
+                    }
+                    drenarResultados(stmt.get());
+                    std::unique_ptr<sql::Statement> stmt2(globalCon->createStatement());
+                    std::unique_ptr<sql::ResultSet> resId(stmt2->executeQuery("SELECT @nc AS IDC"));
+                    idCompra = 0;
+                    if (resId->next()) {
+                        try { idCompra = resId->getInt("IDC"); } catch (...) { idCompra = 0; }
+                    }
+                    drenarResultados(stmt2.get());
+                    if (idCompra <= 0) {
+                        if (!intentoTransaccion->revertir()) {
+                            out.requiereRevision = true;
+                            cout << ROJO << "No se pudo confirmar la reversión del intento. Verifica la compra antes de reintentar." << RESET << endl;
+                            return out;
+                        }
+                        cout << ROJO << "No se pudo iniciar la compra (intento " << intento << " de " << MAX_INTENTOS << ")." << RESET << endl;
+                        continue;
+                    }
+                    transaccion = std::move(intentoTransaccion);
+                    iniciada = true;
+                } catch (const EstadoCompraIncierto &e) {
+                    out.requiereRevision = true;
+                    cout << ROJO << e.what() << " No reintentes; la conexión se cerrará." << RESET << endl;
+                    return out;
+                } catch (const CancelarOperacionException &) {
+                    if (intentoTransaccion && !intentoTransaccion->revertir()) {
+                        out.requiereRevision = true;
+                        cout << ROJO << "No se pudo confirmar la reversión del intento. Verifica la compra antes de reintentar." << RESET << endl;
+                        return out;
+                    }
+                    throw;
+                } catch (const exception &e) {
+                    idCompra = 0;
+                    if (intentoTransaccion && !intentoTransaccion->revertir()) {
+                        out.requiereRevision = true;
+                        cout << ROJO << "No se pudo confirmar la reversión del intento. Verifica la compra antes de reintentar." << RESET << endl;
+                        return out;
+                    }
+                    codigoConflicto = codigoConflictoDeBloqueo(e);
+                    if (codigoConflicto != 0 && intentoFactura < MAX_INTENTOS) {
+                        // Reversion confirmada: se rehace la factura sin volver a
+                        // pedir el proveedor ya elegido.
+                        provElegido = true;
+                        reintentarFactura = true;
+                        break;
+                    }
+                    cout << ROJO << e.what() << " (intento " << intento << " de " << MAX_INTENTOS << ")." << RESET << endl;
                 }
+            }
+            if (reintentarFactura) {
+                esperarReintentoFactura(intentoFactura + 1, codigoConflicto);
+                continue;
+            }
+            if (!iniciada) {
+                cout << ROJO << "Compra no iniciada. El carrito se mantiene: volve a elegir Cerrar." << RESET << endl;
                 return out;
             }
+            cout << VERDE << "Compra #" << idCompra << " iniciada." << RESET << endl;
+
+            for (auto &l : carrito) {
+                try {
+                    std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
+                        "CALL 22_SP_AGREGAR_DETALLE_COMPRA(?, ?, ?, ?)"));
+                    pstmt->setInt(1, idCompra);
+                    pstmt->setInt(2, l.idProducto);
+                    pstmt->setInt(3, l.cantidad);
+                    pstmt->setDouble(4, l.precioCompra);
+                    string rLinea = Recogermensaje(pstmt.get());
+                    drenarResultados(pstmt.get());
+                    if (rLinea.rfind("Error DB:", 0) == 0) throw runtime_error(rLinea);
+                } catch (const exception &e) {
+                    codigoConflicto = codigoConflictoDeBloqueo(e);
+                    const bool revertida = transaccion && transaccion->revertir();
+                    if (codigoConflicto != 0 && revertida && intentoFactura < MAX_INTENTOS) {
+                        // Nada quedo guardado: se rehace la factura completa.
+                        transaccion.reset();
+                        idCompra = 0;
+                        reintentarFactura = true;
+                        break;
+                    }
+                    cout << ROJO << "Linea " << l.nombre << " fallo: " << e.what() << RESET << endl;
+                    if (revertida) {
+                        cout << "Compra no guardada: la factura y sus movimientos se revirtieron completos." << endl;
+                    } else {
+                        out.requiereRevision = true;
+                        cout << ROJO << "No se pudo confirmar la reversión de la compra #" << idCompra
+                             << ". Verifica su estado antes de reintentar." << RESET << endl;
+                    }
+                    return out;
+                }
+            }
+            if (reintentarFactura) {
+                esperarReintentoFactura(intentoFactura + 1, codigoConflicto);
+                continue;
+            }
+            break;
         }
 
-        std::unique_ptr<sql::PreparedStatement> pv(globalCon->prepareStatement(
-            "CALL SP_COMPRA_ENCABEZADO(?)"));
-        pv->setInt(1, idCompra);
-        std::unique_ptr<sql::ResultSet> res(pv->executeQuery());
-        if (res->next()) {
-            out.idCompra = idCompra;
-            out.idEmpleado = idEmp;
-            out.subtotal = res->getDouble("SUBTOTAL");
-            out.bruto = res->getDouble("TOTAL_CON_IVA");
+        if (!transaccion) throw logic_error("Se perdio la transaccion de compra.");
+        try {
+            transaccion->confirmar();
+        } catch (const exception &e) {
+            out.requiereRevision = true;
+            if (transaccion->fueConfirmada()) {
+                out.idCompra = idCompra;
+                out.idEmpleado = idEmp;
+                cout << ROJO << "La compra #" << idCompra
+                     << " fue confirmada, pero fallo la restauracion de la conexion: " << e.what()
+                     << ". No reintentes el cierre." << RESET << endl;
+                cout << ROJO << "La compra #" << idCompra
+                     << " queda ABIERTA y sin pagar; si quedaban otros suplidores en el carrito, sus facturas no se crearon."
+                     << " La app se cerrara: al volver a entrar, pagala desde el menu de compras." << RESET << endl;
+            } else {
+                cout << ROJO << "No se pudo confirmar el resultado de la compra #" << idCompra
+                     << ": " << e.what() << ". Verifica su estado antes de reintentar." << RESET << endl;
+            }
+            return out;
         }
-        drenarResultados(pv.get());
-        if (out.idCompra > 0) mostrarFacturaCompra(idCompra);
+        out.idCompra = idCompra;
+        out.idEmpleado = idEmp;
+        if (tienePermiso("COMPRAS_VER")) {
+            try {
+                std::unique_ptr<sql::PreparedStatement> encabezado(globalCon->prepareStatement(
+                    "CALL SP_COMPRA_ENCABEZADO(?)"));
+                encabezado->setInt(1, idCompra);
+                std::unique_ptr<sql::ResultSet> resultado(encabezado->executeQuery());
+                if (!resultado->next()) throw runtime_error("No se encontró la compra confirmada.");
+                out.bruto = resultado->getDouble("TOTAL_CON_IVA");
+                drenarResultados(encabezado.get());
+                mostrarFacturaCompra(idCompra);
+            } catch (const exception &e) {
+                out.bruto = 0.0;
+                cout << ROJO << "La compra #" << idCompra
+                     << " quedó registrada, pero no se pudo consultar su factura: " << e.what()
+                     << ". No reintentes el cierre." << RESET << endl;
+            }
+        } else {
+            cout << VERDE << "Compra #" << idCompra << " registrada." << RESET << endl;
+        }
         return out;
     } catch (const CancelarOperacionException &e) {
+        if (transaccion && !transaccion->revertir()) {
+            out.requiereRevision = true;
+            cout << ROJO << "No se pudo confirmar la reversión de la compra. Verifica su estado antes de reintentar." << RESET << endl;
+        }
         cout << "\n[!] " << e.what() << endl;
     } catch (const exception &e) {
+        if (transaccion && !transaccion->revertir()) {
+            out.requiereRevision = true;
+            cout << ROJO << "No se pudo confirmar la reversión de la compra. Verifica su estado antes de reintentar." << RESET << endl;
+        }
         cout << ROJO << "Error al cerrar la compra: " << e.what() << RESET << endl;
     }
     return out;
@@ -889,14 +1149,22 @@ static void compraRapida() {
         cout << AZUL << "Mezclaste " << suplidores.size()
              << " suplidores: se crean " << suplidores.size() << " compras (una por factura)." << RESET << endl;
     }
+    size_t siguienteGrupo = 0;
     while (true) {
         string cerrar = leerDatoSeguro("Cerrar compra? (s/n): ");
         if (cerrar != "s" && cerrar != "S") {
-            cout << "Compra no guardada." << endl;
+            if (siguienteGrupo == 0) {
+                cout << "Compra no guardada." << endl;
+            } else if (siguienteGrupo == 1) {
+                cout << "Cierre detenido. La factura anterior ya quedó guardada; el grupo pendiente no se guardó." << endl;
+            } else {
+                cout << "Cierre detenido. " << siguienteGrupo
+                     << " facturas anteriores ya quedaron guardadas; el grupo pendiente no se guardó." << endl;
+            }
             return;
         }
         bool todoOk = true;
-        for (size_t gi = 0; gi < suplidores.size(); ++gi) {
+        for (size_t gi = siguienteGrupo; gi < suplidores.size(); ++gi) {
             int sup = suplidores[gi];
             vector<LineaCompra> grupo;
             double brutoGrupo = 0.0;
@@ -909,10 +1177,20 @@ static void compraRapida() {
             printf("\n=========== FACTURA %d DE %d: %d - %s ($%.2f) ===========\n",
                    (int)gi + 1, (int)suplidores.size(), sup, nomSup.c_str(), brutoGrupo);
             CierreCompra c = cerrarCompraForzada(grupo, sup);
-            if (c.idCompra <= 0) { todoOk = false; break; }
-            string pagar = leerDatoSeguro("Pagar compra #" + to_string(c.idCompra) + " ahora? (s/n): ");
-            if (pagar == "s" || pagar == "S") pagarCompra(c);
-            else cout << "Queda ABIERTA para pagar despues." << endl;
+            if (c.requiereRevision) detenerPorEstadoCompraIncierto();
+            if (c.idCompra <= 0) {
+                siguienteGrupo = gi;
+                todoOk = false;
+                break;
+            }
+            if (tienePermiso("COMPRAS_PAGAR") && c.bruto > 0.0) {
+                string pagar = leerDatoSeguro("Pagar compra #" + to_string(c.idCompra) + " ahora? (s/n): ");
+                if (pagar == "s" || pagar == "S") pagarCompra(c);
+                else cout << "Queda ABIERTA para pagar despues." << endl;
+            } else {
+                cout << "Queda ABIERTA para pagar despues." << endl;
+            }
+            siguienteGrupo = gi + 1;
         }
         if (todoOk) return;
     }
@@ -971,6 +1249,10 @@ static void verCompraConIVA() {
 
 static void devolucionCompraUI() {
     cout << "\n--- DEVOLUCION DE COMPRA ---" << endl;
+    // (06/12/2026) Fuera del try: si algo falla despues de guardar la
+    // devolucion, el mensaje dice su numero y que sigue PENDIENTE en vez de
+    // "no se pudo registrar".
+    int idDev = 0;
     try {
         if (listarComprasPaginado() == 0) {
             cout << "[!] Sin compras registradas." << endl;
@@ -1030,17 +1312,27 @@ static void devolucionCompraUI() {
         pr0->setInt(3, cantDev);
         pr0->setString(4, motivo);
         pr0->setString(5, cond);
-        pr0->execute();
+        try {
+            pr0->execute();
+            // (06/12/2026) El SP deja su SELECT ... AS MENSAJE pendiente: hay
+            // que leerlo antes de drenar. Sin esto el "SELECT @dv" de abajo
+            // fallaba con "Commands out of sync" con la devolucion ya
+            // guardada (PENDIENTE), y el catch decia "No se pudo registrar".
+            std::unique_ptr<sql::ResultSet> r0(pr0->getResultSet());
+            if (r0) { while (r0->next()) {} }
+        } catch (const sql::SQLException &e) {
+            cout << ROJO << "No se pudo registrar la devolucion: " << e.what() << RESET << endl;
+            return;
+        }
         drenarResultados(pr0.get());
         std::unique_ptr<sql::Statement> stmt2(globalCon->createStatement());
         std::unique_ptr<sql::ResultSet> ri(stmt2->executeQuery("SELECT @dv AS IDD"));
-        int idDev = 0;
         if (ri->next()) {
             try { idDev = ri->getInt("IDD"); } catch (...) { idDev = 0; }
         }
         drenarResultados(stmt2.get());
         if (idDev <= 0) {
-            cout << ROJO << "No se pudo registrar la devolucion." << RESET << endl;
+            cout << ROJO << "No se pudo registrar la devolucion: el procedimiento no devolvio el numero de la devolucion." << RESET << endl;
             return;
         }
         cout << "Devolucion #" << idDev << " PENDIENTE." << endl;
@@ -1049,8 +1341,14 @@ static void devolucionCompraUI() {
             std::unique_ptr<sql::PreparedStatement> pa(globalCon->prepareStatement(
                 "CALL SP_PROCESAR_DEVOLUCION_COMPRA(?, 'PROCESADA', NULL)"));
             pa->setInt(1, idDev);
-            cout << ">>> " << Recogermensaje(pa.get()) << " <<<" << endl;
+            string msg = Recogermensaje(pa.get());
             drenarResultados(pa.get());
+            if (msg.rfind("EXITO:", 0) == 0) {
+                cout << ">>> " << msg << " <<<" << endl;
+            } else {
+                cout << ROJO << "La devolucion #" << idDev << " quedo registrada y sigue PENDIENTE; no se pudo procesar: "
+                     << msg << RESET << endl;
+            }
         } else if (dec == "r" || dec == "R") {
             string mot2 = leerDatoSeguro("Motivo del rechazo: ");
             if (mot2.empty()) {
@@ -1068,8 +1366,13 @@ static void devolucionCompraUI() {
         }
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
-    } catch (const exception &) {
-        cout << ROJO << "No se pudo registrar la devolucion." << RESET << endl;
+        if (idDev > 0) cout << "La devolucion #" << idDev << " queda PENDIENTE." << endl;
+    } catch (const exception &e) {
+        if (idDev > 0) {
+            cout << ROJO << "La devolucion #" << idDev << " quedo registrada y sigue PENDIENTE: " << e.what() << RESET << endl;
+        } else {
+            cout << ROJO << "No se pudo registrar la devolucion: " << e.what() << RESET << endl;
+        }
     }
 }
 
