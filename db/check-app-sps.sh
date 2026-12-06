@@ -15,7 +15,8 @@ DB_NAME="${DB_NAME:-BALBU_TECH}"
 # (19/10/2026) Verificacion con usuario admin dedicado; sin claves por defecto.
 DB_USER="${DB_ADMIN_USER:-balbu_admin}"
 DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD (revisar .env)}"
-Q() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --database="$DB_NAME" -N -e "$1" 2>&1; }
+# Keep client warnings/errors on stderr; captured query values must stay scalar.
+Q() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --database="$DB_NAME" -N -e "$1"; }
 
 # 0) Pre-chequeo de conexion: sin esto un host malo daba falso "Faltantes: 0".
 if ! preq=$(Q "SELECT 1"); then
@@ -200,13 +201,16 @@ echo "Faltantes: 0 (verificados $checked)."
 # (03/11/2026) Cobertura de la guarda de permisos: si un modulo se reimporta o
 # se agrega un SP nuevo, aca se ve. Sin esto la guarda se pierde en silencio,
 # que es exactamente como se rompio el lockout cuando se recortaron grants.
-sin_guarda=$(Q "SELECT COUNT(*) FROM information_schema.ROUTINES
+if ! sin_guarda=$(Q "SELECT COUNT(*) FROM information_schema.ROUTINES
                  WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE'
                    AND ROUTINE_NAME NOT IN ('SP_EXIGIR_PERMISO','SP_LOGIN_PARAMETROS',
                        'SP_LOGIN_AUTENTICAR','SP_CERRAR_SESION_SERVIDOR',
                        'SP_REGISTRAR_ACCESO','SP_ESTADO_BLOQUEO_LOGIN',
                        'SP_MOVER_STOCK')
-                   AND ROUTINE_DEFINITION NOT LIKE '%SP_EXIGIR_PERMISO%'")
+                   AND ROUTINE_DEFINITION NOT LIKE '%SP_EXIGIR_PERMISO%'"); then
+  echo 'AVISO: no se pudo verificar la cobertura de guardas (fallo en la consulta).' >&2
+  exit 1
+fi
 case "$sin_guarda" in
   ''|*[!0-9]*)
     echo "AVISO: no se pudo verificar la cobertura de guardas ('$sin_guarda')." >&2
@@ -274,6 +278,7 @@ SP_CONSULTAR_PRODUCTOS_PAGINADO|CONSULTAR_PRODUCTOS
 SP_CONTAR_PRODUCTOS_FILTRADOS|CONSULTAR_PRODUCTOS
 SP_COMPRAS_ULTIMAS_PAGINADO|COMPRAS_VER
 SP_ASIGNAR_FACTURA_COMPRA|COMPRAS_REGISTRAR
+SP_ASIGNAR_FACTURA_VENTA|GESTIONAR_VENTAS
 SP_CONTAR_COMPRAS|COMPRAS_VER
 SP_COMPRAS_PENDIENTES_PAGINADO|COMPRAS_VER
 SP_CONTAR_COMPRAS_PENDIENTES|COMPRAS_VER
@@ -300,5 +305,11 @@ if [ "$mal_mapeo" -gt 0 ]; then
   echo "  Corre: mariadb ... --database=$DB_NAME < db/mapear-permisos.sql" >&2
   exit 1
 fi
-echo "Mapeo rutina->permiso: $checkeadas rutinas verificadas."
+exigir_factura_venta=$(Q "SELECT IFNULL(EXIGIR,0) FROM PERMISO_POR_RUTINA WHERE RUTINA='SP_ASIGNAR_FACTURA_VENTA'")
+if [ "$exigir_factura_venta" != "1" ]; then
+  echo "GUARDA DESACTIVADA: SP_ASIGNAR_FACTURA_VENTA debe tener EXIGIR=1." >&2
+  echo "  Corre: mariadb ... --database=$DB_NAME < db/mapear-permisos.sql" >&2
+  exit 1
+fi
+echo "Mapeo rutina->permiso: $checkeadas rutinas verificadas; SP_ASIGNAR_FACTURA_VENTA exige GESTIONAR_VENTAS."
 exit 0

@@ -133,7 +133,9 @@ Devuelve `EXITO: VENTA #<id> CANCELADA Y STOCK RESTITUIDO.`
 
 ### `SP_ASIGNAR_FACTURA_VENTA(P_ID_VENTA, P_FACTURA)`
 
-**La app no la llama.**
+La app la expone en **Ventas → Asignar factura de venta**, visible con
+`GESTIONAR_VENTAS`. El usuario ingresa el ID de una venta y un número de
+factura ya asignado; la pantalla no genera NCF ni números fiscales.
 
 - factura vacía → `ERROR: LA FACTURA NO PUEDE ESTAR VACIA.`
 - venta inexistente → `ERROR: LA VENTA NO EXISTE.`

@@ -70,7 +70,7 @@ BEGIN
     SELECT SALT_LOGIN, ITER_LOGIN, CLAVE_SERVIDOR, CONTRASENA
       INTO v_salt, v_iter, v_serv, v_clave
       FROM USUARIOS
-     WHERE USUARIO = P_USUARIO
+     WHERE USUARIO = P_USUARIO COLLATE utf8mb4_unicode_ci
      LIMIT 1;
 
     IF v_serv IS NOT NULL AND v_salt IS NOT NULL THEN

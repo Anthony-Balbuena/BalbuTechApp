@@ -39,7 +39,7 @@ namespace {
 enum class AccionVenta {
     VentaRapida, VerVentaIVA, CancelarVenta, AnularPago, Devolucion,
     ReporteRango, CierreCaja, Ganancias, CobrarVenta, ReportePeriodo,
-    GananciasPeriodo, Garantias, Historial, ExportarWeb, Volver
+    GananciasPeriodo, Garantias, Historial, ExportarWeb, AsignarFactura, Volver
 };
 
 struct OpcionVenta {
@@ -77,6 +77,7 @@ static const vector<OpcionVenta>& opcionesVentas() {
                                                                AccionVenta::Garantias},
         {"Historial de venta",           {"CONSULTAR_HISTORIAL_VENTA"}, AccionVenta::Historial},
         {"Exportar datos para la web",   {"CONSULTAR_REPORTES"}, AccionVenta::ExportarWeb},
+        {"Asignar factura de venta",     {"GESTIONAR_VENTAS"},   AccionVenta::AsignarFactura},
         {"Volver al Menu Principal",     {},                    AccionVenta::Volver}
     };
     return opciones;
@@ -847,6 +848,34 @@ static void verVentaConIVA() {
         cout << "\n[!] " << e.what() << endl;
     } catch (const exception &) {
         cout << ROJO << "Error al consultar ventas." << RESET << endl;
+    }
+}
+
+static void asignarFacturaVentaUI() {
+    cout << "\n--- ASIGNAR FACTURA DE VENTA ---" << endl;
+    try {
+        int idVenta = (int)leerNumeroConIntentos("ID venta: ", 1, 999999999);
+        string factura = leerDatoSeguro("Numero de factura (max. 30 caracteres): ");
+        size_t caracteres = 0;
+        for (unsigned char c : factura) {
+            if ((c & 0xC0) != 0x80) ++caracteres;
+        }
+        if (caracteres > 30) {
+            cout << ROJO << "[!] La factura admite como maximo 30 caracteres." << RESET << endl;
+            return;
+        }
+        std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+            "CALL SP_ASIGNAR_FACTURA_VENTA(?, ?)"));
+        ps->setInt(1, idVenta);
+        ps->setString(2, factura);
+        string mensaje = Recogermensaje(ps.get());
+        drenarResultados(ps.get());
+        const bool error = mensaje.rfind("Error DB:", 0) == 0 || mensaje.rfind("ERROR:", 0) == 0;
+        cout << (error ? ROJO : VERDE) << mensaje << RESET << endl;
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
+    } catch (const exception &e) {
+        cout << ROJO << "No se pudo asignar la factura: " << e.what() << RESET << endl;
     }
 }
 
@@ -2401,6 +2430,7 @@ void ejecutarSubmenuVentas() {
         const OpcionVenta& elegido = *visibles[opcion - 1];
         switch (elegido.accion) {
             case AccionVenta::VentaRapida:      ventaRapida(); break;
+            case AccionVenta::AsignarFactura:   asignarFacturaVentaUI(); break;
             case AccionVenta::VerVentaIVA:      verVentaConIVA(); break;
             case AccionVenta::CancelarVenta:    cancelarVentaUI(); break;
             case AccionVenta::AnularPago:       anularPagoUI(); break;

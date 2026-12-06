@@ -14,7 +14,7 @@ docker compose exec app bash build.sh
 docker compose exec app bash db/import.sh        # schema 0 errores: 47 tablas, 191 SPs, 82 triggers
 docker compose exec app bash db/seed-admin.sh admin 'TU_CLAVE'  # crea/actualiza el admin; la clave es obligatoria
 docker compose exec app bash db/seed-catalogo.sh # catálogo demo opt-in (4 categorías, 10 marcas, 4 métodos; idempotente)
-docker compose exec app bash db/check-app-sps.sh # verifica los 139 SPs que la app invoca
+docker compose exec app bash db/check-app-sps.sh # verifica los 140 SPs que la app invoca
 docker compose exec app ./output/app
 ```
 Importar es para DB fresca: reimportar sobre una base ya creada deja avisos de

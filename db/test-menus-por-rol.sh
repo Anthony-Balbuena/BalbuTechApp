@@ -18,6 +18,8 @@ DB_PORT="${DB_PORT:-3306}"
 DB_NAME="${DB_NAME:-BALBU_TECH_TEST}"
 DB_USER="${DB_ADMIN_USER:-balbu_admin}"
 DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD (revisar .env)}"
+# The app process uses DB_* rather than DB_ADMIN_*; export the resolved values.
+export DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD
 BALBU_USER="${BALBU_USER:-admin}"
 BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS (clave del usuario admin)}"
 
@@ -1314,12 +1316,12 @@ elif [ "$rc_ven_gest" -ne 0 ]; then
 else
     submenu_ven_gest=$(awk '/=== MODULO DE VENTAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_ven_gest")
     n_sub_ven_gest=$(printf '%s\n' "$submenu_ven_gest" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_ven_gest" -ne 8 ]; then
-        echo "FALLO $ROL_VEN: $n_sub_ven_gest opciones en el submenu, se esperaban 8"
+    if [ "$n_sub_ven_gest" -ne 9 ]; then
+        echo "FALLO $ROL_VEN: $n_sub_ven_gest opciones en el submenu, se esperaban 9"
         fail=1; fallos=$((fallos+1))
     fi
-    for label in "Venta rapida (carrito)" "Ver venta con IVA" "Cancelar venta" \
-                 "Anular pago" "Devolucion de venta" "Cierre de caja" "Cobrar venta" \
+    for label in "Venta rapida (carrito)" "Asignar factura de venta" "Ver venta con IVA" \
+                 "Cancelar venta" "Anular pago" "Devolucion de venta" "Cierre de caja" "Cobrar venta" \
                  "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_ven_gest" | grep -Fq "$label"; then
             echo "FALLO $ROL_VEN: falta la opcion '$label'"
@@ -1348,7 +1350,7 @@ else
     fi
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK $ROL_VEN (8 opciones, sin reportes ni garantias)"
+        echo "OK $ROL_VEN (9 opciones, sin reportes ni garantias)"
     fi
 fi
 
@@ -1397,12 +1399,12 @@ fi
 fallos_previos=$fallos
 salida_ven_ven="$TMP/out-ventas-vendedor.txt"
 # (23/10/2026) VENDEDOR perdio CONSULTAR_REPORTES y gano
-# CONSULTAR_HISTORIAL_VENTA: ve las 7 acciones de gestion, el historial,
+# CONSULTAR_HISTORIAL_VENTA: ve las 8 acciones de gestion, el historial,
 # Garantias y Volver. Entrada: Enter del "Presione Enter", 7 = Ventas (su menu
 # queda Asistencia, Mis permisos, Mis vacaciones, Clientes, Productos, Metodos
-# de pago, Ventas, Caja (turnos) y Cerrar sesion), 10 = Volver en
+# de pago, Ventas, Caja (turnos) y Cerrar sesion), 11 = Volver en
 # el submenu filtrado.
-printf '\n7\n10\n' | BALBU_USER="prueba_r7_ven" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+printf '\n7\n11\n' | BALBU_USER="prueba_r7_ven" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_ven_ven" 2>&1
 rc_ven_ven=$?
 
@@ -1415,12 +1417,12 @@ elif [ "$rc_ven_ven" -ne 0 ]; then
 else
     submenu_ven_ven=$(awk '/=== MODULO DE VENTAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_ven_ven")
     n_sub_ven_ven=$(printf '%s\n' "$submenu_ven_ven" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_ven_ven" -ne 10 ]; then
-        echo "FALLO VENDEDOR/Ventas: $n_sub_ven_ven opciones, se esperaban 10"
+    if [ "$n_sub_ven_ven" -ne 11 ]; then
+        echo "FALLO VENDEDOR/Ventas: $n_sub_ven_ven opciones, se esperaban 11"
         fail=1; fallos=$((fallos+1))
     fi
-    for label in "Venta rapida (carrito)" "Ver venta con IVA" "Cancelar venta" \
-                 "Anular pago" "Devolucion de venta" "Cierre de caja" \
+    for label in "Venta rapida (carrito)" "Asignar factura de venta" "Ver venta con IVA" \
+                 "Cancelar venta" "Anular pago" "Devolucion de venta" "Cierre de caja" \
                  "Cobrar venta" "Historial de venta" "Garantias" \
                  "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_ven_ven" | grep -Fq "$label"; then
@@ -1437,7 +1439,7 @@ else
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK VENDEDOR/Ventas (10 opciones, sin reportes)"
+        echo "OK VENDEDOR/Ventas (11 opciones, sin reportes)"
     fi
 fi
 
