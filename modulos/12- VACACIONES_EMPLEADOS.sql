@@ -122,42 +122,167 @@ DELIMITER //
 DROP PROCEDURE IF EXISTS SP_GESTIONAR_VACACION ;
 CREATE PROCEDURE SP_GESTIONAR_VACACION(
     IN P_ID_VACACION INT,
-    IN P_NUEVO_ESTADO ENUM('APROBADO', 'RECHAZADO')
+    IN P_NUEVO_ESTADO ENUM('APROBADO', 'RECHAZADO') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
 )
 proc_label: BEGIN
-    DECLARE v_estado_actual VARCHAR(20);
+    DECLARE v_estado_actual VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL;
+    DECLARE v_id_empleado INT DEFAULT NULL;
+    DECLARE v_fecha_inicio DATE DEFAULT NULL;
+    DECLARE v_fecha_fin DATE DEFAULT NULL;
+    DECLARE v_cargo VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL;
+    DECLARE v_cargo_actual VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL;
+    DECLARE v_estado_empleado VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL;
+    DECLARE v_propia_transaccion INT DEFAULT 0;
+    DECLARE v_bloqueo INT DEFAULT 0;
+    DECLARE v_ultimo_empleado INT DEFAULT 0;
+    DECLARE v_id_empleado_bloqueo INT DEFAULT NULL;
+    DECLARE v_total_cargo INT DEFAULT 0;
+    DECLARE v_objetivo_activo INT DEFAULT 0;
+    DECLARE v_cupo INT DEFAULT 0;
+    DECLARE v_dia DATE DEFAULT NULL;
+    DECLARE v_ausentes INT DEFAULT 0;
+    DECLARE v_id_ausencia INT DEFAULT NULL;
 
-    -- 1. VALIDAR EXISTENCIA
-    SELECT ESTADO INTO v_estado_actual
-    FROM VACACIONES_EMPLEADOS
-    WHERE ID_VACACION = P_ID_VACACION;
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        IF v_propia_transaccion = 1 THEN
+            ROLLBACK;
+        END IF;
+        RESIGNAL;
+    END;
+
+    -- Own a transaction only when the caller has not already opened one.
+    -- The employee-row locks serialize approvals for the same cargo until the
+    -- update commits, so two simultaneous approvals cannot exceed the cap.
+    IF @@in_transaction = 0 THEN
+        START TRANSACTION;
+        SET v_propia_transaccion = 1;
+    END IF;
+
+    -- Lock and read the request first; concurrent decisions on one request are
+    -- still resolved by the existing PENDIENTE-only UPDATE below.
+    SELECT ESTADO, ID_EMPLEADO, FECHA_INICIO, FECHA_FIN
+      INTO v_estado_actual, v_id_empleado, v_fecha_inicio, v_fecha_fin
+      FROM VACACIONES_EMPLEADOS
+     WHERE ID_VACACION = P_ID_VACACION
+     FOR UPDATE;
 
     IF v_estado_actual IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: VACACION NO ENCONTRADA.';
-        LEAVE proc_label;
     END IF;
 
-    -- 2. SOLO SE RESUELVE UNA VEZ: LA SOLICITUD DEBE ESTAR PENDIENTE
     IF v_estado_actual <> 'PENDIENTE' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: SOLO SE PUEDEN GESTIONAR VACACIONES PENDIENTES.';
-        LEAVE proc_label;
     END IF;
 
-    -- 3. EL NUEVO ESTADO SOLO PUEDE SER APROBADO O RECHAZADO
     IF P_NUEVO_ESTADO IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: ESTADO NO VALIDO. SOLO SE PUEDE APROBAR O RECHAZAR.';
-        LEAVE proc_label;
     END IF;
 
-    -- 4. ACTUALIZAR SOLO SI SIGUE PENDIENTE (ATOMICO)
+    IF P_NUEVO_ESTADO = 'APROBADO' THEN
+        -- Read cargo, then lock every active employee in deterministic ID order.
+        -- These locks are the per-cargo mutex shared by all approval calls.
+        SELECT CARGO INTO v_cargo
+          FROM EMPLEADOS
+         WHERE ID_EMPLEADO = v_id_empleado;
+
+        IF v_cargo IS NULL THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO SE PUEDE APROBAR: EL CARGO DEL EMPLEADO NO ESTA DEFINIDO.';
+        END IF;
+
+        SET v_ultimo_empleado = 0;
+        lock_cargo: LOOP
+            SET v_id_empleado_bloqueo = NULL;
+            SELECT MIN(ID_EMPLEADO) INTO v_id_empleado_bloqueo
+              FROM EMPLEADOS
+             WHERE CARGO = v_cargo
+               AND ESTADO = 'ACTIVO'
+               AND ID_EMPLEADO > v_ultimo_empleado
+             FOR UPDATE;
+
+            IF v_id_empleado_bloqueo IS NULL THEN
+                LEAVE lock_cargo;
+            END IF;
+
+            SET v_ultimo_empleado = v_id_empleado_bloqueo;
+            SET v_total_cargo = v_total_cargo + 1;
+            IF v_id_empleado_bloqueo = v_id_empleado THEN
+                SET v_objetivo_activo = 1;
+            END IF;
+        END LOOP lock_cargo;
+
+        IF v_total_cargo = 0 THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO SE PUEDE APROBAR: EL CARGO NO TIENE EMPLEADOS ACTIVOS.';
+        END IF;
+
+        -- If the target moved cargo while the roster lock was being acquired,
+        -- fail closed; retrying after the change will use the right roster.
+        SELECT CARGO, ESTADO INTO v_cargo_actual, v_estado_empleado
+          FROM EMPLEADOS
+         WHERE ID_EMPLEADO = v_id_empleado
+         FOR UPDATE;
+        IF NOT (v_cargo_actual <=> v_cargo) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL CARGO DEL EMPLEADO CAMBIO; VUELVA A INTENTAR LA APROBACION.';
+        END IF;
+        SET v_objetivo_activo = (v_estado_empleado = 'ACTIVO');
+        SET v_cupo = FLOOR(v_total_cargo / 2);
+
+        -- Check every calendar day in the requested range. Pending requests do
+        -- not reserve capacity; only other active employees with APROBADO leave
+        -- count. Each employee is counted once per day.
+        SET v_dia = v_fecha_inicio;
+        WHILE v_dia <= v_fecha_fin DO
+            SET v_ausentes = 0;
+            SET v_ultimo_empleado = 0;
+
+            count_cargo_day: LOOP
+                SET v_id_empleado_bloqueo = NULL;
+                SELECT MIN(ID_EMPLEADO) INTO v_id_empleado_bloqueo
+                  FROM EMPLEADOS
+                 WHERE CARGO = v_cargo
+                   AND ESTADO = 'ACTIVO'
+                   AND ID_EMPLEADO > v_ultimo_empleado
+                 FOR UPDATE;
+
+                IF v_id_empleado_bloqueo IS NULL THEN
+                    LEAVE count_cargo_day;
+                END IF;
+
+                SET v_ultimo_empleado = v_id_empleado_bloqueo;
+                IF v_id_empleado_bloqueo <> v_id_empleado THEN
+                    SET v_id_ausencia = NULL;
+                    SELECT MIN(ID_VACACION) INTO v_id_ausencia
+                      FROM VACACIONES_EMPLEADOS
+                     WHERE ID_EMPLEADO = v_id_empleado_bloqueo
+                       AND ESTADO = 'APROBADO'
+                       AND FECHA_INICIO <= v_dia
+                       AND FECHA_FIN >= v_dia
+                     FOR UPDATE;
+                    IF v_id_ausencia IS NOT NULL THEN
+                        SET v_ausentes = v_ausentes + 1;
+                    END IF;
+                END IF;
+            END LOOP count_cargo_day;
+
+            IF v_objetivo_activo = 1 AND (v_ausentes + 1) > v_cupo THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO SE PUEDE APROBAR: SE EXCEDE EL CUPO DE VACACIONES DEL CARGO EN EL RANGO SOLICITADO.';
+            END IF;
+            SET v_dia = DATE_ADD(v_dia, INTERVAL 1 DAY);
+        END WHILE;
+    END IF;
+
+    -- Keep the atomic one-time transition: the row must still be PENDIENTE.
     UPDATE VACACIONES_EMPLEADOS
-    SET ESTADO = P_NUEVO_ESTADO
-    WHERE ID_VACACION = P_ID_VACACION
-      AND ESTADO = 'PENDIENTE';
+       SET ESTADO = P_NUEVO_ESTADO
+     WHERE ID_VACACION = P_ID_VACACION
+       AND ESTADO = 'PENDIENTE';
 
     IF ROW_COUNT() = 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: SOLO SE PUEDEN GESTIONAR VACACIONES PENDIENTES.';
-        LEAVE proc_label;
+    END IF;
+
+    IF v_propia_transaccion = 1 THEN
+        COMMIT;
     END IF;
 
     SELECT CONCAT('EXITO: VACACION ID ', P_ID_VACACION, ' ACTUALIZADA A ESTADO: ', P_NUEVO_ESTADO) AS MENSAJE;
@@ -393,34 +518,35 @@ como estaba. Una solicitud ya aprobada o rechazada no se puede editar.
     DELIMITER //
     DROP PROCEDURE IF EXISTS SP_VALIDAR_CUPO_VACACIONES ;
     CREATE PROCEDURE SP_VALIDAR_CUPO_VACACIONES(
-        IN P_CARGO VARCHAR(50),
+        IN P_CARGO VARCHAR(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci,
         OUT P_DISPONIBLE BOOLEAN
     )
     proc_label: BEGIN
         DECLARE v_total_cargo INT;
         DECLARE v_ausentes_hoy INT;
 
-        -- 1. VALIDAR QUE EL CARGO EXISTA Y TENGA PERSONAL
+        -- 1. VALIDAR QUE EL CARGO EXISTA Y TENGA PERSONAL ACTIVO
         SELECT COUNT(*) INTO v_total_cargo
         FROM EMPLEADOS
-        WHERE CARGO = P_CARGO;
+        WHERE CARGO = P_CARGO
+          AND ESTADO = 'ACTIVO';
 
         IF v_total_cargo = 0 THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: CARGO NO ENCONTRADO O SIN EMPLEADOS ASIGNADOS.';
             LEAVE proc_label;
         END IF;
 
-        -- 2. CONTAR AUSENTES (solo vacaciones aprobadas)
+        -- 2. CONTAR AUSENTES ACTIVOS (solo vacaciones aprobadas hoy)
         SELECT COUNT(*) INTO v_ausentes_hoy
         FROM VACACIONES_EMPLEADOS V
         INNER JOIN EMPLEADOS E ON V.ID_EMPLEADO = E.ID_EMPLEADO
         WHERE E.CARGO = P_CARGO
+          AND E.ESTADO = 'ACTIVO'
           AND V.ESTADO = 'APROBADO'
           AND CURDATE() BETWEEN V.FECHA_INICIO AND V.FECHA_FIN;
 
-        -- 3. LÓGICA DE NEGOCIO (Permitimos si el ausente + 1 NO supera el 50%)
-        -- Esto asegura que, al intentar pedir vacaciones, validemos si con su ausencia se rompe la regla
-        IF (v_ausentes_hoy + 1) <= (v_total_cargo / 2) THEN
+        -- 3. Para una dotación impar, solo la mitad entera puede ausentarse.
+        IF (v_ausentes_hoy + 1) <= FLOOR(v_total_cargo / 2) THEN
             SET P_DISPONIBLE = TRUE;
         ELSE
             SET P_DISPONIBLE = FALSE;

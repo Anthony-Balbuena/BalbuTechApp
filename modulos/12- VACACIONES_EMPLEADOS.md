@@ -79,14 +79,23 @@ Validaciones en orden (`SIGNAL 45000`):
 3. estado nuevo `NULL` →
    `ERROR: ESTADO NO VALIDO. SOLO SE PUEDE APROBAR O RECHAZAR.`
 
+Al aprobar, además valida el cupo del cargo para **cada día** entre
+`FECHA_INICIO` y `FECHA_FIN`. Cuenta solo empleados `ACTIVO` del mismo cargo y
+sus otras vacaciones `APROBADO`; las solicitudes pendientes no reservan cupo.
+El límite es `FLOOR(empleados_activos / 2)`, así una dotación impar no redondea
+hacia arriba. Si cualquier día excede el cupo, devuelve
+`ERROR: NO SE PUEDE APROBAR: SE EXCEDE EL CUPO DE VACACIONES DEL CARGO EN EL RANGO SOLICITADO.`
+y la solicitud sigue `PENDIENTE`. Rechazar no ejecuta la validación de cupo.
+
 Si pasa, actualiza con `AND ESTADO = 'PENDIENTE'` y verifica `ROW_COUNT()`: si
-otra gestión la resolvió entre el `SELECT` y el `UPDATE`, también falla con
-"solo pendientes". Devuelve
+otra gestión la resolvió, también falla con "solo pendientes". Devuelve
 `EXITO: VACACION ID <id> ACTUALIZADA A ESTADO: <estado>`.
 
-> **Una sola resolución:** la app lista solo pendientes y el SP también las
-> bloquea; el `UPDATE ... AND ESTADO = 'PENDIENTE'` + `ROW_COUNT()` cubre la
-> carrera entre dos gestiones.
+> **Resolución concurrente:** el SP conserva una transacción propia solo cuando
+> el llamador no tiene una y bloquea las filas activas del cargo en orden de ID.
+> Las aprobaciones de ese cargo se serializan hasta el cambio de estado; el
+> rechazo por cupo no modifica la fila. El `UPDATE ... AND ESTADO = 'PENDIENTE'`
+> sigue protegiendo contra resolver dos veces la misma solicitud.
 >
 > **Quién gestiona:** el SP no sabe quién llama. El control lo hace la app con
 > el gate `GESTIONAR_VACACIONES_EMPLEADO` del submenú de Empleados.
@@ -166,19 +175,15 @@ Empleado inexistente → `ERROR: EMPLEADO NO ENCONTRADO.` Devuelve una fila:
 
 ### `SP_VALIDAR_CUPO_VACACIONES(P_CARGO, OUT P_DISPONIBLE)`
 
-Valida la regla de cobertura por cargo: no dejar más de la mitad del personal
-del cargo de vacaciones al mismo tiempo. Solo cuentan las vacaciones
-**`APROBADO`**.
+Helper de consulta para la disponibilidad **de hoy**; no recibe un rango y no
+es la puerta de aprobación. `SP_GESTIONAR_VACACION` aplica el límite real sobre
+todos los días de la solicitud.
 
-- Cargo sin empleados → `ERROR: CARGO NO ENCONTRADO O SIN EMPLEADOS ASIGNADOS.`
-- Calcula `P_DISPONIBLE = ((ausentes_hoy + 1) <= total_cargo / 2)`.
-
-> **Nota:** el total del cargo cuenta **todos** los empleados, incluidos los
-> `INACTIVO`, porque no filtra por `ESTADO`. Si hay muchos inactivos en el
-> cargo, el cupo queda más restrictivo de lo que debería.
->
-> Es un `OUT BOOLEAN`: el cliente lo lee como parámetro de salida, no como
-> result set.
+- Cargo sin empleados activos → `ERROR: CARGO NO ENCONTRADO O SIN EMPLEADOS ASIGNADOS.`
+- Cuenta solo empleados `ACTIVO` y vacaciones `APROBADO` que incluyen hoy.
+- Calcula `P_DISPONIBLE = ((ausentes_hoy + 1) <= FLOOR(total_activo / 2))`.
+- Es un `OUT BOOLEAN`: el cliente lo lee como parámetro de salida, no como
+  result set.
 
 ### `SP_CONSULTAR_EMPLEADOS_DE_VACACIONES()`
 
