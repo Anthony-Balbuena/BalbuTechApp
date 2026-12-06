@@ -140,6 +140,19 @@ Devuelve `EXITO: COMPRA #<id> CANCELADA Y MERCANCIA REVERTIDA.`
 >
 > **Todo o nada:** el chequeo de stock recorre **todo** el detalle *antes* de
 > tocar nada, así un rechazo no deja cambios a medias.
+>
+> (05/12/2026) **Orden de candados:** lo primero que hace, antes de las
+> validaciones, es bloquear con `FOR UPDATE` las filas de `PRODUCTOS` de todos
+> los productos de la compra (de menor a mayor `ID_PRODUCTO`) y después las de
+> `INVENTARIO`: el mismo orden que `22_SP_AGREGAR_DETALLE_COMPRA`. Antes bajaba
+> `INVENTARIO` y después `TR_RECALCULAR_COSTO_COMPRA_CANCELADA` escribía
+> `PRODUCTOS`, al revés que una factura nueva del mismo producto: si coincidían
+> se trababan (deadlock 1213) y la cancelación, que no se reintenta, fallaba.
+> Ahora espera a que la factura guarde. La búsqueda de los productos en
+> `DETALLE_COMPRA` también es `FOR UPDATE`, para no abrir una foto de lectura
+> antes de tener los candados (con `innodb_snapshot_isolation` daría `1020`).
+> No devuelve result sets extra. Lo prueba el caso 6 de
+> `db/test-compras-cierre-atomico.sh`.
 
 ### `SP_ASIGNAR_FACTURA_COMPRA(P_ID_COMPRA, P_FACTURA)`
 
@@ -694,6 +707,25 @@ precio de venta,
 > **Dato nulo:** `P_CANTIDAD` `NULL` no cae en `<= 0` (comparación con `NULL`
 > es `NULL`), sigue y termina en el error técnico del `NOT NULL`.
 
+> (05/12/2026) **Concurrencia:** antes del `INSERT` bloquea con `FOR UPDATE` la
+> fila del producto en `PRODUCTOS` y después la de `INVENTARIO`, siempre en ese
+> orden. Sin ese bloqueo, dos compras del mismo producto se trababan (deadlock
+> 1213): el `INSERT` tomaba un candado compartido sobre `PRODUCTOS` por la FK,
+> `TR_ACTUALIZAR_STOCK_COMPRA` esperaba `INVENTARIO` y
+> `TR_ACTUALIZAR_COSTO_COMPRA` necesitaba subirlo a exclusivo para escribir
+> `P_COMPRA`. Ahora hacen fila. Con `innodb_snapshot_isolation` activo, la
+> compra que esperó detrás de otra que sí guardó recibe `1020 Record has
+> changed since last read` al tomar el candado (su foto quedó vieja). Por eso
+> `compras.cpp` abre cada factura con `SET TRANSACTION ISOLATION LEVEL READ
+> COMMITTED` (sin `SESSION`: vale solo para esa transacción y la conexión
+> compartida vuelve sola a `REPEATABLE-READ` después del commit o rollback).
+> Así cada lectura ve lo último confirmado: la compra espera, la otra guarda y
+> esta sigue con los datos nuevos, sin 1020. Como red de seguridad, si igual
+> recibe 1213, 1205 o 1020 y la reversión quedó confirmada, reintenta la
+> factura completa (cabecera y líneas) hasta 3 veces y avisa con el código:
+> `Conflicto de bloqueo con otra compra (error N); reintentando la factura
+> (intento M de 3).`
+
 #### `SP_QUITAR_DETALLE_COMPRA(P_ID_COMPRA, P_ID_PRODUCTO)`
 
 **La app no la llama.** Saca una línea de una compra `ABIERTA`.
@@ -704,6 +736,16 @@ precio de venta,
   `ERROR: EL STOCK ACTUAL NO ALCANZA PARA QUITAR ESTE PRODUCTO (YA HUBO VENTAS DE ESA MERCANCIA).`
 - Borra la línea (los efectos los hacen los triggers de `DELETE`) y devuelve
   `EXITO: PRODUCTO #<id> QUITADO DE LA COMPRA #<id>.`
+
+> (05/12/2026) **Orden de candados:** lo primero que hace, antes de las
+> validaciones, es bloquear con `FOR UPDATE` la fila del producto en `PRODUCTOS`
+> y después la de `INVENTARIO`, el mismo orden que
+> `22_SP_AGREGAR_DETALLE_COMPRA`. Los triggers de `DELETE` escriben `INVENTARIO`
+> (`TR_ACTUALIZAR_STOCK_BORRADO_COMPRA`) y después `PRODUCTOS`
+> (`TR_RECALCULAR_COSTO_BORRADO_COMPRA`): sin el bloqueo previo, una factura
+> nueva del mismo producto podía trabarse con ella (deadlock 1213) y quitar la
+> línea fallaba sin reintento. Ahora espera su turno. Caso 6 de
+> `db/test-compras-cierre-atomico.sh`.
 
 #### `SP_MODIFICAR_LINEA_COMPRA(P_ID_COMPRA, P_ID_PRODUCTO, P_CANTIDAD, P_PRECIO)`
 
@@ -723,6 +765,13 @@ producto `ACTIVO` y la tasa de ITBIS: ausente →
 `EXITO: LINEA MODIFICADA.` (+ la advertencia de margen si aplica).
 
 > (22/11/2026) El guard de la tasa está **después** del borrado de la línea vieja.
+
+> (05/12/2026) **Orden de candados:** igual que `SP_QUITAR_DETALLE_COMPRA`, lo
+> primero que hace es bloquear con `FOR UPDATE` la fila del producto en
+> `PRODUCTOS` y después la de `INVENTARIO`. Borrar la línea vieja escribía
+> `INVENTARIO` y después `PRODUCTOS`, al revés que una factura nueva del mismo
+> producto (deadlock 1213, la edición fallaba sin reintento). Ahora espera su
+> turno. Caso 6 de `db/test-compras-cierre-atomico.sh`.
 > No pierde datos por eso: el `EXIT HANDLER` hace `ROLLBACK` cuando el SP abrió la
 > transacción, que es el caso de la app. Anidado dentro de otra transacción, el
 > rollback queda para quien llama — la intención declarada del SP.
@@ -852,6 +901,15 @@ Solo cuando `PENDIENTE → PROCESADA`:
    llega a `<= 0`, deja la compra **`DEVUELTA`**.
 
 `RECHAZADA` no dispara nada. Mismo patrón `P11C` para apagar la bandera ante error.
+
+> (06/12/2026) **Orden de candados:** al procesar, lo primero que hace es
+> bloquear con `FOR UPDATE` la fila del producto en `PRODUCTOS` y después la de
+> `INVENTARIO` (la búsqueda del producto en `DETALLE_COMPRA` también es
+> `FOR UPDATE`), el mismo orden que `22_SP_AGREGAR_DETALLE_COMPRA`. Antes bajaba
+> `INVENTARIO` y después la `SALIDA` en `MOVIMIENTOS_INVENTARIO` tocaba
+> `PRODUCTOS` por la FK: con una factura nueva del mismo producto se trababan
+> (deadlock 1213) y la devolución, que no se reintenta, fallaba. Ahora espera su
+> turno. Caso 7 de `db/test-compras-cierre-atomico.sh`.
 
 #### `TR_BLOQUEAR_CAMBIO_DEVOLUCION_COMPRA` (`BEFORE UPDATE`)
 

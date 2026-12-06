@@ -129,6 +129,15 @@ conservan como evidencia).
 Valida que el empleado sea el dueno de la compra y que la mercancia siga
 en el almacen: si ya hubo ventas que consumieron ese stock no se puede
 cancelar. Si algo falla no se cambia nada.
+(05/12/2026) Lo primero que hace es bloquear con FOR UPDATE las filas de
+PRODUCTOS de todos los productos de la compra (de menor a mayor ID) y despues
+las de INVENTARIO, el mismo orden que 22_SP_AGREGAR_DETALLE_COMPRA. Antes
+bajaba el stock (INVENTARIO) y despues el trigger de cancelacion tocaba
+PRODUCTOS: al reves que una factura nueva del mismo producto, y si coincidian
+se trababan (Deadlock 1213) y la cancelacion fallaba sin reintento. Ahora la
+cancelacion espera su turno. Los candados van antes de cualquier lectura
+normal: asi, si espera detras de una factura que guarda, no queda con una foto
+vieja (ERROR 1020 con innodb_snapshot_isolation).
 */
 CREATE PROCEDURE SP_CANCELAR_COMPRA(
     IN P_ID_COMPRA INT,
@@ -138,6 +147,11 @@ proc_label: BEGIN
     DECLARE V_PROPIA_TRANSACCION INT DEFAULT 0;
     DECLARE V_ID_EMPLEADO_COMPRA INT;
     DECLARE V_ESTADO VARCHAR(20);
+    -- (05/12/2026) Recorrido de los productos de la compra para bloquearlos en
+    -- orden (V_BLOQUEO solo recibe el INTO: no se devuelve un result set extra).
+    DECLARE V_BLOQUEO INT;
+    DECLARE V_PRODUCTO_BLOQUEO INT DEFAULT 0;
+    DECLARE V_SIGUIENTE INT;
     -- Transaccion propia: si nadie la abrio antes, la abre y la cierra este
     -- SP; si venimos de adentro de otra (llamada anidada o cierre de caja),
     -- no la toca y cualquier error se propaga para que el que llama decida.
@@ -154,6 +168,42 @@ proc_label: BEGIN
         START TRANSACTION;
         SET V_PROPIA_TRANSACCION = 1;
     END IF;
+
+    -- 0. (05/12/2026) Orden fijo de candados: PRODUCTOS -> INVENTARIO, igual
+    --    que 22_SP_AGREGAR_DETALLE_COMPRA. Primero todos los productos de la
+    --    compra (de menor a mayor ID) y despues su stock. Todo con FOR UPDATE
+    --    (tambien la busqueda en DETALLE_COMPRA) para no abrir una foto de
+    --    lectura antes de tener los candados.
+    bloqueo_productos: LOOP
+        SET V_SIGUIENTE = NULL;
+        SELECT MIN(DC.ID_PRODUCTO) INTO V_SIGUIENTE
+          FROM DETALLE_COMPRA DC
+         WHERE DC.ID_COMPRA = P_ID_COMPRA
+           AND DC.ID_PRODUCTO > V_PRODUCTO_BLOQUEO
+           FOR UPDATE;
+        IF V_SIGUIENTE IS NULL THEN
+            LEAVE bloqueo_productos;
+        END IF;
+        SELECT COUNT(*) INTO V_BLOQUEO
+          FROM PRODUCTOS WHERE ID_PRODUCTO = V_SIGUIENTE FOR UPDATE;
+        SET V_PRODUCTO_BLOQUEO = V_SIGUIENTE;
+    END LOOP bloqueo_productos;
+
+    SET V_PRODUCTO_BLOQUEO = 0;
+    bloqueo_inventario: LOOP
+        SET V_SIGUIENTE = NULL;
+        SELECT MIN(DC.ID_PRODUCTO) INTO V_SIGUIENTE
+          FROM DETALLE_COMPRA DC
+         WHERE DC.ID_COMPRA = P_ID_COMPRA
+           AND DC.ID_PRODUCTO > V_PRODUCTO_BLOQUEO
+           FOR UPDATE;
+        IF V_SIGUIENTE IS NULL THEN
+            LEAVE bloqueo_inventario;
+        END IF;
+        SELECT COUNT(*) INTO V_BLOQUEO
+          FROM INVENTARIO WHERE ID_PRODUCTO = V_SIGUIENTE FOR UPDATE;
+        SET V_PRODUCTO_BLOQUEO = V_SIGUIENTE;
+    END LOOP bloqueo_inventario;
 
     -- 1. El empleado que cancela debe existir
     IF NOT EXISTS (SELECT 1 FROM EMPLEADOS WHERE ID_EMPLEADO = P_ID_EMPLEADO) THEN
@@ -1648,6 +1698,15 @@ Agrega un producto a una compra que ya esta abierta.
 Revisa que la compra exista y este ABIERTA, que el producto exista,
 que la cantidad y el precio sean
 positivos y que el producto no este repetido; si algo falla no guarda nada.
+(05/12/2026) Antes del INSERT bloquea la fila del producto (PRODUCTOS) y
+despues la de su stock (INVENTARIO) con FOR UPDATE, siempre en ese orden.
+Sin esto, el INSERT tomaba un candado compartido sobre PRODUCTOS (por la FK),
+TR_ACTUALIZAR_STOCK_COMPRA esperaba INVENTARIO y TR_ACTUALIZAR_COSTO_COMPRA
+necesitaba subir ese candado a exclusivo para escribir P_COMPRA: dos compras
+del mismo producto se trababan entre si (Deadlock 1213) y una se perdia.
+Ahora las compras del mismo producto hacen fila en vez de trabarse. Con
+innodb_snapshot_isolation, la que espero detras de otra que si guardo recibe
+el ERROR 1020 (su foto quedo vieja) y compras.cpp reintenta la factura entera.
 */
 CREATE PROCEDURE 22_SP_AGREGAR_DETALLE_COMPRA(
     IN P_ID_COMPRA INT,
@@ -1667,6 +1726,9 @@ proc_label: BEGIN
     -- (21/11/2026) Exento de ITBIS: si el producto lo esta, el precio escrito
     -- ES el neto (el suplidor no cobra impuesto) y no se desglosa nada.
     DECLARE V_EXENTO TINYINT(1) DEFAULT 0;
+    -- (05/12/2026) Destino de los SELECT ... FOR UPDATE (solo bloquean; el
+    -- INTO evita devolverle un result set extra a la app).
+    DECLARE V_BLOQUEO INT;
     -- Transaccion propia: si nadie la abrio antes, la abre y la cierra este
     -- SP; si venimos de adentro de otra (llamada anidada o cierre de caja),
     -- no la toca y cualquier error se propaga para que el que llama decida.
@@ -1751,6 +1813,17 @@ proc_label: BEGIN
         SET V_PRECIO_NETO = ROUND((V_BRUTO_LINEA - ROUND(V_BRUTO_LINEA * V_TASA / (100 + V_TASA), 2)) / P_CANTIDAD, 2);
         SET V_ITBIS = ROUND(V_BRUTO_LINEA - P_CANTIDAD * V_PRECIO_NETO, 2);
     END IF;
+    -- (05/12/2026) Orden fijo de candados: PRODUCTOS -> INVENTARIO. Los
+    -- triggers de alta escriben esas dos filas; tomarlas aca en exclusivo y
+    -- siempre en el mismo orden hace que otra compra del mismo producto espere
+    -- su turno en vez de trabarse (antes: candado compartido por la FK que
+    -- despues TR_ACTUALIZAR_COSTO_COMPRA tenia que subir a exclusivo).
+    -- COUNT(*) en INVENTARIO: el producto puede no tener fila todavia (el
+    -- trigger la crea) y asi el SELECT nunca queda sin datos.
+    SELECT ID_PRODUCTO INTO V_BLOQUEO
+      FROM PRODUCTOS WHERE ID_PRODUCTO = P_ID_PRODUCTO FOR UPDATE;
+    SELECT COUNT(*) INTO V_BLOQUEO
+      FROM INVENTARIO WHERE ID_PRODUCTO = P_ID_PRODUCTO FOR UPDATE;
     INSERT INTO DETALLE_COMPRA (ID_COMPRA, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO, MONTO_ITBIS)
     VALUES (P_ID_COMPRA, P_ID_PRODUCTO, P_CANTIDAD, V_PRECIO_NETO, V_ITBIS);
 
@@ -1776,6 +1849,12 @@ Quita un producto de una compra que sigue ABIERTA: regresa su stock,
 anota la SALIDA y recalcula el TOTAL. Revisa que el producto este en la
 compra y que el stock alcance; los efectos los hacen los triggers de
 DELETE, asi que tambien valen con un DELETE directo.
+(05/12/2026) Lo primero que hace es bloquear con FOR UPDATE la fila del
+producto (PRODUCTOS) y despues la de su stock (INVENTARIO), el mismo orden que
+22_SP_AGREGAR_DETALLE_COMPRA. Los triggers de DELETE escriben INVENTARIO y
+despues PRODUCTOS: al reves que una factura nueva del mismo producto, y si
+coincidian se trababan (Deadlock 1213) y quitar la linea fallaba sin
+reintento. Ahora espera su turno.
 */
 CREATE PROCEDURE SP_QUITAR_DETALLE_COMPRA(
     IN P_ID_COMPRA INT,
@@ -1786,6 +1865,8 @@ proc_label: BEGIN
     DECLARE V_ID_DETALLE INT;
     DECLARE V_CANTIDAD INT;
     DECLARE V_ESTADO VARCHAR(20);
+    -- (05/12/2026) Destino de los SELECT ... FOR UPDATE (solo bloquean).
+    DECLARE V_BLOQUEO INT;
     -- Transaccion propia: si nadie la abrio antes, la abre y la cierra este
     -- SP; si venimos de adentro de otra (llamada anidada o cierre de caja),
     -- no la toca y cualquier error se propaga para que el que llama decida.
@@ -1801,6 +1882,13 @@ proc_label: BEGIN
         START TRANSACTION;
         SET V_PROPIA_TRANSACCION = 1;
     END IF;
+
+    -- 0. (05/12/2026) Orden fijo de candados: PRODUCTOS -> INVENTARIO, antes
+    --    de cualquier lectura normal (COUNT(*): siempre devuelve una fila).
+    SELECT COUNT(*) INTO V_BLOQUEO
+      FROM PRODUCTOS WHERE ID_PRODUCTO = P_ID_PRODUCTO FOR UPDATE;
+    SELECT COUNT(*) INTO V_BLOQUEO
+      FROM INVENTARIO WHERE ID_PRODUCTO = P_ID_PRODUCTO FOR UPDATE;
 
     -- 1. El producto debe estar en la compra
     SELECT DC.ID_DETALLE_COMPRA, DC.CANTIDAD, C.ESTADO
@@ -1854,6 +1942,12 @@ la nueva: el stock y el TOTAL los reajustan solos los mismos triggers del
 alta y de la baja, y ademas queda el movimiento en el historial.
 El stock tiene que alcanzar para devolver la linea vieja, igual que para
 quitarla con SP_QUITAR_DETALLE_COMPRA.
+(05/12/2026) Lo primero que hace es bloquear con FOR UPDATE la fila del
+producto (PRODUCTOS) y despues la de su stock (INVENTARIO), el mismo orden que
+22_SP_AGREGAR_DETALLE_COMPRA. Borrar la linea vieja escribia INVENTARIO y
+despues PRODUCTOS: al reves que una factura nueva del mismo producto, y si
+coincidian se trababan (Deadlock 1213) y la edicion fallaba sin reintento.
+Ahora espera su turno.
 */
 CREATE PROCEDURE SP_MODIFICAR_LINEA_COMPRA(
     IN P_ID_COMPRA INT,
@@ -1875,6 +1969,8 @@ proc_label: BEGIN
     -- (21/11/2026) Exento de ITBIS: si el producto lo esta, el precio escrito
     -- ES el neto (el suplidor no cobra impuesto) y no se desglosa nada.
     DECLARE V_EXENTO TINYINT(1) DEFAULT 0;
+    -- (05/12/2026) Destino de los SELECT ... FOR UPDATE (solo bloquean).
+    DECLARE V_BLOQUEO INT;
     -- Transaccion propia: si nadie la abrio antes, la abre y la cierra este
     -- SP; si venimos de adentro de otra (llamada anidada o cierre de caja),
     -- no la toca y cualquier error se propaga para que el que llama decida.
@@ -1890,6 +1986,13 @@ proc_label: BEGIN
         START TRANSACTION;
         SET V_PROPIA_TRANSACCION = 1;
     END IF;
+
+    -- 0. (05/12/2026) Orden fijo de candados: PRODUCTOS -> INVENTARIO, antes
+    --    de cualquier lectura normal (COUNT(*): siempre devuelve una fila).
+    SELECT COUNT(*) INTO V_BLOQUEO
+      FROM PRODUCTOS WHERE ID_PRODUCTO = P_ID_PRODUCTO FOR UPDATE;
+    SELECT COUNT(*) INTO V_BLOQUEO
+      FROM INVENTARIO WHERE ID_PRODUCTO = P_ID_PRODUCTO FOR UPDATE;
 
     -- 1. El producto debe estar en una compra que siga ABIERTA
     SELECT DC.ID_DETALLE_COMPRA, C.ESTADO
@@ -2409,6 +2512,12 @@ baja el stock, anota la SALIDA en movimientos, escribe UNA fila de
 historial con el stock antes y despues, y baja el TOTAL de la compra; si
 el TOTAL llega a 0 la compra queda DEVUELTA. RECHAZADA no toca nada.
 Tambien se aplica si alguien cambia el estado con un UPDATE directo.
+(06/12/2026) Lo primero que hace al procesar es bloquear con FOR UPDATE la
+fila del producto en PRODUCTOS y despues la de INVENTARIO, el mismo orden que
+22_SP_AGREGAR_DETALLE_COMPRA. Antes bajaba INVENTARIO y despues la bitacora
+tocaba PRODUCTOS (por la FK): con una factura nueva del mismo producto se
+trababan (Deadlock 1213) y la devolucion fallaba sin reintento. Ahora espera
+su turno. Caso 7 de db/test-compras-cierre-atomico.sh.
 */
 CREATE TRIGGER TR_PROCESAR_DEVOLUCION_COMPRA
 AFTER UPDATE ON DEVOLUCION_COMPRA
@@ -2419,6 +2528,8 @@ BEGIN
     DECLARE V_ESTADO_COMPRA VARCHAR(20);
     DECLARE V_STOCK_ANTES INT;
     DECLARE V_TOTAL_ACTUAL DECIMAL(10, 2);
+    -- (06/12/2026) Destino de los SELECT ... FOR UPDATE (solo bloquean).
+    DECLARE V_BLOQUEO INT;
 
     -- P11C (07/10/2026): el paso 4 prende @COMPRAS_INTERNO; si el UPDATE
     -- de TOTAL falla, apagar la bandera antes de propagar (las variables
@@ -2430,6 +2541,18 @@ BEGIN
     END;
 
     IF NEW.ESTADO = 'PROCESADA' AND OLD.ESTADO = 'PENDIENTE' THEN
+
+        -- 0. (06/12/2026) Orden fijo de candados: PRODUCTOS -> INVENTARIO,
+        --    igual que 22_SP_AGREGAR_DETALLE_COMPRA, antes de cualquier
+        --    lectura normal (la busqueda del producto tambien es FOR UPDATE).
+        SELECT DC.ID_PRODUCTO INTO V_ID_PRODUCTO
+          FROM DETALLE_COMPRA DC
+         WHERE DC.ID_DETALLE_COMPRA = NEW.ID_DETALLE_COMPRA
+           FOR UPDATE;
+        SELECT COUNT(*) INTO V_BLOQUEO
+          FROM PRODUCTOS WHERE ID_PRODUCTO = V_ID_PRODUCTO FOR UPDATE;
+        SELECT COUNT(*) INTO V_BLOQUEO
+          FROM INVENTARIO WHERE ID_PRODUCTO = V_ID_PRODUCTO FOR UPDATE;
 
         -- Datos del detalle que se devuelve
         SELECT DC.ID_COMPRA, DC.ID_PRODUCTO

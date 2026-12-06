@@ -84,6 +84,12 @@ motivo de la devolución.
 Corre `FOLLOWS TR_MARCAR_VENTA_DEVUELTA`, o sea **después** de
 `TR_REINTEGRAR_STOCK_DEVOLUCION` (26) y de marcar la venta como devuelta.
 
+> (06/12/2026) Si se vuelve a correr solo el archivo 26, sus dos triggers se
+> recrean y quedan **después** de este: hay que volver a correr este bloque
+> después del 26. `BALBU_TECH_TEST` estaba así (historial primero) y anotaba el
+> stock de **antes** de la devolución (p. ej. 8 → 9 con el inventario en
+> 9 → 10). Lo verifica el caso 9 de `db/test-compras-cierre-atomico.sh`.
+
 > El comentario del archivo dice "TR_REINTEGRAR_STOCK_DEVOLUCION (25)"; el
 > trigger vive en el **26**. Referencia de archivo desactualizada, sin efecto en
 > el código. (El `25` era el módulo `GARANTIAS` antes de absorber el posventa.)

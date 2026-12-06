@@ -165,6 +165,17 @@ parcial **no** la toca.
 - En `PENDIENTE`: se puede editar la cantidad, **revalidando la cuota**
   (`ERROR: LA CANTIDAD SUPERA LO VENDIDO (YA HAY DEVOLUCIONES DE ESTE PRODUCTO).`).
 
+> (06/12/2026) **Orden de candados:** en ese mismo paso a `APROBADA` o
+> `REEMBOLSADA`, después de comprobar la venta, bloquea con `FOR UPDATE` la fila
+> del producto en `PRODUCTOS` y después la de `INVENTARIO`, el mismo orden que
+> `22_SP_AGREGAR_DETALLE_COMPRA`. Va en este `BEFORE UPDATE` para correr antes de
+> todos los `AFTER UPDATE` (`TR_REINTEGRAR_STOCK_DEVOLUCION`,
+> `TR_HISTORIAL_DEVOLUCION`), sea cual sea su orden. Antes, con una factura de
+> compra nueva del mismo producto en curso, aprobar la devolución fallaba sin
+> reintento (`1020 Record has changed since last read` en la base de prueba, o
+> deadlock 1213 si el stock se repone antes del historial). Ahora espera su
+> turno. Caso 7 de `db/test-compras-cierre-atomico.sh`.
+
 > **No cubre el `MOTIVO` ni el ITBIS:** una devolución procesada todavía admite
 > que le cambien el motivo o el `MONTO_ITBIS_REEMBOLSADO`, y eso mueve el bruto
 > de la venta sin pasar por ningún candado.

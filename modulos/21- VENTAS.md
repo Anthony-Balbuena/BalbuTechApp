@@ -109,6 +109,19 @@ Devuelve `EXITO: VENTA #<id> CANCELADA Y STOCK RESTITUIDO.`
 > **Concurrencia:** `SELECT ... FOR UPDATE` sobre la venta; doble cancelación
 > simultánea se serializa.
 >
+> (06/12/2026) **Orden de candados:** lo primero que hace, antes de las
+> validaciones, es bloquear con `FOR UPDATE` las filas de `PRODUCTOS` de todos
+> los productos de la venta (de menor a mayor `ID_PRODUCTO`) y después las de
+> `INVENTARIO`: el mismo orden que `22_SP_AGREGAR_DETALLE_COMPRA`. Antes reponía
+> `INVENTARIO` y después la `ENTRADA` en `MOVIMIENTOS_INVENTARIO` tocaba
+> `PRODUCTOS` por la FK, al revés que una factura de compra nueva del mismo
+> producto: si coincidían se trababan (deadlock 1213) y la cancelación, que no se
+> reintenta, fallaba. Ahora espera a que la factura guarde. La búsqueda en
+> `DETALLES_VENTA` también es `FOR UPDATE`, para no abrir una foto de lectura
+> antes de tener los candados (con `innodb_snapshot_isolation` daría `1020`). No
+> devuelve result sets extra. Lo prueba el caso 7 de
+> `db/test-compras-cierre-atomico.sh`.
+>
 > **Dos capas de la misma regla:** el paso 4 repite lo que el candado
 > `TR_VALIDAR_ACTUALIZACION_VENTA` exige, pero con mensaje amigable.
 >

@@ -353,6 +353,9 @@ BEGIN
     DECLARE V_CANTIDAD_VENDIDA INT;
     DECLARE V_YA_DEVUELTA INT;
     DECLARE V_ESTADO_VENTA VARCHAR(20);
+    -- (06/12/2026) Producto de la linea y destino de los FOR UPDATE (solo bloquean).
+    DECLARE V_PRODUCTO INT;
+    DECLARE V_BLOQUEO INT;
 
     -- Una anulacion de pago puede haber reabierto la venta desde el registro.
     -- Bloquear su fila hasta terminar el cambio que repone el stock.
@@ -367,6 +370,19 @@ BEGIN
             SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'ERROR: SOLO SE PUEDEN DEVOLVER VENTAS REALIZADAS. SI ESTA EN PROCESO, CANCELE LA VENTA.';
         END IF;
+
+        -- (06/12/2026) Orden fijo de candados: PRODUCTOS -> INVENTARIO, igual que
+        -- 22_SP_AGREGAR_DETALLE_COMPRA. Va en este BEFORE UPDATE para que corra
+        -- antes de todos los AFTER UPDATE (reponer stock, historial), sea cual
+        -- sea su orden, y antes de cualquier lectura normal (sin ERROR 1020).
+        SELECT DV.ID_PRODUCTO INTO V_PRODUCTO
+          FROM DETALLES_VENTA DV
+         WHERE DV.ID_DETALLE_VENTA = NEW.ID_DETALLE_VENTA
+           FOR UPDATE;
+        SELECT COUNT(*) INTO V_BLOQUEO
+          FROM PRODUCTOS WHERE ID_PRODUCTO = V_PRODUCTO FOR UPDATE;
+        SELECT COUNT(*) INTO V_BLOQUEO
+          FROM INVENTARIO WHERE ID_PRODUCTO = V_PRODUCTO FOR UPDATE;
     END IF;
 
     IF OLD.ESTADO <> 'PENDIENTE' THEN

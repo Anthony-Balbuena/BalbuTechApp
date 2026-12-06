@@ -175,8 +175,15 @@ DROP TRIGGER IF EXISTS TR_HISTORIAL_DEVOLUCION;
 TR_HISTORIAL_DEVOLUCION (sobre DEVOLUCIONES)
 Cuando una devolucion pasa de PENDIENTE a APROBADA o REEMBOLSADA, anota
 en el historial el stock antes y despues con tipo DEVOLUCION. Solo registra:
-el que devuelve el stock es TR_REINTEGRAR_STOCK_DEVOLUCION (25), que se
-crea primero y por eso corre antes (los triggers van en orden de creacion).
+el que devuelve el stock es TR_REINTEGRAR_STOCK_DEVOLUCION (26).
+(06/12/2026) El orden NO depende del orden de creacion: esta declarado con
+FOLLOWS TR_MARCAR_VENTA_DEVUELTA, asi que la cadena AFTER UPDATE queda
+reintegro (26) -> marcar venta (26) -> este historial, y STOCK_NUEVO es el
+stock ya reintegrado. Ojo: volver a correr solo el 26 hace DROP + CREATE de
+los dos triggers del 26, que quedan DESPUES de este; hay que volver a correr
+este bloque despues del 26. Asi estaba BALBU_TECH_TEST (historial primero):
+anotaba el stock de ANTES (p. ej. 8 -> 9 con el inventario en 9 -> 10).
+Lo comprueba el caso 9 de db/test-compras-cierre-atomico.sh.
 */
 CREATE TRIGGER TR_HISTORIAL_DEVOLUCION
 AFTER UPDATE ON DEVOLUCIONES

@@ -136,6 +136,15 @@ vuelta (candado) y sus pagos quedan blindados por
 TR_VALIDAR_BORRADO_PAGO / TR_VALIDAR_UPDATE_PAGO.
 P11 (07/10/2026): EXIT HANDLER FOR SQLEXCEPTION apaga la bandera
 si algo falla despues de levantarla (ver hallazgo Parte 3).
+(06/12/2026) Lo primero que hace es bloquear con FOR UPDATE las filas de
+PRODUCTOS de todos los productos de la venta (de menor a mayor ID) y despues
+las de INVENTARIO, el mismo orden que 22_SP_AGREGAR_DETALLE_COMPRA. Antes
+reponia INVENTARIO y despues la bitacora tocaba PRODUCTOS (por la FK): al
+reves que una factura de compra nueva del mismo producto, y si coincidian se
+trababan (Deadlock 1213) y la cancelacion fallaba sin reintento. Ahora espera
+su turno. Los candados van antes de cualquier lectura normal (sin foto vieja:
+ERROR 1020 con innodb_snapshot_isolation). Caso 7 de
+db/test-compras-cierre-atomico.sh.
 */
 CREATE PROCEDURE SP_CANCELAR_VENTA(
     IN P_ID_VENTA INT,
@@ -154,6 +163,11 @@ proc_label: BEGIN
     --     RESIGNAL;
     -- END;
     DECLARE V_PROPIA_TRANSACCION INT DEFAULT 0;
+    -- (06/12/2026) Recorrido de los productos de la venta para bloquearlos en
+    -- orden (V_BLOQUEO solo recibe el INTO: no se devuelve un result set extra).
+    DECLARE V_BLOQUEO INT;
+    DECLARE V_PRODUCTO_BLOQUEO INT DEFAULT 0;
+    DECLARE V_SIGUIENTE INT;
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
         IF V_PROPIA_TRANSACCION = 1 THEN
@@ -168,6 +182,41 @@ proc_label: BEGIN
         SET V_PROPIA_TRANSACCION = 1;
     END IF;
 
+    -- 0. (06/12/2026) Orden fijo de candados: PRODUCTOS -> INVENTARIO, igual
+    --    que 22_SP_AGREGAR_DETALLE_COMPRA. Primero todos los productos de la
+    --    venta (de menor a mayor ID) y despues su stock. Todo con FOR UPDATE
+    --    (tambien la busqueda en DETALLES_VENTA) para no abrir una foto de
+    --    lectura antes de tener los candados.
+    bloqueo_productos: LOOP
+        SET V_SIGUIENTE = NULL;
+        SELECT MIN(DV.ID_PRODUCTO) INTO V_SIGUIENTE
+          FROM DETALLES_VENTA DV
+         WHERE DV.ID_VENTA = P_ID_VENTA
+           AND DV.ID_PRODUCTO > V_PRODUCTO_BLOQUEO
+           FOR UPDATE;
+        IF V_SIGUIENTE IS NULL THEN
+            LEAVE bloqueo_productos;
+        END IF;
+        SELECT COUNT(*) INTO V_BLOQUEO
+          FROM PRODUCTOS WHERE ID_PRODUCTO = V_SIGUIENTE FOR UPDATE;
+        SET V_PRODUCTO_BLOQUEO = V_SIGUIENTE;
+    END LOOP bloqueo_productos;
+
+    SET V_PRODUCTO_BLOQUEO = 0;
+    bloqueo_inventario: LOOP
+        SET V_SIGUIENTE = NULL;
+        SELECT MIN(DV.ID_PRODUCTO) INTO V_SIGUIENTE
+          FROM DETALLES_VENTA DV
+         WHERE DV.ID_VENTA = P_ID_VENTA
+           AND DV.ID_PRODUCTO > V_PRODUCTO_BLOQUEO
+           FOR UPDATE;
+        IF V_SIGUIENTE IS NULL THEN
+            LEAVE bloqueo_inventario;
+        END IF;
+        SELECT COUNT(*) INTO V_BLOQUEO
+          FROM INVENTARIO WHERE ID_PRODUCTO = V_SIGUIENTE FOR UPDATE;
+        SET V_PRODUCTO_BLOQUEO = V_SIGUIENTE;
+    END LOOP bloqueo_inventario;
 
     -- 1. Validar que la venta exista y sea del empleado
     SELECT ID_EMPLEADO, ESTADO INTO V_ID_VENTA_EMPLEADO, V_ESTADO
