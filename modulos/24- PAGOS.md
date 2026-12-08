@@ -55,10 +55,21 @@ bruto de `VISTA_VENTA_CON_IVA` (43) y de `SP_REPORTE_PERIODO`.
 | `ID_EMPLEADO` | `INT` | NOT NULL, FK → `EMPLEADOS` | **Quién cobró** (P8, 06/10/2026). |
 | `MONTO` | `DECIMAL(10,2)` | NOT NULL, CHECK `> 0` | Lo que **se aplica** a la venta. |
 | `MONTO_RECIBIDO` | `DECIMAL(10,2)` | NULL, CHECK `>= MONTO` | Lo que el cliente **entregó**, para el vuelto (P9, 07/10/2026). |
+| `CLAVE_IDEMPOTENCIA` | `CHAR(36)` | NOT NULL, UNIQUE | Identifica el intento de pago; permite devolver el resultado previo ante un reintento idéntico. |
 | `FECHA` | `TIMESTAMP` | NOT NULL, DEFAULT `CURRENT_TIMESTAMP` | Cuándo. |
 
-**Índice:** `IX_PAGOS_FECHA` (reportes de caja y cierre del día). El acceso por
-venta ya lo cubre el índice del FK.
+**Índices:** `IX_PAGOS_FECHA` (reportes de caja y cierre del día) y
+`UQ_PAGOS_IDEMPOTENCIA` (rechaza que una clave se inserte dos veces). El acceso
+por venta ya lo cubre el índice del FK.
+
+La carga del módulo rellena las filas históricas con claves únicas basadas en el
+ID del pago antes de exigir `NOT NULL`, de modo que la restricción también cubre
+escrituras posteriores por fuera de la aplicación.
+
+La app conserva la clave del intento sin confirmar en el directorio de estado
+del usuario (`XDG_STATE_HOME` o `~/.local/state` en Linux; `%APPDATA%` en Windows)
+y la elimina al recibir confirmación. Así un reintento después de reiniciar la
+app puede reutilizar la misma clave.
 
 > **`MONTO` ≠ `MONTO_RECIBIDO`.** `MONTO` salda la venta; si el cliente entrega
 > 500 por un total de 320, `MONTO = 320` y `MONTO_RECIBIDO = 500`. El `CHECK`
@@ -68,7 +79,7 @@ venta ya lo cubre el índice del FK.
 
 ## Procedimientos almacenados
 
-### `24_SP_REGISTRAR_PAGO(P_ID_VENTA, P_ID_METODO_PAGO, P_MONTO, P_ID_EMPLEADO, P_MONTO_RECIBIDO)`
+### `24_SP_REGISTRAR_PAGO(P_ID_VENTA, P_ID_METODO_PAGO, P_MONTO, P_ID_EMPLEADO, P_MONTO_RECIBIDO, P_CLAVE_IDEMPOTENCIA)`
 
 **Usada por la app** (`ventas.cpp`). Sin parámetro de salida: devuelve una fila
 de mensaje.
@@ -78,19 +89,24 @@ de mensaje.
 3. método inexistente → `ERROR: EL METODO DE PAGO NO EXISTE.`
 4. monto nulo o `<= 0` → `ERROR: EL MONTO DEBE SER MAYOR A CERO.`
 5. `MONTO_RECIBIDO` menor al monto → `ERROR: EL MONTO RECIBIDO ES MENOR QUE EL PAGO.`
+6. clave nula o con longitud distinta a 36 → `ERROR: LA CLAVE DE IDEMPOTENCIA DEBE TENER 36 CARACTERES.`
+7. clave ya usada con datos distintos → `ERROR: LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO.`
 
-Inserta con `MONTO_RECIBIDO = IFNULL(param, MONTO)` y devuelve
+La clave ya usada con los mismos datos devuelve el resultado sin insertar otro
+pago. Una clave nueva inserta con `MONTO_RECIBIDO = IFNULL(param, MONTO)` y devuelve
 `EXITO: TOTAL A PAGAR <monto>, RECIBIDO <recibido>, DEVUELTO <vuelto>. REGISTRADO POR EL EMPLEADO: <nombre>`.
 
 > **El estado y el tope no los mira el SP**, los mira el trigger
 > `TR_VALIDAR_MONTO_PAGO` dentro del mismo `INSERT`. Separación deliberada:
 > validaciones de datos en el SP, reglas de negocio en el candado.
 >
-> **No lleva `DEFAULT`:** MariaDB no soporta valores por defecto en parámetros
-> de procedures; la app manda siempre los 5 argumentos.
+> **No lleva `DEFAULT`:** la app manda siempre los 6 argumentos, incluida la
+> clave generada para ese intento. Para reintentar la misma solicitud debe
+> reutilizarse exactamente esa clave y esos datos.
 >
-> **No abre transacción ni bloquea la venta:** es un solo `INSERT` y el cierre
-> automático ocurre en un trigger de la misma sentencia.
+> El SP bloquea la fila de venta y hace el `INSERT` dentro de una transacción;
+> esto serializa la comprobación de clave con la inserción. El cierre automático
+> ocurre en un trigger de esa misma sentencia.
 
 ### `SP_ANULAR_PAGO(P_ID_PAGO, P_ID_EMPLEADO)`
 

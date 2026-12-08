@@ -12,6 +12,9 @@ extern sql::Connection *globalCon;
 // Prototipos de base de datos
 void inicializarConexion();
 std::string Recogermensaje(sql::PreparedStatement *pstmt);
+std::string generarClaveIdempotencia();
+std::string obtenerClaveIdempotencia(const std::string &identidadSolicitud);
+bool confirmarClaveIdempotencia(const std::string &identidadSolicitud);
 void mostrarCategoriasYMarcas();
 
 // Drena los result-sets que deja pendiente un CALL (si no, la proxima
