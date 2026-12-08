@@ -136,6 +136,13 @@ UPDATE PERMISO_POR_RUTINA SET PERMISO = 'JUSTIFICAR_ASISTENCIA'
  WHERE RUTINA = '11_SP_BLOQUEAR_EDICION_ANTIGUA';
 UPDATE PERMISO_POR_RUTINA SET PERMISO = 'GESTIONAR_PERMISOS_EMPLEADO'
  WHERE RUTINA IN ('SP_GESTIONAR_PERMISO', 'SP_LISTAR_PERMISOS_PENDIENTES');
+
+-- (08/12/2026) These routines are public entry points used by the application
+-- and must enforce the same permissions as their menu actions. Keeping them in
+-- the explicit list makes a fresh import behave like an existing installation.
+UPDATE PERMISO_POR_RUTINA SET EXIGIR = 1
+ WHERE RUTINA IN ('SP_ACTUALIZAR_VACACIONES', 'SP_LISTAR_METODOS_PAGO',
+                  'SP_LISTAR_CATEGORIAS', 'SP_CAMBIAR_CLAVE_USUARIO');
 UPDATE PERMISO_POR_RUTINA SET PERMISO = 'EMPLEADOS_EDITAR'
  WHERE RUTINA = 'SP_AUMENTO_POR_CARGO';
 -- (18/11/2026) Bonos del empleado (modulo 14): dejan EMPLEADOS_EDITAR y pasan a

@@ -244,19 +244,20 @@ bitácoras, y cada venta o compra pagando su costo puede ser un precio razonable
 
 ## 🟡 P2 — Media (reproducibilidad y limpieza)
 
-- [ ] **La batería son 30 tests, no 12, y hay que correrlos todos.** Con el
-  `.env` cargado están **los 30 en verde** (verificado el 19/11/2026: 30/30 con
-  un solo entorno). Casi todos usan
-  `DB_ADMIN_USER`/`DB_ADMIN_PASSWORD`; los dos de SQL directo
-  (`test-contrato-borrador`, `test-contratos-subir`) leen `DB_ROOT_PASSWORD`
-  (19/11/2026), así que **un solo entorno alcanza para los 30**. Pasales
-  `DB_NAME=BALBU_TECH_TEST` explícito: el `.env` trae `DB_NAME=BALBU_TECH` (la
-  viva). Los que escriben traen guarda y se niegan a correr sobre `BALBU_TECH`
-  (28 de 28 tests con base, verificado el 19/11/2026). **Que estén todos en verde
-  es lo que hace que un rojo signifique algo.**
-- [ ] **`db/crear-usuarios.sh` no existe**: buscar el comando de provisión de la máquina del trabajo y compararlo con `balbu_app` / `balbu_admin`.
-- [ ] **Sidecar `.borrador`** guarda PII en texto plano junto al HTML (registrado y aceptado por el dueño).
-- [ ] **`contratos/firmados/`**: sin listado, renombre ni limpieza; la administra RRHH a mano.
+- [x] **Batería reproducible de pruebas**: `db/run-all-tests.sh` prepara el
+  entorno de TEST, ejecuta build, `check-app-sps` y los **36 tests actuales**.
+  Verificado desde un esquema `BALBU_TECH_TEST` limpio: **36/36 en verde**.
+  Los logs quedan fuera del repositorio; la batería rechaza cualquier esquema
+  distinto de `BALBU_TECH_TEST`.
+- [x] **Provisión de usuarios**: `db/crear-usuarios.sh` crea o actualiza de
+  forma idempotente `balbu_app` y `balbu_admin`, exige credenciales explícitas,
+  protege `BALBU_TECH` con `--allow-live` y aplica los grants mínimos solo
+  después de que existan las tablas.
+- [x] **Sidecar `.borrador`**: conserva el borrador para recuperación mientras
+  el contrato esté pendiente; no se agrega borrado automático. Contiene PII y
+  debe mantenerse protegido fuera del repositorio.
+- [x] **`contratos/firmados/`**: continúa bajo administración manual de RRHH;
+  no se agrega listado, renombre ni limpieza automática.
 - [ ] **P-6**: decidir cablear o retirar lo construido y no cableado. **Al 19/11/2026
   quedan solo liquidaciones (16) y 5 SP del módulo 19** (`SP_ASIGNAR_FACTURA_COMPRA`,
   `SP_ANULAR_PAGO_COMPRA`, `SP_REGISTRAR_NOTA_CREDITO_COMPRA`,
@@ -381,6 +382,18 @@ DB_NAME=BALBU_TECH_TEST bash db/test-contratos-subir.sh
 ```
 
 ---
+
+# Provisión idempotente de cuentas (solo TEST; no guarda claves)
+DB_HOST=127.0.0.1 DB_NAME=BALBU_TECH_TEST \
+  DB_ROOT_PASSWORD='<clave-root>' DB_APP_PASSWORD='<clave-app>' \
+  DB_ADMIN_PASSWORD='<clave-admin-db>' bash db/crear-usuarios.sh BALBU_TECH_TEST
+
+# Batería completa reproducible (logs fuera del repositorio)
+DB_HOST=127.0.0.1 DB_NAME=BALBU_TECH_TEST \
+  DB_USER=balbu_app DB_PASSWORD='<clave-app>' \
+  DB_ADMIN_USER=balbu_admin DB_ADMIN_PASSWORD='<clave-admin-db>' \
+  DB_ROOT_PASSWORD='<clave-root>' BALBU_USER=admin BALBU_PASS='<clave-login>' \
+  bash db/run-all-tests.sh
 
 ## Referencias
 

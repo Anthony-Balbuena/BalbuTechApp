@@ -29,8 +29,8 @@ DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD (revisar .env)}"
 BALBU_USER="${BALBU_USER:-admin}"
 BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS}"
 
-if [ "$DB_NAME" = "BALBU_TECH" ]; then
-    echo "NO correr este test contra la base viva ($DB_NAME). Usa BALBU_TECH_TEST." >&2
+if [ "$DB_NAME" != "BALBU_TECH_TEST" ]; then
+    echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST." >&2
     exit 2
 fi
 
@@ -53,7 +53,6 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/ventas-ver-iva.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 correr() {   # $1 = entrada (printf), $2 = salida
     printf '%b' "$1" | timeout "$LIMITE" "$APP_ABS" >"$2" 2>&1
-    echo $?
 }
 
 # ---------------------------------------------------------------------------
@@ -182,7 +181,9 @@ fi
 # ---------------------------------------------------------------------------
 echo "--- 2. la pantalla (menu Ventas -> Ver venta con IVA) ---"
 out="$TMP/pantalla.txt"
-correr '\n13\n2\n\n\n' "$out" >/dev/null
+if ! correr '\n13\n2\n\n\n' "$out" >/dev/null; then
+    fallo "pantalla Ver venta con IVA" "la aplicación terminó con error"
+fi
 limpio="$TMP/pantalla.limpio"
 sed 's/\x1b\[[0-9;]*m//g' "$out" > "$limpio"
 
@@ -220,7 +221,10 @@ fi
 idv="$(M "SELECT MAX(ID_VENTA) FROM VENTAS;")"
 if [[ "$idv" =~ ^[0-9]+$ ]]; then
     out2="$TMP/factura.txt"
-    correr "\\n13\\n2\\n$idv\\n\\n" "$out2" >/dev/null
+    # El paginador debe cerrarse antes de introducir el ID de la factura.
+    if ! correr "\\n13\\n2\\n$idv\\n\\n" "$out2" >/dev/null; then
+        fallo "factura por ID" "la aplicación terminó con error"
+    fi
     sed 's/\x1b\[[0-9;]*m//g' "$out2" > "$TMP/factura.limpio"
     if grep -qE "^ID: $idv \| Cliente:" "$TMP/factura.limpio"; then
         ok "pedir la factura por ID la abre (venta #$idv)"

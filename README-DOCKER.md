@@ -17,6 +17,12 @@ docker compose exec app bash db/seed-catalogo.sh # catálogo demo opt-in (4 cate
 docker compose exec app bash db/check-app-sps.sh # verifica los 139 SPs que la app invoca
 docker compose exec app ./output/app
 ```
+Para una batería reproducible desde el host, carga las credenciales sin
+mostrarlas y ejecuta `bash db/run-all-tests.sh`; el runner solo acepta
+`BALBU_TECH_TEST`, prepara los fixtures de prueba y deja sus logs fuera del
+repositorio. `db/crear-usuarios.sh` no guarda claves: recibe
+`DB_ROOT_PASSWORD`, `DB_APP_PASSWORD`/`DB_PASSWORD` y `DB_ADMIN_PASSWORD`, y
+requiere `--allow-live` antes de tocar `BALBU_TECH`.
 Importar es para DB fresca: reimportar sobre una base ya creada deja avisos de
 "la tabla ya existe" (`1050`) y no repara objetos que falten. Para reimportar
 limpio, recrea la DB antes (ver `db/import.sh`).

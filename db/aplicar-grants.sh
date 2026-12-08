@@ -76,7 +76,13 @@ if [ -n "${DB_HOST:-}" ]; then
     CONN=(-h "$DB_HOST" -P "${DB_PORT:-3306}")
 fi
 
-R() { mariadb "${CONN[@]}" -uroot -p"$DB_ROOT_PASSWORD" "$@"; }
+MYSQL_ARGS=()
+if [ -n "${MYSQL_DEFAULTS_EXTRA_FILE:-}" ]; then
+    MYSQL_ARGS=(--defaults-extra-file="$MYSQL_DEFAULTS_EXTRA_FILE")
+else
+    MYSQL_ARGS=(-uroot -p"$DB_ROOT_PASSWORD")
+fi
+R() { mariadb "${MYSQL_ARGS[@]}" "${CONN[@]}" "$@"; }
 
 TMP="$(mktemp)"
 OUT="$(mktemp)"
