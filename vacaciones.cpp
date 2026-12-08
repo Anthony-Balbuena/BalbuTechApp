@@ -21,7 +21,8 @@ using namespace std;
 // no mezclar dos modulos: cada uno tiene sus propios SP y su propia pantalla.
 // Dos pantallas sobre los mismos SP:
 // - misVacacionesUI(): el empleado ve su historial y pide vacaciones nuevas.
-// - gestionarVacacionesUI(): RRHH/ADMIN aprueba o rechaza las pendientes.
+// - gestionarVacacionesUI(): RRHH/ADMIN aprueba, rechaza o corrige las fechas
+//   de las pendientes. El empleado no edita: quien lo hace es RRHH/ADMIN.
 
 // El usuario de la sesion no guarda el ID de empleado: se busca en USUARIOS
 // por USUARIO (el mismo criterio que usa el login para entrar).
@@ -254,6 +255,34 @@ static vector<VacacionPendiente> listarVacacionesPendientes() {
     return pendientes;
 }
 
+// Edit pending dates. The procedure re-validates overlap and future dates;
+// Enter keeps the current value.
+static void editarFechasVacacion(const VacacionPendiente& v) {
+    cout << "\n--- EDITAR FECHAS DE LA SOLICITUD #" << v.id << " ---" << endl;
+    cout << "Actual: del " << v.fechaInicio << " al " << v.fechaFin
+         << ". Deja en blanco lo que no quieras cambiar." << endl;
+
+    string nuevaInicio = leerDatoSeguro("Nueva fecha de inicio (YYYY-MM-DD, Enter = igual): ");
+    string nuevaFin = leerDatoSeguro("Nueva fecha de fin (YYYY-MM-DD, Enter = igual): ");
+
+    if (nuevaInicio.empty() && nuevaFin.empty()) {
+        cout << AMARILLO << "[!] No cambiaste ninguna fecha." << RESET << endl;
+        return;
+    }
+
+    std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+        "CALL SP_ACTUALIZAR_VACACIONES(?, ?, ?)"));
+    ps->setInt(1, v.id);
+    if (nuevaInicio.empty()) ps->setNull(2, sql::DataType::DATE);
+    else ps->setString(2, nuevaInicio);
+    if (nuevaFin.empty()) ps->setNull(3, sql::DataType::DATE);
+    else ps->setString(3, nuevaFin);
+
+    string mensaje = Recogermensaje(ps.get());
+    drenarResultados(ps.get());
+    mostrarMensaje(mensaje);
+}
+
 // Pantalla de RRHH/ADMIN: lista pendientes, resuelve una y vuelve a listar.
 // El SP rechaza cualquier intento de resolver dos veces la misma solicitud.
 void gestionarVacacionesUI() {
@@ -326,10 +355,23 @@ void gestionarVacacionesUI() {
         int accion = 0;
         try {
             accion = (int)leerNumeroConIntentos(
-                "Accion (1 Aprobar / 2 Rechazar): ", 1, 2);
+                "Accion (1 Aprobar / 2 Rechazar / 3 Editar fechas): ", 1, 3);
         } catch (const CancelarOperacionException &e) {
             cout << "\n[!] " << e.what() << endl;
             return;
+        }
+
+        if (accion == 3) {
+            try {
+                editarFechasVacacion(*elegida);
+            } catch (const CancelarOperacionException &e) {
+                cout << "\n[!] " << e.what() << endl;
+            } catch (const exception &e) {
+                cout << ROJO << "No se pudieron editar las fechas: "
+                     << e.what() << RESET << endl;
+            }
+            pausar();
+            continue;
         }
 
         const char* nuevoEstado = (accion == 1) ? "APROBADO" : "RECHAZADO";

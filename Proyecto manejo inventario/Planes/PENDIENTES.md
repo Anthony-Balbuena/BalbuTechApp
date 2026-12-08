@@ -158,9 +158,9 @@ Cierre: build OK, `check-app-sps` 139/0, visual OK, sin datos de prueba.
 
 ### 7. Bugs y deuda con impacto
 
-- [ ] **`CONTRATOS.SALARIO` sigue legible** — el flujo de contratos pendientes lo lee directo (`empleados.cpp:114`). Si se quiere cerrar, hay que pasarlo a un SP.
-- [ ] **`balbu_app` tiene grants sobre `BALBU_TECH_TEST` en el servidor de producción** — no hace falta ahí; quitarlo cuando el test deje de correr contra la misma instancia.
-- [ ] **`SP_ACTUALIZAR_VACACIONES`**: al cablear la edición, validar solapamiento y fecha futura (hoy no lo hace; no es alcanzable desde la UI). **No se borra**: es la base de esa pantalla y el trigger `TR_VALIDAR_LIMITE_VACACIONES_UPDATE` ya cubre el tope anual.
+- [x] **`CONTRATOS.SALARIO`** — el flujo de contratos pendientes usa `SP_CONTRATOS_PENDIENTES`, protegido por `EMPLEADOS_CREAR`; `balbu_app` ya no recibe `SELECT` sobre esa columna.
+- [x] **`balbu_app` tiene grants sobre `BALBU_TECH_TEST` en el servidor de producción** — revisado y revocado al cerrar T7. `db/aplicar-grants.sh` los repone de forma explícita solo para una batería de pruebas; `BALBU_TECH` no se tocó.
+- [x] **`SP_ACTUALIZAR_VACACIONES`**: la edición quedó cableada en RRHH/ADMIN y valida solapamiento, fecha de inicio futura, rango y estado pendiente. **No se borra**: es la base de esa pantalla y el trigger `TR_VALIDAR_LIMITE_VACACIONES_UPDATE` cubre el tope anual.
 
 ### 8. Hallazgos del mapa de módulos (21/10)
 

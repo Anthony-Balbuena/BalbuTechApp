@@ -32,6 +32,9 @@ SELECT R.ROUTINE_NAME,
            WHEN R.ROUTINE_NAME LIKE '%VACACION%' AND R.ROUTINE_NAME LIKE '%SOLICITAR%' THEN 'SOLICITAR_PERMISO'
            WHEN R.ROUTINE_NAME LIKE '%VACACION%'                                    THEN 'GESTIONAR_VACACIONES_EMPLEADO'
            WHEN R.ROUTINE_NAME LIKE '%PERMISO%' AND R.ROUTINE_NAME LIKE '%SOLICITAR%' THEN 'SOLICITAR_PERMISO'
+           -- (21/11/2026) El alta de empleado precarga el contrato huerfano.
+           -- Debe usar la misma puerta que «Agregar Empleado», no contratos.
+           WHEN R.ROUTINE_NAME = 'SP_CONTRATOS_PENDIENTES'                          THEN 'EMPLEADOS_CREAR'
            WHEN R.ROUTINE_NAME LIKE '%CONTRATO%'                                    THEN 'GESTIONAR_CONTRATOS'
            WHEN R.ROUTINE_NAME LIKE '%EMPLEADO%' AND R.ROUTINE_NAME LIKE '%INSERT%'  THEN 'EMPLEADOS_CREAR'
            WHEN R.ROUTINE_NAME LIKE '%EMPLEADO%' AND R.ROUTINE_NAME LIKE '%ACTUALIZAR%' THEN 'EMPLEADOS_EDITAR'
@@ -389,6 +392,11 @@ UPDATE PERMISO_POR_RUTINA SET EXIGIR = 1
 -- que prenderla no cierra ninguna puerta legitima.
 UPDATE PERMISO_POR_RUTINA SET EXIGIR = 1
  WHERE RUTINA = 'SP_MARCAR_PRODUCTO_EXENTO';
+
+-- (21/11/2026) Cierra el SELECT directo de CONTRATOS.SALARIO. La pantalla que
+-- lo llama es «Agregar Empleado», que ya requiere EMPLEADOS_CREAR.
+UPDATE PERMISO_POR_RUTINA SET EXIGIR = 1
+ WHERE RUTINA = 'SP_CONTRATOS_PENDIENTES';
 
 -- Comprobacion: las rutinas de garantias tienen que quedar TODAS exigiendo.
 SELECT RUTINA, PERMISO, EXIGIR

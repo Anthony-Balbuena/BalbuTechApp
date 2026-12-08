@@ -28,6 +28,10 @@
 # Validar el resultado es mas honesto que confiar en el codigo de salida de un
 # REVOKE que puede no aplicar.
 #
+# Las bases de prueba no deben conservar estos privilegios permanentemente:
+# este script los repone solo durante una batería explícita y el operador debe
+# revocarlos al terminar si la base comparte servidor con la viva.
+#
 # Sale 0 si todas las cuentas quedaron bien, 1 si alguna quedo mal o si el
 # archivo de privilegios fallo, 2 si el script no pudo trabajar (sin conexion,
 # sin permisos, esquema o cuentas inexistentes).

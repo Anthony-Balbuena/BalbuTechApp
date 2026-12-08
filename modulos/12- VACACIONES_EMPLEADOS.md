@@ -9,12 +9,13 @@ el empleado, se borran sus vacaciones (`ON DELETE CASCADE`).
 **Es consultado por:** `ASISTENCIA_EMPLEADOS` (11) — solo una vacación
 `APROBADO` bloquea el registro y la justificación de asistencia.
 **La usa la app:** `vacaciones.cpp` — `misVacacionesUI()` para el historial y
-la solicitud propia; `gestionarVacacionesUI()` para que RRHH/ADMIN apruebe o
-rechace pendientes.
+la solicitud propia; `gestionarVacacionesUI()` para que RRHH/ADMIN apruebe,
+rechace o corrija las fechas de las pendientes.
 
 > **Pantallas:** "Mis vacaciones" en el menú principal (permiso
-> `SOLICITAR_PERMISO`, el mismo de "Mis permisos") y "17. Gestionar
+> `SOLICITAR_PERMISO`, el mismo de "Mis permisos") y "13. Gestionar
 > vacaciones" dentro del submenú de Empleados (gate `GESTIONAR_VACACIONES_EMPLEADO`).
+> El empleado no edita: la edición de fechas vive en la pantalla de gestión.
 
 Fuente: `modulos/12- VACACIONES_EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 21/10/2026.
 
@@ -105,15 +106,19 @@ refrescar el historial propio después de cada solicitud.
 
 ### `SP_ACTUALIZAR_VACACIONES(P_ID_VACACION, P_NUEVA_INICIO, P_NUEVA_FIN)`
 
-Registro inexistente → `ERROR: REGISTRO DE VACACIONES NO ENCONTRADO.`
-Estado distinto de `PENDIENTE` →
-`ERROR: SOLO SE PUEDEN MODIFICAR VACACIONES PENDIENTES.`
-Ya terminadas (`FECHA_FIN < CURDATE()`) →
-`ERROR: NO SE PUEDEN MODIFICAR VACACIONES QUE YA TERMINARON.`
-Fechas efectivas invertidas (combinando lo enviado y lo actual) →
-`ERROR: LA FECHA DE FIN NO PUEDE SER MENOR A LA DE INICIO.`
+Corrige las fechas de una solicitud **`PENDIENTE`**. Un parámetro en `NULL`
+deja la fecha como estaba. Valida que la fecha de inicio efectiva no sea
+anterior a hoy, que el rango no esté invertido y que no se solape con otra
+solicitud no `RECHAZADO` del mismo empleado.
 
-Actualiza con `COALESCE` (NULL conserva) y repite `AND ESTADO = 'PENDIENTE'`
+Los errores conservan estos mensajes: `ERROR: REGISTRO DE VACACIONES NO
+ENCONTRADO.`, `ERROR: SOLO SE PUEDEN MODIFICAR VACACIONES PENDIENTES.`,
+`ERROR: NO SE PUEDEN MODIFICAR VACACIONES QUE YA TERMINARON.`, `ERROR: LA FECHA
+DE INICIO NO PUEDE SER ANTERIOR A HOY.`, `ERROR: LA FECHA DE FIN NO PUEDE SER
+MENOR A LA DE INICIO.` y `ERROR: EL EMPLEADO YA TIENE VACACIONES PENDIENTES O
+APROBADAS EN ESE RANGO.`
+
+Actualiza con las fechas efectivas y repite `AND ESTADO = 'PENDIENTE'`
 como guarda atómica. Devuelve
 `EXITO: VACACIONES (ID: <id>) ACTUALIZADAS CORRECTAMENTE PARA EL EMPLEADO ID: <id>.`
 
@@ -186,9 +191,11 @@ cuente dos veces. Mismo mensaje de error.
    solicitud": fecha inicio y fecha fin (`YYYY-MM-DD`). Llama a
    `SP_SOLICITAR_VACACIONES`, muestra `MENSAJE` o el error SQL y refresca el
    historial. No edita ni borra.
-2. **Gestión (RRHH/ADMIN):** "Empleados" → "17. Gestionar vacaciones". Lista
+2. **Gestión (RRHH/ADMIN):** "Empleados" → "13. Gestionar vacaciones". Lista
    los pendientes con `SP_LISTAR_VACACIONES_PENDIENTES`, pide el ID y la
-   acción (1 aprobar / 2 rechazar), llama a `SP_GESTIONAR_VACACION` y muestra
+   acción (1 aprobar / 2 rechazar / 3 editar fechas). Aprobar y rechazar
+   llaman a `SP_GESTIONAR_VACACION`; editar pide las fechas nuevas y llama a
+   `SP_ACTUALIZAR_VACACIONES`, sin cambiar el estado. Muestra
    `MENSAJE` o el error SQL. Repite hasta que el usuario elige 0. Una
    solicitud ya resuelta vuelve a fallar con "solo se pueden gestionar
    vacaciones pendientes": no hay doble resolución.

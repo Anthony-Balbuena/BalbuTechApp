@@ -211,10 +211,11 @@ DELIMITER ;
 
 /*
 SP_ACTUALIZAR_VACACIONES
-Cambia las fechas de una solicitud PENDIENTE. Revisa que el registro
-exista y que no haya terminado; si vienen fechas nuevas valida que no
-esten invertidas; lo que llegue en NULL se queda como estaba. Una
-solicitud ya aprobada o rechazada no se puede editar.
+ Cambia las fechas de una solicitud PENDIENTE. Revisa que el registro
+ exista y que no haya terminado; con las fechas efectivas valida que no
+ esten invertidas, que no caigan en el pasado y que no se crucen con otra
+ solicitud no rechazada del mismo empleado. Lo que llegue en NULL se queda
+ como estaba. Una solicitud ya aprobada o rechazada no se puede editar.
     */
 
     DELIMITER //
@@ -227,9 +228,12 @@ solicitud ya aprobada o rechazada no se puede editar.
     proc_label: BEGIN
         DECLARE v_id_empleado INT;
         DECLARE v_estado VARCHAR(20);
+        DECLARE v_inicio DATE;
+        DECLARE v_fin DATE;
 
-        -- 1. VALIDAR EXISTENCIA
-        SELECT ID_EMPLEADO, ESTADO INTO v_id_empleado, v_estado
+        -- 1. VALIDAR EXISTENCIA and load the current dates.
+        SELECT ID_EMPLEADO, ESTADO, FECHA_INICIO, FECHA_FIN
+        INTO v_id_empleado, v_estado, v_inicio, v_fin
         FROM VACACIONES_EMPLEADOS
         WHERE ID_VACACION = P_ID_VACACION;
 
@@ -245,25 +249,47 @@ solicitud ya aprobada o rechazada no se puede editar.
         END IF;
 
         -- 3. VALIDAR QUE NO SE PUEDA MODIFICAR ALGO QUE YA PASÓ
-        IF EXISTS(SELECT 1 FROM VACACIONES_EMPLEADOS WHERE ID_VACACION = P_ID_VACACION AND FECHA_FIN < CURDATE()) THEN
+        IF v_fin < CURDATE() THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO SE PUEDEN MODIFICAR VACACIONES QUE YA TERMINARON.';
             LEAVE proc_label;
         END IF;
 
-        -- 4. VALIDACIÓN DE LÓGICA con las fechas EFECTIVAS (10/10/2026):
-        -- cubre los 3 casos (solo inicio, solo fin, ambas); antes solo
-        -- validaba si venían ambas y el resto caía al CHECK técnico.
-        IF COALESCE(P_NUEVA_FIN, (SELECT FECHA_FIN FROM VACACIONES_EMPLEADOS WHERE ID_VACACION = P_ID_VACACION))
-         < COALESCE(P_NUEVA_INICIO, (SELECT FECHA_INICIO FROM VACACIONES_EMPLEADOS WHERE ID_VACACION = P_ID_VACACION)) THEN
+        -- 4. Effective dates: NULL keeps the current value.
+        IF P_NUEVA_INICIO IS NOT NULL THEN SET v_inicio = P_NUEVA_INICIO; END IF;
+        IF P_NUEVA_FIN IS NOT NULL THEN SET v_fin = P_NUEVA_FIN; END IF;
+
+        IF v_inicio < CURDATE() THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA FECHA DE INICIO NO PUEDE SER ANTERIOR A HOY.';
+            LEAVE proc_label;
+        END IF;
+
+        -- 5. Validate the effective range.
+        IF v_fin < v_inicio THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA FECHA DE FIN NO PUEDE SER MENOR A LA DE INICIO.';
             LEAVE proc_label;
         END IF;
 
-        -- 5. ACTUALIZACIÓN DINÁMICA (repite PENDIENTE como guarda atómica)
+        -- 6. Rejected requests do not block; exclude the row being edited.
+        IF EXISTS (
+            SELECT 1 FROM VACACIONES_EMPLEADOS
+            WHERE ID_EMPLEADO = v_id_empleado
+              AND ID_VACACION <> P_ID_VACACION
+              AND ESTADO <> 'RECHAZADO'
+              AND (
+                  (v_inicio BETWEEN FECHA_INICIO AND FECHA_FIN) OR
+                  (v_fin BETWEEN FECHA_INICIO AND FECHA_FIN) OR
+                  (FECHA_INICIO BETWEEN v_inicio AND v_fin)
+              )
+        ) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL EMPLEADO YA TIENE VACACIONES PENDIENTES O APROBADAS EN ESE RANGO.';
+            LEAVE proc_label;
+        END IF;
+
+        -- 7. ATOMIC UPDATE: keep PENDIENTE as the state guard.
         UPDATE VACACIONES_EMPLEADOS
         SET
-            FECHA_INICIO = COALESCE(P_NUEVA_INICIO, FECHA_INICIO),
-            FECHA_FIN    = COALESCE(P_NUEVA_FIN, FECHA_FIN)
+            FECHA_INICIO = v_inicio,
+            FECHA_FIN    = v_fin
         WHERE ID_VACACION = P_ID_VACACION
           AND ESTADO = 'PENDIENTE';
 
