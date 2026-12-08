@@ -321,19 +321,27 @@ static void pagarVenta(const CierreVenta &c) {
         cout << "Total a pagar = $" << c.bruto << endl;
         double recibido = leerNumeroConIntentos("Monto recibido (Enter = " + dinero(c.bruto) + "): ", 0.01, 999999999, &c.bruto);
         if (recibido != c.bruto) cout << "Monto recibido: $" << recibido << endl;
+        const string identidadPago = to_string(c.idVenta) + ":" + to_string(idMetodo) + ":" +
+                                     dinero(c.bruto) + ":" + to_string(c.idEmpleado) + ":" + dinero(recibido);
+        const string claveIdempotencia = obtenerClaveIdempotencia(identidadPago);
         std::unique_ptr<sql::PreparedStatement> pp(globalCon->prepareStatement(
-            "CALL 24_SP_REGISTRAR_PAGO(?, ?, ?, ?, ?)"));
+            "CALL 24_SP_REGISTRAR_PAGO(?, ?, ?, ?, ?, ?)"));
         pp->setInt(1, c.idVenta);
         pp->setInt(2, idMetodo);
         pp->setDouble(3, c.bruto);
         pp->setInt(4, c.idEmpleado);
         pp->setDouble(5, recibido);
+        pp->setString(6, claveIdempotencia);
         string msg = Recogermensaje(pp.get());
         drenarResultados(pp.get());
-        if (msg.rfind("Error DB:", 0) == 0 || msg.rfind("ERROR:", 0) == 0) {
+        if (msg.empty() || msg.rfind("Error DB:", 0) == 0 || msg.rfind("ERROR:", 0) == 0) {
             cout << ROJO << msg << RESET << endl;
+            if (msg.empty()) cout << "[!] No se confirmo el resultado; el reintento conservara la misma clave." << endl;
         } else {
             cout << VERDE << msg << RESET << endl;
+            if (!confirmarClaveIdempotencia(identidadPago))
+                cout << "[!] Pago registrado; no se pudo limpiar el intento pendiente. "
+                        "El reintento conservara la misma clave." << endl;
         }
 
         std::unique_ptr<sql::PreparedStatement> pe(globalCon->prepareStatement(

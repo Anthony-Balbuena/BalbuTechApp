@@ -304,14 +304,18 @@ compra con `TOTAL = 100` e ITBIS de 18 exige **118** de pagos para quedar
 | `TIPO` | `ENUM('PAGO','NOTA_CREDITO')` | NOT NULL, DEFAULT `'PAGO'` | Naturaleza del movimiento. |
 | `MONTO` | `DECIMAL(10,2)` | NOT NULL, CHECK `<> 0` | Positivo en `PAGO`, **negativo** en `NOTA_CREDITO`. |
 | `OBSERVACION` | `VARCHAR(100)` | NULL | Motivo; **obligatorio** en notas de crédito. |
+| `CLAVE_IDEMPOTENCIA` | `CHAR(36)` | NOT NULL, UNIQUE | Identifica el intento; un reintento idéntico no crea otro movimiento. |
 | `FECHA` | `TIMESTAMP` | NOT NULL, DEFAULT `CURRENT_TIMESTAMP` | Cuándo. |
 
-**Índices:** `IX_PAGOS_COMPRA_COMPRA` (estado de cuenta de una compra) e
-`IX_PAGOS_COMPRA_FECHA` (cierre de caja y reportes del día).
+**Índices:** `IX_PAGOS_COMPRA_COMPRA` (estado de cuenta de una compra),
+`IX_PAGOS_COMPRA_FECHA` (cierre de caja y reportes del día) y
+`UQ_PAGOS_COMPRA_IDEMPOTENCIA` (rechaza claves repetidas).
 
 **Bloque de migración** (idempotente, para bases viejas): agrega
-`ID_EMPLEADO`/`TIPO`/`OBSERVACION` si faltan, **rellena** `ID_EMPLEADO` con el
-dueño de la compra, lo pasa a `NOT NULL`, hace `ID_METODO_PAGO` nullable y
+`ID_EMPLEADO`/`TIPO`/`OBSERVACION`/`CLAVE_IDEMPOTENCIA` si faltan, rellena las
+claves históricas con identificadores deterministas basados en el ID del pago,
+**rellena** `ID_EMPLEADO` con el dueño de
+la compra, lo pasa a `NOT NULL`, hace `ID_METODO_PAGO` nullable y
 reemplaza el `CHECK MONTO > 0` por `MONTO <> 0` (redefiniendo la columna, porque
 en esta versión de MariaDB el `CHECK` inline no se puede borrar con
 `DROP CONSTRAINT`).
@@ -322,7 +326,7 @@ en esta versión de MariaDB el `CHECK` inline no se puede borrar con
 
 ### Procedimientos almacenados
 
-#### `SP_REGISTRAR_PAGO_COMPRA(P_ID_COMPRA, P_ID_METODO_PAGO, P_MONTO, P_ID_EMPLEADO)`
+#### `SP_REGISTRAR_PAGO_COMPRA(P_ID_COMPRA, P_ID_METODO_PAGO, P_MONTO, P_ID_EMPLEADO, P_CLAVE_IDEMPOTENCIA)`
 
 **Usada por la app** (`compras.cpp`). `P_ID_EMPLEADO` es opcional.
 
@@ -335,7 +339,9 @@ en esta versión de MariaDB el `CHECK` inline no se puede borrar con
 7. `pagado + monto > BRUTO` →
    `ERROR: EL MONTO DEL PAGO EXCEDE EL TOTAL DE LA COMPRA.`
 8. Empleado informado inexistente → `ERROR: EL EMPLEADO NO EXISTE.`
-9. Inserta el `PAGO` (el trigger `TR_AUTO_RECIBIR_COMPRA` puede cerrar la
+9. Una clave existente con los mismos datos devuelve el resultado previo sin
+   duplicar el movimiento; reutilizarla con datos distintos se rechaza.
+10. Inserta el `PAGO` (el trigger `TR_AUTO_RECIBIR_COMPRA` puede cerrar la
    compra) y devuelve
    `EXITO: PAGO DE <monto> REGISTRADO PARA LA COMPRA #<id>` +
    ` - COMPRA SALDADA (RECIBIDA).` si quedó saldada.
@@ -344,6 +350,11 @@ en esta versión de MariaDB el `CHECK` inline no se puede borrar con
 > simultáneos no pasan juntos la validación 7 (evita pagar de más por carrera).
 >
 > `P_ID_EMPLEADO` `NULL` es válido: lo completa `TR_AUTOCOMPLETAR_EMPLEADO_PAGO`.
+>
+> La app manda una clave nueva por pago y debe reutilizarla si reintenta esa
+> misma solicitud; una operación de pago distinta lleva otra clave. La clave
+> pendiente se conserva en el directorio de estado del usuario hasta recibir
+> confirmación, para poder recuperarla si la aplicación se reinicia.
 
 #### `SP_ANULAR_PAGO_COMPRA(P_ID_PAGO_COMPRA, P_ID_EMPLEADO)`
 

@@ -28,10 +28,11 @@ M() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --datab
 
 faltan=$(M -N -e "SELECT COUNT(*) FROM information_schema.ROUTINES
                    WHERE ROUTINE_SCHEMA = DATABASE()
-                     AND ROUTINE_NAME IN ('SP_HISTORIAL_VENTA_PAGINADO', 'SP_VENTAS_GARANTIZABLES',
-                                          'SP_LINEAS_VENTA_CON_GARANTIA', 'SP_REGISTRAR_GARANTIA');")
-if [ "$faltan" != "4" ]; then
-    echo "FALLO: faltan rutinas ($faltan/4). Aplica los modulos 21 y 63 en $DB_NAME." >&2
+                      AND ROUTINE_NAME IN ('SP_HISTORIAL_VENTA_PAGINADO', 'SP_VENTAS_GARANTIZABLES',
+                                           'SP_LINEAS_VENTA_CON_GARANTIA', 'SP_REGISTRAR_GARANTIA',
+                                           '24_SP_REGISTRAR_PAGO');")
+if [ "$faltan" != "5" ]; then
+    echo "FALLO: faltan rutinas ($faltan/5). Aplica los modulos 21, 24 y 63 en $DB_NAME." >&2
     exit 1
 fi
 
@@ -58,8 +59,12 @@ VALUES (@ven, @prod, 1, 50.00);
 SET @det = LAST_INSERT_ID();
 -- El pago dispara TR_AUTO_FINALIZAR_VENTA: la venta queda REALIZADA. El
 -- producto tiene DIAS_GARANTIA NULL, asi que no se crea garantia automatica.
-INSERT INTO PAGOS (ID_VENTA, ID_METODO_PAGO, ID_EMPLEADO, MONTO, MONTO_RECIBIDO)
-VALUES (@ven, (SELECT MIN(ID_METODO_PAGO) FROM METODOS_PAGO), @emp, 50.00, 50.00);
+SET @clave_pago = UUID();
+CALL 24_SP_REGISTRAR_PAGO(@ven, (SELECT MIN(ID_METODO_PAGO) FROM METODOS_PAGO),
+                          50.00, @emp, 50.00, @clave_pago);
+CALL 24_SP_REGISTRAR_PAGO(@ven, (SELECT MIN(ID_METODO_PAGO) FROM METODOS_PAGO),
+                          50.00, @emp, 50.00, @clave_pago);
+SELECT CONCAT('PAGOS_CON_CLAVE=', COUNT(*)) FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @clave_pago;
 INSERT INTO HISTORIAL_ESTADOS_VENTA (ID_VENTA, ESTADO_ANTERIOR, ESTADO_NUEVO, ID_EMPLEADO, MOTIVO)
 VALUES (@ven, 'EN_PROCESO', 'REALIZADA', @emp, 'ZZHVG MOTIVO');
 SELECT CONCAT('VENTA_ID=', @ven);
@@ -109,6 +114,13 @@ if [ "$ESTADO" = "REALIZADA" ]; then
     ok "la venta de prueba quedo REALIZADA y sin garantia automatica"
 else
     fallo "la venta de prueba quedo en '$ESTADO' (se esperaba REALIZADA)"
+fi
+
+PAGOS_CON_CLAVE=$(printf '%s\n' "$salida" | sed -n 's/^PAGOS_CON_CLAVE=//p' | head -n 1)
+if [ "$PAGOS_CON_CLAVE" = "1" ]; then
+    ok "reintentar el pago de venta con la misma clave conserva un solo pago"
+else
+    fallo "reintentar el pago de venta con la misma clave dejo $PAGOS_CON_CLAVE pagos"
 fi
 
 # --- 1) SP_VENTAS_GARANTIZABLES lista la venta sin garantia ---------------

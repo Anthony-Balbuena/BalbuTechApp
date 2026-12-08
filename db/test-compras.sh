@@ -147,14 +147,25 @@ SELECT IF((SELECT COUNT(*) FROM DETALLE_COMPRA WHERE ID_COMPRA = @compra) = 1,
 -- B. Pago parcial y pago total
 -- =====================================================================
 SET @bruto = (SELECT BRUTO_NETO FROM VW_COMPRA_NETA WHERE ID_COMPRA = @compra);
-CALL SP_REGISTRAR_PAGO_COMPRA(@compra, @met, 500.00, @emp);
+SET @clave_pago = UUID();
+CALL SP_REGISTRAR_PAGO_COMPRA(@compra, @met, 500.00, @emp, @clave_pago);
+CALL SP_REGISTRAR_PAGO_COMPRA(@compra, @met, 500.00, @emp, @clave_pago);
+
+SELECT IF((SELECT COUNT(*) FROM PAGOS_COMPRA WHERE CLAVE_IDEMPOTENCIA = @clave_pago) = 1,
+  'OK retrying the same payment key keeps one payment', 'FAIL retrying the same payment key duplicated the payment') AS prueba;
+SELECT IF((SELECT SALDO FROM VW_COMPRA_NETA WHERE ID_COMPRA = @compra) = @bruto - 500.00,
+  'OK retrying the same payment key does not reduce the balance twice', 'FAIL retrying the same payment key reduced the balance twice') AS prueba;
+
+CALL SP_REGISTRAR_PAGO_COMPRA(@compra, @met, 501.00, @emp, @clave_pago);
+SELECT IF((SELECT COUNT(*) FROM PAGOS_COMPRA WHERE CLAVE_IDEMPOTENCIA = @clave_pago) = 1,
+  'OK reusing a payment key with a different amount is rejected', 'FAIL mismatched payment key changed the payment') AS prueba;
 
 SELECT IF((SELECT ESTADO FROM COMPRAS WHERE ID_COMPRA = @compra) = 'ABIERTA',
   'OK con pago parcial la compra sigue ABIERTA', 'FALLO quedo RECIBIDA con pago parcial') AS prueba;
 SELECT IF((SELECT SALDO FROM VW_COMPRA_NETA WHERE ID_COMPRA = @compra) = @bruto - 500.00,
   'OK el saldo bajo por el pago parcial', 'FALLO el saldo no bajo con el pago') AS prueba;
 
-CALL SP_REGISTRAR_PAGO_COMPRA(@compra, @met, @bruto - 500.00, @emp);
+CALL SP_REGISTRAR_PAGO_COMPRA(@compra, @met, @bruto - 500.00, @emp, UUID());
 
 SELECT IF((SELECT ESTADO FROM COMPRAS WHERE ID_COMPRA = @compra) = 'RECIBIDA',
   'OK al pagar el BRUTO completo queda RECIBIDA', 'FALLO no quedo RECIBIDA al pagar todo') AS prueba;
@@ -290,12 +301,20 @@ fi
 printf '%s\n' "$OUT" | grep "^OK" | sed 's/^/  /'
 
 # Un ERROR que no sea de los frenos esperados delata un problema del test o del SP.
-inesperados=$(printf '%s\n' "$OUT" | grep "^ERROR" | grep -vcE "PRODUCTO YA AGREGADO|NO ESTA ABIERTA|SUPERA LO COMPRADO" || true)
+inesperados=$(printf '%s\n' "$OUT" | grep "^ERROR" | grep -vcE "PRODUCTO YA AGREGADO|NO ESTA ABIERTA|SUPERA LO COMPRADO|LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO" || true)
 
 if [ "$inesperados" -gt 0 ]; then
     echo
     echo "ERRORES INESPERADOS:"
-    printf '%s\n' "$OUT" | grep "^ERROR" | grep -vE "PRODUCTO YA AGREGADO|NO ESTA ABIERTA|SUPERA LO COMPRADO" | sed 's/^/  /'
+    printf '%s\n' "$OUT" | grep "^ERROR" | grep -vE "PRODUCTO YA AGREGADO|NO ESTA ABIERTA|SUPERA LO COMPRADO|LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO" | sed 's/^/  /'
+fi
+
+if printf '%s\n' "$OUT" | grep -q "LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO"; then
+    echo "  OK reusing the same key with different payment data is rejected"
+    oks=$((oks + 1))
+else
+    echo "FALLO: no se rechazo reutilizar la clave con datos distintos"
+    fallos=$((fallos + 1))
 fi
 
 # Los TRES frenos tienen que haberse disparado: si no, el test no probo nada.
