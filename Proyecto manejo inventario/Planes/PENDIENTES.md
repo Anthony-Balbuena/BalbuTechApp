@@ -164,11 +164,10 @@ Cierre: build OK, `check-app-sps` 139/0, visual OK, sin datos de prueba.
 
 ### 8. Hallazgos del mapa de módulos (21/10)
 
-- [ ] **`FN_TASA_ITBIS` no permite 0 %**: cae al 18 por diseño (`IF V_TXT + 0 > 0`).
-  (21/11/2026) **Sigue pendiente y es un tema aparte**: el dueño eligió la exención de
-  ITBIS **por producto** (`PRODUCTOS.EXENTO_ITBIS`, ver `odd/tasks/exencion-itbis.md`),
-  que no toca `FN_TASA_ITBIS` ni la tasa global. Bajar la tasa a 0 sigue siendo el otro
-  camino, con sus propios 5 SP que duplican la regla.
+- [x] **`FN_TASA_ITBIS` no permite 0 %**: decisión cerrada; se conserva la tasa global
+  actual de 18 % y las excepciones se manejan por producto mediante
+  `PRODUCTOS.EXENTO_ITBIS`. No se habilita una tasa global de 0 % sin una nueva
+  decisión fiscal o comercial.
 
 ### 9. Inventario: qué SP y qué trigger no llama nadie (12/11/2026, actualizado el 19/11/2026)
 
