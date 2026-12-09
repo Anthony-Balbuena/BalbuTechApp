@@ -36,7 +36,8 @@ if [ "$faltan" != "5" ]; then
     exit 1
 fi
 
-salida=$(M -N <<'SQL'
+# --force lets the batch assert expected SIGNAL cases and continue to rollback.
+salida=$(M --force -N <<'SQL'
 START TRANSACTION;
 
 SET @emp = (SELECT MIN(ID_EMPLEADO) FROM EMPLEADOS);
@@ -59,6 +60,11 @@ VALUES (@ven, @prod, 1, 50.00);
 SET @det = LAST_INSERT_ID();
 -- El pago dispara TR_AUTO_FINALIZAR_VENTA: la venta queda REALIZADA. El
 -- producto tiene DIAS_GARANTIA NULL, asi que no se crea garantia automatica.
+SET @clave_pago_malformada = REPEAT('x', 36);
+CALL 24_SP_REGISTRAR_PAGO(@ven, (SELECT MIN(ID_METODO_PAGO) FROM METODOS_PAGO),
+                          50.00, @emp, 50.00, @clave_pago_malformada);
+SELECT CONCAT('PAGOS_CLAVE_MALFORMADA=', COUNT(*))
+  FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @clave_pago_malformada;
 SET @clave_pago = UUID();
 CALL 24_SP_REGISTRAR_PAGO(@ven, (SELECT MIN(ID_METODO_PAGO) FROM METODOS_PAGO),
                           50.00, @emp, 50.00, @clave_pago);
@@ -121,6 +127,14 @@ if [ "$PAGOS_CON_CLAVE" = "1" ]; then
     ok "reintentar el pago de venta con la misma clave conserva un solo pago"
 else
     fallo "reintentar el pago de venta con la misma clave dejo $PAGOS_CON_CLAVE pagos"
+fi
+
+PAGOS_CLAVE_MALFORMADA=$(printf '%s\n' "$salida" | sed -n 's/^PAGOS_CLAVE_MALFORMADA=//p' | head -n 1)
+if [ "$PAGOS_CLAVE_MALFORMADA" = "0" ] \
+   && printf '%s\n' "$salida" | grep -q "LA CLAVE DE IDEMPOTENCIA DEBE SER UN UUID VALIDO"; then
+    ok "rejected malformed sales-payment key leaves no payment"
+else
+    fallo "malformed sales-payment key was not rejected without mutation (rows=$PAGOS_CLAVE_MALFORMADA)"
 fi
 
 # --- 1) SP_VENTAS_GARANTIZABLES lista la venta sin garantia ---------------

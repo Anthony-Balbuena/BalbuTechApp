@@ -150,6 +150,12 @@ SELECT IF((SELECT COUNT(*) FROM DETALLE_COMPRA WHERE ID_COMPRA = @compra) = 1,
 -- B. Pago parcial y pago total
 -- =====================================================================
 SET @bruto = (SELECT BRUTO_NETO FROM VW_COMPRA_NETA WHERE ID_COMPRA = @compra);
+CALL SP_REGISTRAR_PAGO_COMPRA(@compra, @met, 500.00, @emp, REPEAT('x', 36));
+SELECT IF((SELECT COUNT(*) FROM PAGOS_COMPRA
+           WHERE ID_COMPRA = @compra AND CLAVE_IDEMPOTENCIA = REPEAT('x', 36)) = 0,
+  'OK malformed payment key is rejected without creating a payment',
+  'FAIL malformed payment key created a payment') AS prueba;
+
 SET @clave_pago = UUID();
 CALL SP_REGISTRAR_PAGO_COMPRA(@compra, @met, 500.00, @emp, @clave_pago);
 CALL SP_REGISTRAR_PAGO_COMPRA(@compra, @met, 500.00, @emp, @clave_pago);
@@ -344,12 +350,20 @@ fi
 printf '%s\n' "$OUT" | grep "^OK" | sed 's/^/  /'
 
 # Un ERROR que no sea de los frenos esperados delata un problema del test o del SP.
-inesperados=$(printf '%s\n' "$OUT" | grep "^ERROR" | grep -vcE "PRODUCTO YA AGREGADO|NO ESTA ABIERTA|SUPERA LO COMPRADO|LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO" || true)
+inesperados=$(printf '%s\n' "$OUT" | grep "^ERROR" | grep -vcE "PRODUCTO YA AGREGADO|NO ESTA ABIERTA|SUPERA LO COMPRADO|LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO|LA CLAVE DE IDEMPOTENCIA DEBE SER UN UUID VALIDO" || true)
 
 if [ "$inesperados" -gt 0 ]; then
     echo
     echo "ERRORES INESPERADOS:"
-    printf '%s\n' "$OUT" | grep "^ERROR" | grep -vE "PRODUCTO YA AGREGADO|NO ESTA ABIERTA|SUPERA LO COMPRADO|LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO" | sed 's/^/  /'
+    printf '%s\n' "$OUT" | grep "^ERROR" | grep -vE "PRODUCTO YA AGREGADO|NO ESTA ABIERTA|SUPERA LO COMPRADO|LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO|LA CLAVE DE IDEMPOTENCIA DEBE SER UN UUID VALIDO" | sed 's/^/  /'
+fi
+
+if printf '%s\n' "$OUT" | grep -q "LA CLAVE DE IDEMPOTENCIA DEBE SER UN UUID VALIDO"; then
+    echo "  OK malformed payment key is rejected"
+    oks=$((oks + 1))
+else
+    echo "FALLO: no se rechazo una clave de pago malformada"
+    fallos=$((fallos + 1))
 fi
 
 if printf '%s\n' "$OUT" | grep -q "LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO"; then

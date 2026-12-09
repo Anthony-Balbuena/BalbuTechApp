@@ -142,9 +142,9 @@ SELECT IF((SELECT MONTO_ITBIS FROM DETALLE_COMPRA WHERE ID_COMPRA = @c2 AND ID_P
 
 -- S4: las dos devoluciones validas se registran sobre ventas cobradas al 100 %.
 SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v1);
-CALL 24_SP_REGISTRAR_PAGO(@v1, @metodo, @bruto, @emp, NULL);
+CALL 24_SP_REGISTRAR_PAGO(@v1, @metodo, @bruto, @emp, NULL, UUID());
 SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v2);
-CALL 24_SP_REGISTRAR_PAGO(@v2, @metodo, @bruto, @emp, NULL);
+CALL 24_SP_REGISTRAR_PAGO(@v2, @metodo, @bruto, @emp, NULL, UUID());
 SET @d1 = (SELECT ID_DETALLE_VENTA FROM DETALLES_VENTA WHERE ID_VENTA = @v1 AND ID_PRODUCTO = @p_exento);
 SET @d2 = (SELECT ID_DETALLE_VENTA FROM DETALLES_VENTA WHERE ID_VENTA = @v2 AND ID_PRODUCTO = @p_gravado);
 
@@ -170,7 +170,7 @@ SELECT IF(@stock_vendido = @stock_antes_venta - 2
 
 -- La venta puede reabrirse con una devolucion pendiente legitima.
 SET @bruto = (SELECT BRUTO_NETO FROM VW_VENTA_NETA WHERE ID_VENTA = @v_abierta);
-CALL 24_SP_REGISTRAR_PAGO(@v_abierta, @metodo, @bruto, @emp, NULL);
+CALL 24_SP_REGISTRAR_PAGO(@v_abierta, @metodo, @bruto, @emp, NULL, UUID());
 SET @pago = (SELECT ID_PAGO FROM PAGOS WHERE ID_VENTA = @v_abierta);
 CALL SP_REGISTRAR_DEVOLUCION(@d_abierta, NULL, @emp, 1, 'ZZ pendiente al reabrir', 'BUENO');
 SET @devolucion = (SELECT ID_DEVOLUCION FROM DEVOLUCIONES
