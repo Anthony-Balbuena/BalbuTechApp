@@ -293,7 +293,7 @@ SELECT IF((SELECT TOTAL FROM COMPRAS WHERE ID_COMPRA = @compra3) = 0.00,
 
 -- G3. Nota de credito: se registra y SP_PAGOS_POR_COMPRA ve los dos movimientos.
 CALL 22_SP_AGREGAR_DETALLE_COMPRA(@compra3, @prod, 2, @pfact);
-CALL SP_REGISTRAR_PAGO_COMPRA(@compra3, @met, 10.00, @emp);
+CALL SP_REGISTRAR_PAGO_COMPRA(@compra3, @met, 10.00, @emp, UUID());
 CALL SP_REGISTRAR_NOTA_CREDITO_COMPRA(@compra3, 5.00, 'ZZ nota de credito', @emp);
 CALL SP_PAGOS_POR_COMPRA(@compra3);
 SELECT IF((SELECT COUNT(*) FROM PAGOS_COMPRA WHERE ID_COMPRA = @compra3 AND TIPO = 'NOTA_CREDITO') = 1,
