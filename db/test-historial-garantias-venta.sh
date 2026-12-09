@@ -199,15 +199,20 @@ else
     fallo "el paginado devolvio $todos_hist filas y la tabla tiene $total_hist"
 fi
 
-# Pagina 1 de 10 y pagina 2 de 10 cubren el total sin repetir.
+# Paginas 1-3 de 10: cada una respeta el limite, incluso si quedan mas filas.
 p1_hist="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_HISTORIAL_VENTA_PAGINADO(0, 1, 10);" | grep -c .)"
 p2_hist="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_HISTORIAL_VENTA_PAGINADO(0, 2, 10);" | grep -c .)"
+p3_hist="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_HISTORIAL_VENTA_PAGINADO(0, 3, 10);" | grep -c .)"
 p1_esp=$((total_hist < 10 ? total_hist : 10))
-p2_esp=$((total_hist > 10 ? total_hist - 10 : 0))
-if [ "$p1_hist" = "$p1_esp" ] && [ "$p2_hist" = "$p2_esp" ]; then
-    ok "pagina 1 ($p1_hist) + pagina 2 ($p2_hist) cubren el total ($total_hist)"
+p2_esp=$(((total_hist - 10) > 10 ? 10 : (total_hist > 10 ? total_hist - 10 : 0)))
+p3_esp=$(((total_hist - 20) > 10 ? 10 : (total_hist > 20 ? total_hist - 20 : 0)))
+cubiertas=$((p1_hist + p2_hist + p3_hist))
+esperado_cubierto=$((total_hist < 30 ? total_hist : 30))
+if [ "$p1_hist" = "$p1_esp" ] && [ "$p2_hist" = "$p2_esp" ] \
+   && [ "$p3_hist" = "$p3_esp" ] && [ "$cubiertas" = "$esperado_cubierto" ]; then
+    ok "paginas 1-3 ($p1_hist+$p2_hist+$p3_hist) respetan 10 filas y cubren $cubiertas/$total_hist"
 else
-    fallo "paginado: p1=$p1_hist (era $p1_esp), p2=$p2_hist (era $p2_esp), total=$total_hist"
+    fallo "paginado: p1=$p1_hist (era $p1_esp), p2=$p2_hist (era $p2_esp), p3=$p3_hist (era $p3_esp), cubiertas=$cubiertas (era $esperado_cubierto), total=$total_hist"
 fi
 
 # Nulo o 0 caen a pagina 1 con 10 por pagina, igual que la pagina 1 real.

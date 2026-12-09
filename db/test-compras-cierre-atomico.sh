@@ -45,10 +45,10 @@ RUN_ID="$$"
 if [ "$MODE" = root ]; then
     DB="BALBU_TECH_TEST_COMPRAS_${RUN_ID}"
     SQL_USER="compras_test_${RUN_ID}"
-    # The app connects over TCP to $HOST (127.0.0.1 by default). With
-    # skip_name_resolve=0 MariaDB resolves 127.0.0.1 to 'localhost', so this
-    # account matches; with skip_name_resolve=1 it would only match the socket.
-    SQL_HOST='localhost'
+    # Resolve the exact source host seen by MariaDB for this TCP client. The app
+    # connects from the same host, which also works when it reaches a container
+    # through a private bridge address rather than localhost.
+    SQL_HOST=''
     DEFINER_USER="$SQL_USER"
     DEFINER_HOST="$SQL_HOST"
 else
@@ -90,6 +90,11 @@ best_effort_stdout() {
 }
 R() { MYSQL_PWD="$DB_CONN_PASS" mariadb --no-defaults -h "$HOST" -P "$PORT" -u "$DB_CONN_USER" "$@"; }
 Q() { R --database="$DB" -N -B -e "$1"; }
+if [ "$MODE" = root ]; then
+    SQL_HOST="$(R -N -B -e "SELECT SUBSTRING_INDEX(USER(), '@', -1);")"
+    [[ "$SQL_HOST" =~ ^[A-Za-z0-9_.:%-]+$ ]] || { echo 'Could not resolve the test client host.' >&2; exit 2; }
+    DEFINER_HOST="$SQL_HOST"
+fi
 # Waits for one app process; the first nonzero status wins APP_EXIT_STATUS.
 reap_app() {
     local pid="$1" out="$2" rc=0

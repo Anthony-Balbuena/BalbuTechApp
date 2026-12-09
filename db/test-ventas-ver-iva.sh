@@ -65,6 +65,10 @@ if ! [[ "$base" =~ ^[0-9]+$ ]]; then
     echo "FALLO: no se pudo leer el total de ventas (¿base caida?)." >&2
     exit 1
 fi
+salto_paginacion=""
+if (( base > 10 )); then
+    salto_paginacion=$'\n'
+fi
 
 # 12 ventas marcador sin lineas: no mueven stock ni ITBIS, asi el total de la
 # vista sube solo por la cabecera. Se revierte al final.
@@ -87,6 +91,8 @@ SELECT 'MK_P1' AS K;
 CALL SP_VENTAS_ULTIMAS_PAGINADO(1, 10);
 SELECT 'MK_P2' AS K;
 CALL SP_VENTAS_ULTIMAS_PAGINADO(2, 10);
+SELECT 'MK_P3' AS K;
+CALL SP_VENTAS_ULTIMAS_PAGINADO(3, 10);
 SELECT 'MK_NULL' AS K;
 CALL SP_VENTAS_ULTIMAS_PAGINADO(NULL, NULL);
 SELECT 'MK_CERO' AS K;
@@ -129,18 +135,28 @@ else
 fi
 
 en_p2="$(bloque MK_P2 | wc -l)"
-p2_esp=$((esperado > 10 ? esperado - 10 : 0))
+p2_esp=$(((esperado - 10) > 10 ? 10 : (esperado > 10 ? esperado - 10 : 0)))
 if [ "$en_p2" = "$p2_esp" ]; then
-    ok "pagina 2 trae $en_p2 fila(s) (el resto)"
+    ok "pagina 2 trae $en_p2 fila(s) (maximo 10)"
 else
     fallo "pagina 2" "trajo $en_p2, se esperaban $p2_esp"
 fi
 
-# Las dos paginas juntas dan el total, sin repetir ni perder filas.
-if [ "$((en_p1 + en_p2))" = "$esperado" ]; then
-    ok "pagina 1 + pagina 2 cubren el total ($esperado) sin huecos"
+en_p3="$(bloque MK_P3 | wc -l)"
+p3_esp=$(((esperado - 20) > 10 ? 10 : (esperado > 20 ? esperado - 20 : 0)))
+if [ "$en_p3" = "$p3_esp" ]; then
+    ok "pagina 3 trae $en_p3 fila(s) (maximo 10)"
 else
-    fallo "cobertura del paginado" "$en_p1 + $en_p2 != $esperado"
+    fallo "pagina 3" "trajo $en_p3, se esperaban $p3_esp"
+fi
+
+# Las tres paginas verifican hasta 30 filas sin exceder el tamano de pagina.
+cubiertas=$((en_p1 + en_p2 + en_p3))
+esperado_cubierto=$((esperado < 30 ? esperado : 30))
+if [ "$cubiertas" = "$esperado_cubierto" ]; then
+    ok "paginas 1-3 cubren $cubiertas fila(s), hasta el limite probado"
+else
+    fallo "cobertura del paginado" "$cubiertas != $esperado_cubierto"
 fi
 
 # Orden: la primera de la pagina 1 es la venta mas nueva (dentro del ensayo).
@@ -220,12 +236,14 @@ fi
 idv="$(M "SELECT MAX(ID_VENTA) FROM VENTAS;")"
 if [[ "$idv" =~ ^[0-9]+$ ]]; then
     out2="$TMP/factura.txt"
-    correr "\\n13\\n2\\n$idv\\n\\n" "$out2" >/dev/null
+    # Enter para pasar el prompt de paginado antes de pedir la factura.
+    correr "\\n13\\n2\\n${salto_paginacion}$idv\\n\\n" "$out2" >/dev/null
     sed 's/\x1b\[[0-9;]*m//g' "$out2" > "$TMP/factura.limpio"
     if grep -qE "^ID: $idv \| Cliente:" "$TMP/factura.limpio"; then
         ok "pedir la factura por ID la abre (venta #$idv)"
     else
         fallo "factura por ID" "no mostro la venta #$idv"
+        tail -n 80 "$TMP/factura.limpio"
     fi
 fi
 

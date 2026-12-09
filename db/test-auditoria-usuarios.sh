@@ -18,7 +18,12 @@ fi
 
 cd "$(dirname "$0")/.." || exit 1
 
-M() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --database="$DB_NAME" "$@" 2>&1; }
+# Pin the client collation to the TEST schema so user variables and stored
+# values do not become incompatible (for example unicode_ci vs general_ci).
+M() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
+    --default-character-set=utf8mb4 \
+    --init-command="SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci" \
+    --database="$DB_NAME" "$@" 2>&1; }
 
 if ! M --force < "modulos/29- LOG_USUARIOS.sql" >/dev/null; then
     echo "FALLO: no se pudo aplicar modulos/29- LOG_USUARIOS.sql" >&2

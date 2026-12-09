@@ -143,9 +143,9 @@ fallos=0
 fallo() { echo "FALLO: $*"; fallos=$((fallos + 1)); }
 
 # --- 1) Sin token ---------------------------------------------------------
-sin_token=$(QAPP -e "CALL SP_LISTAR_METODOS_PAGO();" 2>&1)
+sin_token=$(QAPP -e "CALL SP_LISTAR_METODOS_PAGO();" 2>&1); rc_sin=$?
 if ! printf '%s' "$sin_token" | grep -q "SESION INVALIDA"; then
-    fallo "sin token, SP_LISTAR_METODOS_PAGO no fue rechazado"
+    fallo "sin token, SP_LISTAR_METODOS_PAGO no fue rechazado (rc=$rc_sin): $sin_token"
 fi
 
 # --- 2) Con token de VENDEDOR, lo permitido pasa --------------------------
@@ -155,9 +155,9 @@ if printf '%s' "$permitido" | grep -q "SIN PERMISO\|SESION INVALIDA"; then
 fi
 
 # --- 3) Con el mismo token, lo prohibido se corta -------------------------
-prohibido=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN'; CALL SP_LISTAR_CATEGORIAS();" 2>&1)
+prohibido=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN'; CALL SP_LISTAR_CATEGORIAS();" 2>&1); rc_prohibido=$?
 if ! printf '%s' "$prohibido" | grep -q "SIN PERMISO"; then
-    fallo "VENDEDOR pudo llamar SP_LISTAR_CATEGORIAS (exige CATEGORIAS_VER)"
+    fallo "VENDEDOR pudo llamar SP_LISTAR_CATEGORIAS (exige CATEGORIAS_VER; rc=$rc_prohibido): $prohibido"
 fi
 
 # --- 4) Queda registrado --------------------------------------------------
@@ -182,7 +182,7 @@ for call in "SP_GENERAR_RECIBO_EMPLEADO($EMP)" \
     rutina="${call%%(*}"
     salida=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN_SUB'; CALL $call;" 2>&1)
     if ! printf '%s' "$salida" | grep -q "SIN PERMISO"; then
-        fallo "SUBGERENTE pudo llamar $rutina (exige GESTIONAR_NOMINA)"
+        fallo "SUBGERENTE pudo llamar $rutina (exige GESTIONAR_NOMINA): $salida"
     fi
     # Y no alcanza con el error: los datos del recibo no se pueden haber ido.
     if printf '%s' "$salida" | grep -q "1000.00"; then
@@ -193,7 +193,7 @@ done
 # Con token de VENDEDOR (sin ninguno de los dos permisos) tambien se corta.
 salida=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN'; CALL SP_GENERAR_RECIBO_EMPLEADO($EMP);" 2>&1)
 if ! printf '%s' "$salida" | grep -q "SIN PERMISO"; then
-    fallo "VENDEDOR pudo llamar SP_GENERAR_RECIBO_EMPLEADO"
+    fallo "VENDEDOR pudo llamar SP_GENERAR_RECIBO_EMPLEADO: $salida"
 fi
 
 # El rechazo de la nomina queda registrado igual que los otros.
@@ -215,33 +215,30 @@ if [ "$roles_sueldo" != "ADMIN,CONTABILIDAD,RRHH" ]; then
     fallo "GESTIONAR_SUELDOS quedo en '$roles_sueldo' (esperado ADMIN,CONTABILIDAD,RRHH)"
 fi
 
-# --- 7) Sueldo: SUBGERENTE y VENDEDOR se cortan en los dos SP --------------
-# El reporte (lee sueldos) y la liquidacion (usa el sueldo y lo devuelve).
-# Se usa un CALL denegado a proposito: la guarda corta ANTES del cuerpo, asi
-# que no inserta ninguna liquidacion ni inactiva a nadie.
+# --- 7) Sueldo: las rutinas internas no son ejecutables por la app --------
+# Ninguna de estas rutinas tiene llamador C++ directo. La cuenta balbu_app
+# debe recibir ERROR 1370 antes de entrar al cuerpo o a SP_EXIGIR_PERMISO.
 for call in "SP_REPORTE_NOMINA_TOTAL()" \
             "SP_REGISTRAR_LIQUIDACION($EMP, CURDATE(), 1, 1000, 'RENUNCIA', 'prueba')"; do
     rutina="${call%%(*}"
-    salida=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN_SUB'; CALL $call;" 2>&1)
-    if ! printf '%s' "$salida" | grep -q "SIN PERMISO"; then
-        fallo "SUBGERENTE pudo llamar $rutina (exige GESTIONAR_SUELDOS)"
-    fi
+    for token in "$TOKEN_SUB" "$TOKEN"; do
+        salida=$(QAPP -e "SET @TOKEN_SESION = '$token'; CALL $call;" 2>&1)
+        if ! printf '%s' "$salida" | grep -q "ERROR 1370"; then
+            fallo "balbu_app pudo ejecutar $rutina (debe ser denegada por EXECUTE): $salida"
+        fi
+    done
 done
-salida=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN'; CALL SP_REPORTE_NOMINA_TOTAL();" 2>&1)
-if ! printf '%s' "$salida" | grep -q "SIN PERMISO"; then
-    fallo "VENDEDOR pudo llamar SP_REPORTE_NOMINA_TOTAL (exige GESTIONAR_SUELDOS)"
-fi
 
-# --- 8) SP_CONSULTAR_EMPLEADOS ya no devuelve SALARIO ---------------------
-# SUBGERENTE tiene EMPLEADOS_VER, asi que puede llamarlo: lo que no puede es
-# recibir el sueldo. El SP es DEFINER y saltea el grant de columna, por eso la
-# proteccion es que la columna no exista en el SELECT.
-salida=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN_SUB'; CALL SP_CONSULTAR_EMPLEADOS(NULL, NULL);" 2>&1)
-# La llamada tiene que HABER PASADO: si la guarda la cortara, las dos
-# comprobaciones de abajo pasarian en verde sin probar nada (el output no
-# tendria ni SALARIO ni 1000.00 porque no tendria nada).
-if printf '%s' "$salida" | grep -qE "SIN PERMISO|SESION INVALIDA"; then
-    fallo "SP_CONSULTAR_EMPLEADOS nego la llamada a SUBGERENTE (deberia permitirla, sin sueldo)"
+# --- 8) SP_CONSULTAR_EMPLEADOS no filtra SALARIO --------------------------
+# La rutina no tiene llamador C++ directo, asi que la app recibe ERROR 1370.
+# Como balbu_admin se comprueba aparte que el resultado real no exponga salario.
+salida_app=$(QAPP -e "SET @TOKEN_SESION = '$TOKEN_SUB'; CALL SP_CONSULTAR_EMPLEADOS(NULL, NULL);" 2>&1)
+if ! printf '%s' "$salida_app" | grep -q "ERROR 1370"; then
+    fallo "balbu_app pudo ejecutar SP_CONSULTAR_EMPLEADOS (debe ser denegada por EXECUTE): $salida_app"
+fi
+salida=$(QA -e "CALL SP_CONSULTAR_EMPLEADOS(NULL, NULL);" 2>&1)
+if printf '%s' "$salida" | grep -q "ERROR"; then
+    fallo "SP_CONSULTAR_EMPLEADOS fallo como admin: $salida"
 fi
 if ! printf '%s' "$salida" | grep -q "ID_EMPLEADO"; then
     fallo "SP_CONSULTAR_EMPLEADOS no devolvio la lista (falta el encabezado ID_EMPLEADO)"

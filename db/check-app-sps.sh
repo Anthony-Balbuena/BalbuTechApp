@@ -1,14 +1,101 @@
 #!/bin/bash
-# Verifica que existan todos los stored procedures que la app C++ invoca.
+# Verifica que existan todas las rutinas que la app C++ invoca directo.
 # Uso Docker:  docker compose exec app bash db/check-app-sps.sh
 # Uso local:   DB_HOST=127.0.0.1 bash db/check-app-sps.sh
-# Extraidos de grep 'CALL ...' en *.cpp
+# Inventario:  bash db/check-app-sps.sh --inventario   (sin base ni credenciales)
+#
+# (06/12/2026) El inventario ya no es una lista a mano: estaba desfasada (23
+# rutinas que la app llama no figuraban y 8 que ya no llama si). Ahora se
+# deriva del codigo en cada corrida y es la MISMA lista que
+# db/grant-minimos.sql otorga con EXECUTE (db/test-grants-minimos.sh compara
+# las dos). Reglas de extraccion, sobre *.cpp y *.h de APP_SRC_DIR (por
+# defecto la raiz del repo, el mismo glob que build.sh):
+#   - Se quitan comentarios // y /* */ (respetando literales), asi que un CALL
+#     comentado ya no cuenta.
+#   - PROCEDURE: "... CALL NOMBRE" o "... call `NOMBRE`" dentro de un literal.
+#   - FUNCTION:  "... FN_NOMBRE(" dentro de un literal (todas las funciones
+#     del esquema usan el prefijo FN_).
+#   - Una llamada compuesta en tiempo de ejecucion ("CALL " + sp,
+#     "CALL SP_" + sufijo, "... FN_" + x) no se puede resolver: el inventario
+#     FALLA con exit 2 y la ubicacion, en vez de omitirla en silencio.
 #
 # (18/10/2026) Antes mentia: si TODAS las conexiones fallaban (host malo, DB
 # apagada) igual imprimia "Faltantes: 0", porque el contador solo sumaba con
 # c="0" y una conexion fallida deja c vacio. Ahora hace pre-chequeo de conexion
 # y trata cualquier respuesta vacia como error: falla en rojo con exit 1.
 set -u
+
+APP_SRC_DIR="${APP_SRC_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+
+# Imprime "file:linea:codigo" sin comentarios C/C++ (los literales se respetan).
+sin_comentarios() {
+  awk '
+    FNR == 1 { bloque = 0 }
+    {
+      out = ""; n = length($0); i = 1; cad = ""
+      while (i <= n) {
+        ch = substr($0, i, 1); dos = substr($0, i, 2)
+        if (bloque) {
+          if (dos == "*/") { bloque = 0; i += 2 } else { i++ }
+          continue
+        }
+        if (cad != "") {
+          out = out ch
+          if (ch == "\\") { out = out substr($0, i + 1, 1); i += 2; continue }
+          if (ch == cad) cad = ""
+          i++; continue
+        }
+        if (dos == "//") break
+        if (dos == "/*") { bloque = 1; out = out " "; i += 2; continue }
+        if (ch == "\"" || ch == "\047") cad = ch
+        out = out ch; i++
+      }
+      print FILENAME ":" FNR ":" out
+    }' "$@"
+}
+
+# Inventario "PROCEDURE NOMBRE" / "FUNCTION NOMBRE", ordenado y sin repetidos.
+# Sale 2 si no hay fuentes o si hay una llamada compuesta.
+inventario() {
+  local fuentes=() f limpio dinamicas
+  for f in "$APP_SRC_DIR"/*.cpp "$APP_SRC_DIR"/*.h; do
+    [ -f "$f" ] && fuentes+=("$f")
+  done
+  if [ "${#fuentes[@]}" -eq 0 ]; then
+    echo "ERROR: no hay *.cpp/*.h en '$APP_SRC_DIR'; no se puede armar el inventario." >&2
+    return 2
+  fi
+  limpio=$(sin_comentarios "${fuentes[@]}")
+  dinamicas=$(printf '%s\n' "$limpio" | grep -E \
+      '(CALL|call)[[:space:]]*`?"|(CALL|call)[[:space:]]+`?[A-Za-z0-9_]*`?"[[:space:]]*\+|FN_[A-Za-z0-9_]*"[[:space:]]*\+' || true)
+  if [ -n "$dinamicas" ]; then
+    echo "ERROR: llamada(s) compuesta(s) en tiempo de ejecucion; el inventario no las puede resolver:" >&2
+    printf '%s\n' "$dinamicas" | sed -E "s|^$APP_SRC_DIR/||; s/^([^:]*:[0-9]+):.*/  \\1/" >&2
+    echo "  Usar un literal con el nombre completo (\"CALL SP_X(?)\")." >&2
+    return 2
+  fi
+  {
+    printf '%s\n' "$limpio" | grep -oE '"[^"]*(CALL|call)[[:space:]]+`?[A-Za-z0-9_]+' \
+      | sed -E 's/.*(CALL|call)[[:space:]]+`?/PROCEDURE /'
+    printf '%s\n' "$limpio" | grep -oE '"[^"]*FN_[A-Za-z0-9_]+[[:space:]]*\(' \
+      | grep -oE 'FN_[A-Za-z0-9_]+' | sed 's/^/FUNCTION /'
+  } | sort -u
+}
+
+case "${1:-}" in
+  --inventario)
+    inventario
+    exit $?
+    ;;
+  -h|--help)
+    echo "Uso: bash db/check-app-sps.sh [--inventario]"
+    exit 0
+    ;;
+esac
+
+if ! INVENTARIO=$(inventario); then
+  exit 2
+fi
 DB_HOST="${DB_HOST:-db}"
 DB_PORT="${DB_PORT:-3306}"
 DB_NAME="${DB_NAME:-BALBU_TECH}"
@@ -28,167 +115,19 @@ fi
 missing=0
 checked=0
 conn_errors=0
-while read -r p; do
+while read -r tipo p; do
   [ -z "$p" ] && continue
   checked=$((checked+1))
-  c=$(Q "SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='$DB_NAME' AND ROUTINE_NAME='$p'")
+  c=$(Q "SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='$DB_NAME' AND ROUTINE_NAME='$p' AND ROUTINE_TYPE='$tipo'")
   if [ -z "$c" ] || ! printf '%s' "$c" | grep -qE '^[0-9]+$'; then
-    echo "ERROR: no se pudo verificar $p (respuesta no valida: '$c')." >&2
+    echo "ERROR: no se pudo verificar $tipo $p (respuesta no valida: '$c')." >&2
     missing=$((missing+1))
     conn_errors=$((conn_errors+1))
   elif [ "$c" = "0" ]; then
-    echo "FALTA: $p"
+    echo "FALTA: $tipo $p"
     missing=$((missing+1))
   fi
-done <<'SPS'
-SP_INSERTAR_CATEGORIA
-SP_ACTUALIZAR_CATEGORIA
-SP_TOGGLE_ESTADO_CATEGORIA
-SP_BUSCAR_CATEGORIA
-SP_LISTAR_CATEGORIAS
-SP_INSERTAR_MARCA
-SP_ACTUALIZAR_MARCA
-SP_TOGGLE_ESTADO_MARCA
-SP_BUSCAR_MARCA
-SP_LISTAR_MARCAS
-SP_INSERTAR_CLIENTES
-SP_ACTUALIZAR_CLIENTES
-SP_TOGGLE_ESTADO_CLIENTES
-SP_INSERTAR_PROVEEDOR
-SP_ACTUALIZAR_PROVEEDOR
-SP_TOGGLE_ESTADO_PROVEEDOR
-SP_LISTAR_PROVEEDORES
-SP_INSERTAR_EMPLEADO
-SP_ACTUALIZAR_EMPLEADO
-SP_DESPEDIR_EMPLEADO
-SP_REACTIVAR_EMPLEADO
-SP_INSERTAR_ROL
-SP_ACTUALIZAR_ROL
-SP_BUSCAR_ROLES
-SP_ASIGNAR_PERMISO_A_ROL
-SP_QUITAR_PERMISO_A_ROL
-SP_LISTAR_PERMISOS_POR_ROL
-SP_INSERTAR_USUARIO
-SP_ACTUALIZAR_USUARIO
-SP_TOGGLE_ESTADO_USUARIO
-SP_BUSCAR_USUARIOS
-SP_CAMBIAR_CLAVE_USUARIO
-SP_INSERTAR_METODO_PAGO
-SP_ACTUALIZAR_METODO_PAGO
-SP_TOGGLE_ESTADO_METODO_PAGO
-SP_BUSCAR_METODOS_PAGO
-SP_INSERTAR_PRODUCTO
-SP_ACTUALIZAR_PRODUCTOS
-SP_TOGGLE_ESTADO_PRODUCTOS
-SP_CONSULTAR_PRODUCTOS_FILTRADO
-SP_CONSULTAR_PRODUCTOS_PAGINADO
-SP_CONTAR_PRODUCTOS_FILTRADOS
-SP_COMPRAS_ULTIMAS_PAGINADO
-SP_CONTAR_COMPRAS
-SP_COMPRAS_PENDIENTES_PAGINADO
-SP_CONTAR_COMPRAS_PENDIENTES
-SP_VENTAS_PENDIENTES_PAGINADO
-SP_CONTAR_VENTAS_PENDIENTES
-SP_PAGOS_ULTIMOS_PAGINADO
-SP_CONTAR_PAGOS
-SP_DETALLES_VENDIDOS_PAGINADO
-SP_CONTAR_DETALLES_VENDIDOS
-SP_CONSULTAR_INVENTARIO
-SP_CONSULTAR_INVENTARIO_PAGINADO
-SP_CONTAR_INVENTARIO
-SP_REPORTE_STOCK_CRITICO
-SP_REPORTE_STOCK_CRITICO_PAGINADO
-SP_CONTAR_STOCK_CRITICO
-PARA_ACTUALIZARDATOS_PAGINADO
-SP_CONTAR_PRODUCTOS
-SP_REPORTE_PERIODO
-SP_REPORTE_PERIODO_COMPRA
-SP_REPORTE_PERIODO_GANANCIA
-SP_REPORTE_VENTAS_PAGINADO
-SP_CONTAR_REPORTE_VENTAS
-SP_COMPRAS_PENDIENTES
-SP_VENTAS_ULTIMAS
-SP_VENTAS_ULTIMAS_PAGINADO
-SP_CONTAR_VENTAS_ULTIMAS
-SP_VENTA_ENCABEZADO
-SP_VENTA_LINEAS
-SP_VENTA_ESTADO
-SP_PAGOS_POR_VENTA
-SP_DEVOLUCION_PENDIENTE_POR_DETALLE
-SP_GANANCIAS_MENSUAL
-SP_GANANCIAS_LINEAS
-SP_VENTAS_PENDIENTES
-SP_VENTAS_BORRADOR_VIEJO
-SP_COMPRAS_ULTIMAS
-SP_COMPRA_ENCABEZADO
-SP_ASIGNAR_FACTURA_COMPRA
-SP_COMPRA_LINEAS
-SP_PAGOS_POR_COMPRA
-SP_ANULAR_PAGO_COMPRA
-SP_REGISTRAR_NOTA_CREDITO_COMPRA
-SP_MODIFICAR_LINEA_COMPRA
-SP_QUITAR_DETALLE_COMPRA
-SP_PRODUCTO_SUPLIDORES
-SP_PRODUCTO_HISTORIAL_PRECIOS
-SP_REPORTE_PRECIOS_COMPRA
-SP_PROVEEDOR_ACTIVO
-SP_KARDEX_PRODUCTO
-SP_KARDEX_TODOS
-SP_KARDEX_PAGINADO
-SP_CONTAR_MOVIMIENTOS
-SP_HISTORIAL_VENTA_PAGINADO
-SP_CONTAR_HISTORIAL_VENTA
-SP_REGISTRAR_GARANTIA
-27_SP_REGISTRAR_RECLAMO_GARANTIA
-SP_CONSULTAR_GARANTIAS
-SP_CONSULTAR_RECLAMOS
-SP_CONSULTAR_ASIGNACIONES
-SP_FINALIZAR_RECLAMO
-SP_ASIGNAR_TECNICO_RECLAMO
-SP_REGISTRAR_AVANCE_REPARACION
-SP_TECNICOS_DISPONIBLES
-SP_LINEAS_VENTA_CON_GARANTIA
-PARA_INSERTAR_PRODUCTO
-PARA_ACTUALIZARDATOS
-PARA_ACTIVARODESACTIVAR_PROC
-PARA_INSERTAR_USUARIOS
-PARA_ACTUALIZAR_USUARIOS
-PARA_ACT_DESAC_USUARIOS
-SP_ABRIR_TURNO
-SP_ESTADO_TURNO
-SP_CERRAR_TURNO
-SP_REGISTRAR_ASISTENCIA
-11_SP_JUSTIFICAR_ASISTENCIA
-11_SP_BLOQUEAR_EDICION_ANTIGUA
-11_SP_ASISTENCIA_HOY
-11_SP_RESUMEN_ASISTENCIA_MES
-SP_SOLICITAR_PERMISO
-SP_LISTAR_PERMISOS_PENDIENTES
-SP_GESTIONAR_PERMISO
-SP_HISTORIAL_PERMISOS_EMPLEADO
-SP_CONSULTAR_AUDITORIA_PERMISOS_PAGINADO
-SP_CONTAR_AUDITORIA_PERMISOS
-SP_SOLICITAR_VACACIONES
-SP_LISTAR_VACACIONES_PENDIENTES
-SP_GESTIONAR_VACACION
-SP_ACTUALIZAR_VACACIONES
-SP_HISTORIAL_VACACIONES_EMPLEADO
-SP_LISTAR_BONOS_PAGINADO
-SP_CONTAR_BONOS
-SP_LISTAR_BONOS_PENDIENTES_EMPLEADO
-SP_REGISTRAR_BONO
-SP_PAGAR_BONO
-SP_ANULAR_BONO
-SP_GENERAR_RECIBO_EMPLEADO
-SP_PAGAR_NOMINA_EMPLEADO
-SP_SUBIR_CONTRATO
-SP_FINALIZAR_CONTRATO
-SP_CONTRATOS_POR_CEDULA
-SP_CONTRATOS_PENDIENTES
-SP_ESTADO_BLOQUEO_LOGIN
-SP_LOGIN_PARAMETROS
-SP_LOGIN_AUTENTICAR
-SPS
+done <<< "$INVENTARIO"
 
 if [ "$missing" -gt 0 ]; then
   echo "Faltantes: $missing de $checked."

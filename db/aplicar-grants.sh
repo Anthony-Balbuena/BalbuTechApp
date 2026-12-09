@@ -34,14 +34,34 @@
 # corres la bateria, los grants de BALBU_TECH_TEST vuelven; los de PRE, TEST_V92
 # y demas esquemas viejos no, porque nadie los repone.
 #
+# (06/12/2026) EXECUTE por rutina. grant-minimos.sql ya no da EXECUTE sobre
+# todo el esquema sino sobre cada rutina que el C++ llama directo. Eso trae dos
+# cosas que el REVOKE de esquema no ve, porque viven en mysql.procs_priv:
+#   - Un EXECUTE por rutina SOBREVIVE a `REVOKE ALL ON esquema.*`. Antes de
+#     correr el archivo, este script revoca uno por uno los que la cuenta tenga
+#     en el esquema (incluidos los de rutinas internas que alguien otorgo a
+#     mano), y el archivo vuelve a otorgar solo el inventario.
+#   - DROP PROCEDURE/FUNCTION borra el EXECUTE de esa rutina. db/import.sh,
+#     db/injectar-guardas.py y las migraciones que recargan rutinas hacen
+#     DROP + CREATE: despues de cualquiera de ellos hay que volver a correr este
+#     script. Para saber si hace falta sin tocar nada:
+#       bash db/aplicar-grants.sh --verificar BALBU_TECH_TEST
+# Al final (y en --verificar) se compara procs_priv contra la lista del
+# archivo: falta un EXECUTE, sobra uno, o queda EXECUTE de esquema -> fallo.
+#
 # Sale 0 si todas las cuentas quedaron bien, 1 si alguna quedo mal o si el
 # archivo de privilegios fallo, 2 si el script no pudo trabajar (sin conexion,
 # sin permisos, esquema o cuentas inexistentes).
 set -u
 
+MODO=aplicar
+if [ "${1:-}" = "--verificar" ]; then
+    MODO=verificar
+    shift
+fi
 DB="${1:-}"
 if [ -z "$DB" ]; then
-    echo "Falta el esquema. Uso: bash $0 BALBU_TECH_TEST" >&2
+    echo "Falta el esquema. Uso: bash $0 [--verificar] BALBU_TECH_TEST" >&2
     exit 1
 fi
 
@@ -84,6 +104,16 @@ TMP="$(mktemp)"
 OUT="$(mktemp)"
 trap 'rm -f "$TMP" "$OUT"' EXIT
 
+# Rutinas que el archivo otorga, "TIPO NOMBRE" en mayusculas (los nombres de
+# rutina no distinguen mayusculas y SHOW GRANTS los devuelve en minusculas).
+ESPERADAS=$(grep -oE "^GRANT EXECUTE ON (PROCEDURE|FUNCTION) \`__DB__\`\.\`[A-Za-z0-9_]+\`" "$SRC" \
+    | sed -E 's/^GRANT EXECUTE ON (PROCEDURE|FUNCTION) `__DB__`\.`([A-Za-z0-9_]+)`/\1 \2/' \
+    | tr '[:lower:]' '[:upper:]' | sort -u)
+if [ -z "$ESPERADAS" ]; then
+    echo "ERROR: $SRC no tiene ningun GRANT EXECUTE por rutina." >&2
+    exit 1
+fi
+
 # (0) Conexion: sin esto, cualquier consulta fallida se confundiria con "no hay
 #     cuentas" o "no hay grants" y el script mentiria con un falso OK.
 if ! respuesta=$(R -N -B -e "SELECT 1" 2>&1); then
@@ -122,14 +152,30 @@ fallo=0
 for HOST in $HOSTS; do
     cuentas=$((cuentas + 1))
     cuenta_fallo=0
+    if [ "$MODO" = "aplicar" ]; then
     echo "Aplicando privilegios minimos a '$DB' para '$APP_USER'@'$HOST' ..."
-    sed -e "s/__DB__/$DB/g" -e "s/__HOST__/$HOST/g" \
-        -e "s/'balbu_app'@/'$APP_USER'@/g" "$SRC" > "$TMP"
+    # EXECUTE por rutina que ya tenga la cuenta: el REVOKE de esquema no los
+    # toca. Se revocan primero para que solo quede el inventario del archivo.
+    if ! revocar=$(R -N -B -e "SELECT CONCAT('REVOKE ALL PRIVILEGES ON ', Routine_type, ' \`', Db, '\`.\`',
+                                      Routine_name, '\` FROM ''', User, '''@''', Host, ''';')
+                                 FROM mysql.procs_priv
+                                WHERE User = '$APP_USER' AND Host = '$HOST' AND Db = '$DB'" 2>&1); then
+        echo "ERROR: no se pudo leer mysql.procs_priv para '$HOST':" >&2
+        printf '%s\n' "$revocar" | sed 's/^/    /' >&2
+        fallo=1
+        continue
+    fi
+    {
+        [ -n "$revocar" ] && printf '%s\n' "$revocar"
+        sed -e "s/__DB__/$DB/g" -e "s/__HOST__/$HOST/g" \
+            -e "s/'balbu_app'@/'$APP_USER'@/g" "$SRC"
+    } > "$TMP"
     R --database="$DB" --force < "$TMP" > "$OUT" 2>&1
 
     # 1141: no habia privilegios de esquema que revocar.
     # 1147: no habia grant por columna/tabla que revocar.
     # Los dos son normales en la primera corrida y no son fallo.
+    # 1305 (rutina del inventario que no existe) SI es fallo: la app la llama.
     errors=$(grep -E "^ERROR" "$OUT" | grep -vE " 114[17] " || true)
     if [ -n "$errors" ]; then
         echo "ERROR: fallaron sentencias del grant para '$HOST':" >&2
@@ -137,6 +183,9 @@ for HOST in $HOSTS; do
         fallo=1
         cuenta_fallo=1
         continue
+    fi
+    else
+        echo "Verificando privilegios de '$DB' para '$APP_USER'@'$HOST' (sin cambios) ..."
     fi
 
     # (3) SHOW GRANTS tiene que responder. Si devuelve vacio, todo el chequeo de
@@ -168,7 +217,10 @@ for HOST in $HOSTS; do
     # (05/11/2026) El chequeo miraba cualquier linea de SHOW GRANTS: si quedaban
     # grants viejos sobre OTROS esquemas (BALBU_TECH_PRE, ...V92), reportaba error
     # aunque $DB estuviera bien. Ahora filtra primero las lineas de $DB.
-    amplios=$(printf '%s\n' "$GRANTS" | grep -F "\`$DB\`" | grep -E "INSERT|DELETE|CREATE TEMPORARY|SHOW VIEW" || true)
+    # Las lineas por rutina se excluyen: un nombre como sp_insertar_* no es un
+    # privilegio INSERT.
+    amplios=$(printf '%s\n' "$GRANTS" | grep -F "\`$DB\`" | grep -vE " ON (PROCEDURE|FUNCTION) " \
+        | grep -E "INSERT|DELETE|CREATE TEMPORARY|SHOW VIEW" || true)
     if [ -n "$amplios" ]; then
         echo "ERROR: $APP_USER@'$HOST' conserva privilegios de escritura amplios sobre $DB." >&2
         printf '%s\n' "$amplios" | sed 's/^/    /' >&2
@@ -176,9 +228,48 @@ for HOST in $HOSTS; do
         cuenta_fallo=1
     fi
 
+    # (06/12/2026) EXECUTE de esquema: con el, cualquier rutina interna queda
+    # invocable por la app y el recorte por rutina no sirve de nada.
+    esquema=$(printf '%s\n' "$GRANTS" | grep -F " ON \`$DB\`.* " | grep -E "EXECUTE|ALL PRIVILEGES" || true)
+    if [ -n "$esquema" ]; then
+        echo "ERROR: $APP_USER@'$HOST' tiene EXECUTE sobre todo $DB (deberia ser por rutina)." >&2
+        printf '%s\n' "$esquema" | sed 's/^/    /' >&2
+        fallo=1
+        cuenta_fallo=1
+    fi
+
+    # EXECUTE por rutina contra el inventario del archivo.
+    if ! ACTUALES=$(R -N -B -e "SELECT CONCAT(UPPER(Routine_type), ' ', UPPER(Routine_name))
+                                  FROM mysql.procs_priv
+                                 WHERE User = '$APP_USER' AND Host = '$HOST' AND Db = '$DB'
+                                   AND FIND_IN_SET('Execute', Proc_priv) > 0" 2>&1); then
+        echo "ERROR: no se pudo leer mysql.procs_priv para '$HOST':" >&2
+        printf '%s\n' "$ACTUALES" | sed 's/^/    /' >&2
+        fallo=1
+        continue
+    fi
+    ACTUALES=$(printf '%s\n' "$ACTUALES" | sed '/^$/d' | sort -u)
+    faltan=$(comm -23 <(printf '%s\n' "$ESPERADAS") <(printf '%s\n' "$ACTUALES"))
+    sobran=$(comm -13 <(printf '%s\n' "$ESPERADAS") <(printf '%s\n' "$ACTUALES") | sed '/^$/d')
+    if [ -n "$faltan" ]; then
+        echo "ERROR: a $APP_USER@'$HOST' le falta EXECUTE en $(printf '%s\n' "$faltan" | grep -c .) rutina(s) de la app" >&2
+        echo "       (si se recrearon con DROP + CREATE, el grant se fue con ellas; correr" >&2
+        echo "       bash db/aplicar-grants.sh $DB):" >&2
+        printf '%s\n' "$faltan" | sed 's/^/    /' >&2
+        fallo=1
+        cuenta_fallo=1
+    fi
+    if [ -n "$sobran" ]; then
+        echo "ERROR: $APP_USER@'$HOST' tiene EXECUTE sobre rutina(s) que la app no llama directo:" >&2
+        printf '%s\n' "$sobran" | sed 's/^/    /' >&2
+        fallo=1
+        cuenta_fallo=1
+    fi
+
     if [ "$cuenta_fallo" -eq 0 ]; then
         echo "OK: privilegios de '$DB' recortados y verificados para '$HOST'."
-        printf '%s\n' "$GRANTS" | grep -F "\`$DB\`" | sed 's/^/  /'
+        printf '%s\n' "$GRANTS" | grep -F "\`$DB\`" | grep -vE " ON (PROCEDURE|FUNCTION) " | sed 's/^/  /'
+        echo "  EXECUTE por rutina: $(printf '%s\n' "$ACTUALES" | grep -c .) (igual al inventario de la app)"
     fi
 done
 

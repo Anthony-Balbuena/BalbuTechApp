@@ -312,12 +312,14 @@ void ejecutarMenuSegunRol() {
 // Muestra las opciones del módulo de roles para administración del sistema.
 // Acciones que se definen mas abajo: el menu se arma antes que ellas.
 static void cambiarPermisoDeRol(bool asignar);
+static void cambiarEstadoRol();
 static void verPermisosDeRol();
 
 namespace {
 
 enum class AccionRol {
-    Agregar, Actualizar, Buscar, Listar, AsignarPermiso, QuitarPermiso, VerPermisos, Volver
+    Agregar, Actualizar, Buscar, Listar, AsignarPermiso, QuitarPermiso, VerPermisos,
+    CambiarEstado, Volver
 };
 
 struct OpcionRol {
@@ -339,6 +341,7 @@ static const vector<OpcionRol>& opcionesRoles() {
         {"Asignar permiso a rol",    "GESTIONAR_ROLES", AccionRol::AsignarPermiso},
         {"Quitar permiso a rol",     "GESTIONAR_ROLES", AccionRol::QuitarPermiso},
         {"Ver permisos de un rol",   "GESTIONAR_ROLES", AccionRol::VerPermisos},
+        {"Activar/desactivar rol",   "GESTIONAR_ROLES", AccionRol::CambiarEstado},
         {"Volver al Menu Principal", "",                AccionRol::Volver}
     };
     return opciones;
@@ -394,6 +397,7 @@ void ejecutarSubmenuRoles() {
             case AccionRol::AsignarPermiso: cambiarPermisoDeRol(true); break;
             case AccionRol::QuitarPermiso:  cambiarPermisoDeRol(false); break;
             case AccionRol::VerPermisos:    verPermisosDeRol(); break;
+            case AccionRol::CambiarEstado:  cambiarEstadoRol(); break;
             case AccionRol::Volver:         return;
         }
         pausar();
@@ -453,17 +457,19 @@ void actualizarRol() {
 }
 
 static int imprimirTablaRoles(sql::ResultSet *res) {
-    const size_t W_ID = 5, W_NOM = 30;
-    const size_t ANCHO = W_ID + W_NOM + 3;
+    const size_t W_ID = 5, W_NOM = 25, W_ESTADO = 10;
+    const size_t ANCHO = W_ID + W_NOM + W_ESTADO + 6;
     cout << "\n"
          << tablaCelda("ID", W_ID) << " | "
-         << tablaCelda("NOMBRE DEL ROL", W_NOM) << "\n"
+         << tablaCelda("NOMBRE DEL ROL", W_NOM) << " | "
+         << tablaCelda("ESTADO", W_ESTADO) << "\n"
          << tablaLinea(ANCHO) << "\n";
     int n = 0;
     while (res->next()) {
         ++n;
         cout << tablaCelda(to_string(res->getInt("ID_ROL")), W_ID) << " | "
-             << tablaCelda(res->getString("NOMBRE_ROL"), W_NOM) << "\n"
+             << tablaCelda(res->getString("NOMBRE_ROL"), W_NOM) << " | "
+             << tablaCelda(res->getString("ESTADO"), W_ESTADO) << "\n"
              << tablaLinea(ANCHO) << "\n";
     }
     return n;
@@ -497,7 +503,7 @@ void buscarRol() {
 void listarRoles() {
     cout << "\n--- LISTADO DE ROLES ---" << endl;
     try {
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("SELECT ID_ROL, NOMBRE_ROL FROM ROLES ORDER BY ID_ROL"));
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("SELECT ID_ROL, NOMBRE_ROL, ESTADO FROM ROLES ORDER BY ID_ROL"));
         std::unique_ptr<sql::ResultSet> res(pstmt->executeQuery());
 
         bool encontrado = imprimirTablaRoles(res.get()) > 0;
@@ -517,11 +523,12 @@ static void mostrarRolesDisponibles() {
     try {
         std::unique_ptr<sql::Statement> st(globalCon->createStatement());
         std::unique_ptr<sql::ResultSet> res(st->executeQuery(
-            "SELECT ID_ROL, NOMBRE_ROL FROM ROLES ORDER BY ID_ROL"));
-        cout << "\nRoles:" << endl;
+            "SELECT ID_ROL, NOMBRE_ROL, ESTADO FROM ROLES ORDER BY ID_ROL"));
+        cout << "\nRoles (ID | NOMBRE | ESTADO):" << endl;
         while (res->next()) {
             cout << "  " << res->getInt("ID_ROL") << ". "
-                 << res->getString("NOMBRE_ROL") << endl;
+                 << res->getString("NOMBRE_ROL") << " | "
+                 << res->getString("ESTADO") << endl;
         }
         drenarResultados(st.get());
     } catch (const exception&) {
@@ -579,6 +586,30 @@ static string resolverNombreRol(const string& entrada) {
 }
 
 // Pide rol (nombre o ID) y permiso por nombre exacto, y llama al SP.
+static void cambiarEstadoRol() {
+    try {
+        mostrarRolesDisponibles();
+        const int idRol = stoi(leerDatoSeguro("ID del rol a activar/desactivar: "));
+        const string confirmar = leerDatoSeguro("Confirma el cambio de estado (S/N): ");
+        if (confirmar != "S" && confirmar != "s") {
+            cout << "Cambio cancelado. No se modificó el rol." << endl;
+            return;
+        }
+
+        std::unique_ptr<sql::PreparedStatement> ps(
+            globalCon->prepareStatement("CALL SP_TOGGLE_ESTADO_ROL(?)"));
+        ps->setInt(1, idRol);
+        cout << "\n" << Recogermensaje(ps.get()) << endl;
+        drenarResultados(ps.get());
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
+    } catch (const invalid_argument&) {
+        cout << "\n[!] El ID debe ser numérico." << endl;
+    } catch (const exception &e) {
+        cout << "\n[!] No se pudo cambiar el estado del rol: " << e.what() << endl;
+    }
+}
+
 static void cambiarPermisoDeRol(bool asignar) {
     try {
         mostrarRolesDisponibles();
@@ -654,4 +685,3 @@ static void verPermisosDeRol() {
 }
 
 // Submenú de roles: lee la opción y llama a la acción.
-

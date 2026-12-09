@@ -8,10 +8,15 @@ La tabla usa InnoDB para permitir transacciones y claves foraneas.
 CREATE TABLE ROLES (
     ID_ROL INT PRIMARY KEY AUTO_INCREMENT,
     NOMBRE_ROL VARCHAR(50) NOT NULL UNIQUE,
+    ESTADO ENUM('ACTIVO', 'INACTIVO') NOT NULL DEFAULT 'ACTIVO',
     -- Indice no unico sobre NOMBRE_ROL que acelera las busquedas y listados
     -- de roles por su nombre.
     INDEX IX_ROLES_NOMBRE (NOMBRE_ROL)
 ) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Upgrade existing databases without removing or recreating any role.
+ALTER TABLE ROLES
+    ADD COLUMN IF NOT EXISTS ESTADO ENUM('ACTIVO', 'INACTIVO') NOT NULL DEFAULT 'ACTIVO';
 -- (22/10/2026) Set final de roles de la tienda: ADMIN, RRHH, VENDEDOR,
 -- GERENTE, SUBGERENTE, ALMACEN y CONTABILIDAD. CAJERO se elimino y sus
 -- permisos pasaron a VENDEDOR; EMPLEADO se renombro a VENDEDOR.
@@ -60,6 +65,59 @@ proc_label: BEGIN
     INSERT INTO ROLES (NOMBRE_ROL) VALUES (v_nombre_limpio);
 
     SELECT CONCAT('EXITO: ROL "', v_nombre_limpio, '" INSERTADO. ID: ', LAST_INSERT_ID()) AS MENSAJE;
+END //
+DELIMITER ;
+
+/*
+SP_TOGGLE_ESTADO_ROL
+Desactiva o reactiva un rol sin borrar sus datos ni sus permisos.
+No permite desactivar roles con usuarios asignados e informa el nombre de un
+empleado asociado. Los roles inactivos no se pueden asignar a usuarios nuevos.
+*/
+DELIMITER //
+DROP PROCEDURE IF EXISTS SP_TOGGLE_ESTADO_ROL;
+CREATE PROCEDURE SP_TOGGLE_ESTADO_ROL(IN P_ID_ROL INT)
+proc_label: BEGIN
+    DECLARE v_estado VARCHAR(10) DEFAULT NULL;
+    DECLARE v_nombre_rol VARCHAR(50) DEFAULT NULL;
+    DECLARE v_empleado VARCHAR(100) DEFAULT NULL;
+    DECLARE v_mensaje VARCHAR(128) DEFAULT NULL;
+
+    SELECT NOMBRE_ROL, ESTADO
+      INTO v_nombre_rol, v_estado
+      FROM ROLES
+     WHERE ID_ROL = P_ID_ROL;
+
+    IF v_estado IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL ROL NO EXISTE.';
+        LEAVE proc_label;
+    END IF;
+
+    IF v_estado = 'ACTIVO' THEN
+        SELECT E.NOMBRE INTO v_empleado
+          FROM USUARIOS U
+          JOIN EMPLEADOS E ON E.ID_EMPLEADO = U.ID_EMPLEADO
+         WHERE U.ID_ROL = P_ID_ROL
+         ORDER BY E.NOMBRE, E.ID_EMPLEADO
+         LIMIT 1;
+
+        IF v_empleado IS NOT NULL THEN
+            SET v_mensaje = CONCAT('ERROR: ESTE ROL LO TIENE: ', LEFT(v_empleado, 100));
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_mensaje;
+            LEAVE proc_label;
+        END IF;
+
+        IF UPPER(v_nombre_rol) = 'ADMIN' THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL ROL ADMIN NO SE PUEDE DESACTIVAR.';
+            LEAVE proc_label;
+        END IF;
+
+        UPDATE ROLES SET ESTADO = 'INACTIVO' WHERE ID_ROL = P_ID_ROL;
+        SELECT CONCAT('EXITO: ROL "', v_nombre_rol, '" DESACTIVADO.') AS MENSAJE;
+    ELSE
+        UPDATE ROLES SET ESTADO = 'ACTIVO' WHERE ID_ROL = P_ID_ROL;
+        SELECT CONCAT('EXITO: ROL "', v_nombre_rol, '" ACTIVADO.') AS MENSAJE;
+    END IF;
 END //
 DELIMITER ;
 
@@ -131,6 +189,6 @@ DELIMITER //
 DROP PROCEDURE IF EXISTS  SP_LISTAR_ROLES ;
 CREATE PROCEDURE SP_LISTAR_ROLES()
 BEGIN
-    SELECT ID_ROL, NOMBRE_ROL FROM ROLES ORDER BY NOMBRE_ROL ASC;
+    SELECT ID_ROL, NOMBRE_ROL, ESTADO FROM ROLES ORDER BY NOMBRE_ROL ASC;
 END //
 DELIMITER ;

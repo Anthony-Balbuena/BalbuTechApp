@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bateria completa de pruebas de aceptacion (automatico).
 #
-# Corre el build, check-app-sps, los grants de la app y todos los tests de db/ contra BALBU_TECH_TEST.
+# Prepara el baseline de prueba, corre el build, check-app-sps, los grants de la app y todos los tests de db/ contra BALBU_TECH_TEST.
 # Nunca corre contra la base viva: si DB_NAME no empieza con BALBU_TECH_TEST,
 # se niega con exit 2.
 #
@@ -18,6 +18,8 @@
 #   DB_NAME (default BALBU_TECH_TEST), DB_HOST (default 127.0.0.1 fuera del
 #   contenedor), DB_PORT, DB_ADMIN_USER, DB_ADMIN_PASSWORD, DB_ROOT_PASSWORD.
 #
+# La preparación aplica el mapa vigente de permisos e inserta un cliente/proveedor
+# mínimo si faltan. No importa módulos ni toca bases que no empiecen con TEST.
 # Salida: 0 todo verde, 1 algun fallo, 2 error de configuracion o guarda.
 set -u
 
@@ -188,6 +190,14 @@ fi
 if ! mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" -p"$DB_ADMIN_PASSWORD" \
     -N -e "SELECT 1" >/dev/null 2>&1; then
     echo "FALLO: no conecta a $DB_HOST:$DB_PORT con $DB_ADMIN_USER." >&2
+    exit 2
+fi
+
+# 9b. Baseline idempotente: la bateria espera el mapa de permisos vigente y al
+# menos un cliente/proveedor para los escenarios que solo consultan un MIN/ID.
+echo "Preparando baseline de $DB_NAME ..."
+if ! bash db/prepare-test-baseline.sh; then
+    echo "FALLO: no se pudo preparar el baseline de pruebas." >&2
     exit 2
 fi
 

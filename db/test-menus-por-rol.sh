@@ -1917,13 +1917,13 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Submenu Roles (24/10/2026): migrado al patron de lista visible. ADMIN ve las
-# 8 opciones y el 0 ya no vuelve en silencio: avisa y reimprime.
+# Submenu Roles (06/12/2026): ADMIN ve 9 opciones, incluyendo activar/desactivar;
+# el 0 avisa y reimprime, y Volver queda en la opción 9.
 # ---------------------------------------------------------------------------
 fallos_previos=$fallos
 salida_roles="$TMP/out-roles-admin.txt"
-# Entrada: Enter del "Presione Enter", 2 = Roles, 0 = invalida, 8 = Volver.
-printf '\n2\n0\n8\n' | BALBU_USER="$BALBU_USER" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+# Entrada: Enter del "Presione Enter", 2 = Roles, 0 = inválida, 9 = Volver.
+printf '\n2\n0\n9\n' | BALBU_USER="$BALBU_USER" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_roles" 2>&1
 rc_roles=$?
 
@@ -1936,13 +1936,14 @@ elif [ "$rc_roles" -ne 0 ]; then
 else
     submenu_roles=$(awk '/=== MODULO DE ROLES ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_roles")
     n_sub_roles=$(printf '%s\n' "$submenu_roles" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_roles" -ne 8 ]; then
-        echo "FALLO ADMIN/Roles: $n_sub_roles opciones en el submenu, se esperaban 8"
+    if [ "$n_sub_roles" -ne 9 ]; then
+        echo "FALLO ADMIN/Roles: $n_sub_roles opciones en el submenu, se esperaban 9"
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Agregar Rol" "Actualizar Rol" "Buscar Rol" "Listar Roles" \
                  "Asignar permiso a rol" "Quitar permiso a rol" \
-                 "Ver permisos de un rol" "Volver al Menu Principal"; do
+                 "Ver permisos de un rol" "Activar/desactivar rol" \
+                 "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_roles" | grep -Fq "$label"; then
             echo "FALLO ADMIN/Roles: falta la opcion '$label'"
             fail=1; fallos=$((fallos+1))
@@ -1959,7 +1960,7 @@ else
     fi
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK ADMIN/Roles (8 opciones, el 0 reimprime)"
+        echo "OK ADMIN/Roles (9 opciones, el 0 reimprime)"
     fi
 fi
 

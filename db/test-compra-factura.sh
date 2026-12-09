@@ -16,29 +16,32 @@ TMP="$(mktemp -d /tmp/opencode/compra-factura.XXXXXX)"
 DB="BALBU_TECH_TEST_FACT_${$}"
 SQL_USER="fact_test_${$}"
 SQL_PASS="$(openssl rand -hex 16)"
+SQL_HOST=""
 created_db=0; created_user=0
 R() { MYSQL_PWD="$DB_ROOT_PASSWORD" mariadb --no-defaults -h "$HOST" -P "$PORT" -u root -N -B "$@"; }
 Q() { R --database="$DB" -e "$1"; }
 A() { MYSQL_PWD="$SQL_PASS" mariadb --no-defaults -h "$HOST" -P "$PORT" -u "$SQL_USER" --database="$DB" -N -B -e "$1" 2>&1; }
 cleanup() {
     [ "$created_db" -eq 0 ] || R -e "DROP DATABASE \`$DB\`;" >/dev/null
-    [ "$created_user" -eq 0 ] || R -e "DROP USER '$SQL_USER'@'localhost';" >/dev/null
+    [ "$created_user" -eq 0 ] || R -e "DROP USER '$SQL_USER'@'$SQL_HOST';" >/dev/null
     rm -rf "$TMP"
 }
 trap cleanup EXIT
 R -e "CREATE DATABASE \`$DB\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 created_db=1
-R -e "CREATE USER '$SQL_USER'@'localhost' IDENTIFIED BY '$SQL_PASS';"
+SQL_HOST="$(R -N -B -e "SELECT SUBSTRING_INDEX(USER(), '@', -1);")"
+[[ "$SQL_HOST" =~ ^[A-Za-z0-9_.:%-]+$ ]] || { echo 'Could not resolve the test client host.' >&2; exit 2; }
+R -e "CREATE USER '$SQL_USER'@'$SQL_HOST' IDENTIFIED BY '$SQL_PASS';"
 created_user=1
-R -e "GRANT ALL ON \`$DB\`.* TO '$SQL_USER'@'localhost';"
+R -e "GRANT ALL ON \`$DB\`.* TO '$SQL_USER'@'$SQL_HOST';"
 MYSQL_PWD="$DB_ROOT_PASSWORD" mariadb-dump --no-defaults -h "$HOST" -P "$PORT" -u root \
     --single-transaction --routines --triggers "$SOURCE" >"$TMP/source.sql"
 # All DEFINER routines must operate on the clone, using its disposable account.
-python3 - "$TMP/source.sql" "$SQL_USER" "$SOURCE" "$DB" <<'PY' >"$TMP/clone.sql"
+python3 - "$TMP/source.sql" "$SQL_USER" "$SOURCE" "$DB" "$SQL_HOST" <<'PY' >"$TMP/clone.sql"
 import re,sys
 text=open(sys.argv[1]).read()
 text=text.replace('`'+sys.argv[3]+'`.', '`'+sys.argv[4]+'`.')
-print(re.sub(r'DEFINER=`[^`]+`@`[^`]+`', 'DEFINER=`'+sys.argv[2]+'`@`localhost`', text))
+print(re.sub(r'DEFINER=`[^`]+`@`[^`]+`', 'DEFINER=`'+sys.argv[2]+'`@`'+sys.argv[5]+'`', text))
 PY
 R --database="$DB" <"$TMP/clone.sql"
 # Exercise repository mapping and the additive header column, not stale DB DDL.

@@ -132,23 +132,38 @@ fi
 
 # (19/11/2026) Recrear la base (lo que el README manda para reimportar limpio)
 # se lleva los privilegios de esquema de la app: DROP DATABASE borra sus filas
-# de mysql.db y vuelven con db/aplicar-grants.sh, que necesita root. Esto es
-# best-effort a proposito: con las credenciales del import (balbu_admin) la
-# consulta da 1044 y no se avisa nada, para no mentir con un falso OK.
+# de mysql.db y vuelven con db/aplicar-grants.sh, que necesita root.
+# (06/12/2026) Y aunque la base no se recree, este import SIEMPRE se lleva los
+# EXECUTE de la app: db/grant-minimos.sql los otorga rutina por rutina, y los
+# modulos y db/injectar-guardas.py hacen DROP PROCEDURE + CREATE, que borra el
+# grant de esa rutina. Por eso el aviso sale siempre; con las credenciales del
+# import (balbu_admin) no se pueden reponer (no tiene GRANT OPTION). Si la
+# cuenta puede leer mysql.procs_priv se informa cuantos faltan; si no puede
+# (lo normal, 1142), se avisa igual en vez de callar con un falso OK.
 app_user="${DB_APP_USER:-balbu_app}"
-sin_grants=$(mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
-    -N -B -e "SELECT
-      (SELECT COUNT(*) FROM mysql.db WHERE User='$app_user' AND Db='$DB_NAME')
-    + (SELECT COUNT(*) FROM mysql.tables_priv WHERE User='$app_user' AND Db='$DB_NAME');" \
-    2>/dev/null || true)
-if [ "${sin_grants:-x}" = "0" ]; then
-  echo "AVISO: '$app_user' no tiene privilegios sobre $DB_NAME." >&2
-  echo "       Si recreaste la base, se perdieron con el DROP. Reponerlos (es" >&2
-  echo "       idempotente: se puede correr las veces que haga falta):" >&2
+esperadas=0
+if [ -f db/grant-minimos.sql ]; then
+  esperadas=$(grep -cE '^GRANT EXECUTE ON (PROCEDURE|FUNCTION) ' db/grant-minimos.sql || true)
+fi
+con_execute=$(mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
+    -N -B -e "SELECT COUNT(DISTINCT UPPER(Routine_type), UPPER(Routine_name))
+                FROM mysql.procs_priv
+               WHERE User='$app_user' AND Db='$DB_NAME'
+                 AND FIND_IN_SET('Execute', Proc_priv) > 0;" 2>/dev/null || true)
+case "$con_execute" in
+  ''|*[!0-9]*) estado="no se pudo leer mysql.procs_priv con '$DB_USER'" ;;
+  *) estado="$con_execute de $esperadas rutinas de la app con EXECUTE" ;;
+esac
+if [ "$esperadas" -gt 0 ] && [ "$con_execute" != "$esperadas" ]; then
+  echo "AVISO: los EXECUTE de '$app_user' sobre $DB_NAME hay que reponerlos ($estado)." >&2
+  echo "       Este import recrea rutinas (DROP + CREATE) y eso borra el EXECUTE de" >&2
+  echo "       cada una; si recreaste la base, tambien se fueron los de tabla." >&2
+  echo "       Reponerlos con root (es idempotente):" >&2
   echo "         # dentro del contenedor:" >&2
   echo "         bash db/aplicar-grants.sh $DB_NAME" >&2
   echo "         # desde el host, con el .env cargado:" >&2
   echo "         set -a; . ./.env; set +a; DB_HOST=127.0.0.1 bash db/aplicar-grants.sh $DB_NAME" >&2
+  echo "       Comprobar sin cambiar nada: bash db/aplicar-grants.sh --verificar $DB_NAME" >&2
 fi
 
 if [ "$failed" -gt 0 ]; then

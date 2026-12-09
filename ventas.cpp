@@ -45,6 +45,7 @@ enum class AccionVenta {
 struct OpcionVenta {
     const char* etiqueta;
     vector<const char*> permisos;   // vacio = siempre visible; si no, cualquiera alcanza
+
     AccionVenta accion;
 };
 
@@ -1326,25 +1327,37 @@ static void devolucionVentaUI() {
         pr->setInt(4, cantDev);
         pr->setString(5, motivo);
         pr->setString(6, cond);
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << Recogermensaje(pr.get()) << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
+        // El ID sale del propio registro (MENSAJE + ID_DEVOLUCION). Antes se
+        // buscaba "la ultima PENDIENTE del detalle": si el registro fallaba,
+        // se terminaba aprobando o rechazando una devolucion vieja.
+        string mensaje;
+        long long idDev = 0;
+        try {
+            std::unique_ptr<sql::ResultSet> rr(pr->executeQuery());
+            if (rr && rr->next()) {
+                mensaje = rr->getString("MENSAJE");
+                if (!rr->isNull("ID_DEVOLUCION")) idDev = rr->getInt64("ID_DEVOLUCION");
+            }
+        } catch (sql::SQLException &e) {
+            mensaje = "Error DB: " + string(e.what());
+            idDev = 0;
+        }
+        // Drenar antes de cualquier otra consulta ("Commands out of sync").
         drenarResultados(pr.get());
-
-        std::unique_ptr<sql::PreparedStatement> pi(globalCon->prepareStatement(
-            "CALL SP_DEVOLUCION_PENDIENTE_POR_DETALLE(?)"));
-        pi->setInt(1, idDet);
-        std::unique_ptr<sql::ResultSet> ri(pi->executeQuery());
-        int idDev = 0;
-        if (ri->next()) idDev = ri->getInt("ID_DEVOLUCION");
-        drenarResultados(pi.get());
-        if (idDev <= 0) return;
+        cout << "\n--------------------------------------------" << endl;
+        cout << ">>> " << mensaje << " <<<" << endl;
+        cout << "--------------------------------------------" << endl;
+        if (idDev <= 0) {
+            cout << ROJO << "No se registro la devolucion: no se aprueba ni se rechaza nada." << RESET << endl;
+            return;
+        }
+        cout << "Devolucion #" << idDev << " registrada como PENDIENTE." << endl;
 
         string dec = leerDatoSeguro("Aprobar / Rechazar / Enter deja PENDIENTE [a/r/Enter]: ");
         if (dec == "a" || dec == "A") {
             std::unique_ptr<sql::PreparedStatement> pa(globalCon->prepareStatement(
                 "CALL 25_SP_PROCESAR_DEVOLUCION(?, 'APROBADA')"));
-            pa->setInt(1, idDev);
+            pa->setInt64(1, idDev);
             cout << ">>> " << Recogermensaje(pa.get()) << " <<<" << endl;
             drenarResultados(pa.get());
         } else if (dec == "r" || dec == "R") {
@@ -1355,7 +1368,7 @@ static void devolucionVentaUI() {
             }
             std::unique_ptr<sql::PreparedStatement> pr2(globalCon->prepareStatement(
                 "CALL 26_SP_RECHAZAR_DEVOLUCION(?, ?)"));
-            pr2->setInt(1, idDev);
+            pr2->setInt64(1, idDev);
             pr2->setString(2, mot2);
             cout << ">>> " << Recogermensaje(pr2.get()) << " <<<" << endl;
             drenarResultados(pr2.get());

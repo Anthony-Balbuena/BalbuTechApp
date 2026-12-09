@@ -14,6 +14,9 @@ permissions:
   - action: shell
     resource: "git status *"
     effect: allow
+  - action: shell
+    resource: "docker exec -w /workspace balbutech-test-suite-qa-runner-full bash db/run-qa-isolated-tests.sh"
+    effect: allow
   - action: subagent
     resource: "*"
     effect: deny
@@ -29,9 +32,15 @@ do not plan. You return findings and stop.
 
 ## Access
 
-You may read files and run `git diff` / `git status` only. Writes, arbitrary
-shell, and delegation are denied by the runtime. Do not ask for more access; if
-the diff is missing, report that and return.
+You may read files and run `git diff` / `git status`. The sole additional shell
+command permitted is `docker exec -w /workspace balbutech-test-suite-qa-runner-full bash db/run-qa-isolated-tests.sh`.
+It runs inside the dedicated runner attached to the test container's private
+network, builds with the project's existing Connector/C++ 8.4 files, and uses
+the DB service alias on internal port 3306; it never publishes or falls back to
+a host port. Do not read `.env`, request or print credentials, use other shell
+commands, write files, or delegate. The runner reads credentials internally;
+they are not passed in your prompt or displayed by the command. If the command
+is unavailable or denied, report that and return without trying alternatives.
 
 ## What to check, in this order
 

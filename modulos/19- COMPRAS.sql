@@ -1744,6 +1744,16 @@ proc_label: BEGIN
         START TRANSACTION;
         SET V_PROPIA_TRANSACCION = 1;
     END IF;
+
+    -- (05/12/2026) Tomar los locks antes de cualquier lectura del producto.
+    -- Si se consulta primero y se convierte después de S a X, dos facturas
+    -- concurrentes pueden conservar ambas el lock compartido de la FK y
+    -- deadlock al intentar promoverlo. Orden común: PRODUCTOS -> INVENTARIO.
+    SELECT ID_PRODUCTO INTO V_BLOQUEO
+      FROM PRODUCTOS WHERE ID_PRODUCTO = P_ID_PRODUCTO FOR UPDATE;
+    SELECT COUNT(*) INTO V_BLOQUEO
+      FROM INVENTARIO WHERE ID_PRODUCTO = P_ID_PRODUCTO FOR UPDATE;
+
     -- 1. VALIDACIONES DE INTEGRIDAD
     IF NOT EXISTS (SELECT 1 FROM COMPRAS WHERE ID_COMPRA = P_ID_COMPRA) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA COMPRA NO EXISTE.';
@@ -1813,17 +1823,6 @@ proc_label: BEGIN
         SET V_PRECIO_NETO = ROUND((V_BRUTO_LINEA - ROUND(V_BRUTO_LINEA * V_TASA / (100 + V_TASA), 2)) / P_CANTIDAD, 2);
         SET V_ITBIS = ROUND(V_BRUTO_LINEA - P_CANTIDAD * V_PRECIO_NETO, 2);
     END IF;
-    -- (05/12/2026) Orden fijo de candados: PRODUCTOS -> INVENTARIO. Los
-    -- triggers de alta escriben esas dos filas; tomarlas aca en exclusivo y
-    -- siempre en el mismo orden hace que otra compra del mismo producto espere
-    -- su turno en vez de trabarse (antes: candado compartido por la FK que
-    -- despues TR_ACTUALIZAR_COSTO_COMPRA tenia que subir a exclusivo).
-    -- COUNT(*) en INVENTARIO: el producto puede no tener fila todavia (el
-    -- trigger la crea) y asi el SELECT nunca queda sin datos.
-    SELECT ID_PRODUCTO INTO V_BLOQUEO
-      FROM PRODUCTOS WHERE ID_PRODUCTO = P_ID_PRODUCTO FOR UPDATE;
-    SELECT COUNT(*) INTO V_BLOQUEO
-      FROM INVENTARIO WHERE ID_PRODUCTO = P_ID_PRODUCTO FOR UPDATE;
     INSERT INTO DETALLE_COMPRA (ID_COMPRA, ID_PRODUCTO, CANTIDAD, PRECIO_UNITARIO, MONTO_ITBIS)
     VALUES (P_ID_COMPRA, P_ID_PRODUCTO, P_CANTIDAD, V_PRECIO_NETO, V_ITBIS);
 
