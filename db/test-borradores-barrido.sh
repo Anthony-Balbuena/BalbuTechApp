@@ -27,7 +27,7 @@ DB_PORT="${DB_PORT:-3306}"
 DB_NAME="${DB_NAME:-BALBU_TECH_TEST}"
 DB_USER="${DB_ADMIN_USER:-balbu_admin}"
 DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD (revisar .env)}"
-BALBU_USER="${BALBU_USER:-admin}"
+export BALBU_USER="${BALBU_USER:-admin}"
 BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS}"
 HORAS="${HORAS:-48}"
 
@@ -91,8 +91,15 @@ fallo() { echo "FALLO $1: $2"; fail=1; }
 echo "--- 0. escenario ---"
 limpiar_db
 
-M --force >/dev/null 2>&1 <<'SQL'
-SET @emp = (SELECT ID_EMPLEADO FROM EMPLEADOS ORDER BY ID_EMPLEADO LIMIT 1);
+# El barrido solo puede cancelar borradores del empleado que inicia sesión.
+usuario_hex=$(printf '%s' "$BALBU_USER" | od -An -v -tx1 | tr -d ' \n')
+empleado_id=$(N "SELECT ID_EMPLEADO FROM USUARIOS WHERE USUARIO=CONVERT(X'$usuario_hex' USING utf8mb4) AND ESTADO='ACTIVO';")
+if ! [[ "$empleado_id" =~ ^[0-9]+$ ]]; then
+    echo "FALLO: se necesita un usuario activo con empleado para el barrido." >&2
+    exit 1
+fi
+M --force >/dev/null 2>&1 <<SQL
+SET @emp = $empleado_id;
 SET @cli = (SELECT ID_CLIENTE FROM CLIENTES ORDER BY ID_CLIENTE LIMIT 1);
 SET @mar = (SELECT ID_MARCA FROM MARCAS ORDER BY ID_MARCA LIMIT 1);
 SET @cat = (SELECT ID_CATEGORIA FROM CATEGORIAS ORDER BY ID_CATEGORIA LIMIT 1);

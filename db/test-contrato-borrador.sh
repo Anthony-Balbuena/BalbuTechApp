@@ -26,6 +26,7 @@ LIMITE="${LIMITE:-8}"          # segundos antes de declarar "colgado"
 fail=0
 
 HOST="${DB_HOST:-127.0.0.1}"
+PORT="${DB_PORT:-3306}"
 # (19/11/2026) SQL directo (INSERT/DELETE): root, no `balbu_app`; se lee
 # DB_ROOT_PASSWORD del .env y se ignora DB_USER=balbu_app a proposito.
 USER="${DB_ROOT_USER:-root}"
@@ -56,7 +57,7 @@ fi
 # 2>/dev/null, dejaban filas 302998878xx y la corrida siguiente abortaba con
 # "BASE SUCIA". Se sondea el permiso con un DELETE que no toca ninguna fila
 # (sin privilegio igual falla) y se dice como resolverlo.
-if ! mariadb -h "$HOST" -u "$USER" -p"$PASS" "$DB" \
+if ! mariadb -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" \
        -e "DELETE FROM CONTRATOS WHERE 1 = 0" >/dev/null 2>&1; then
   echo "FALTA privilegio de escritura sobre $DB para '$USER'." >&2
   echo "Este test hace SQL directo: necesita root (DB_ROOT_PASSWORD en el .env)." >&2
@@ -65,7 +66,7 @@ fi
 
 TMP="$(mktemp -d /tmp/opencode/contrato-borrador.XXXXXX)"
 limpiar_marcador() {
-  mariadb -h "$HOST" -u "$USER" -p"$PASS" "$DB" -e \
+  mariadb -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" -e \
     "DELETE FROM CONTRATOS WHERE CEDULA LIKE '302998878%';
      DELETE FROM EMPLEADOS WHERE CEDULA LIKE '302998878%';" 2>/dev/null
 }
@@ -130,7 +131,7 @@ saneado() {   # $1 = nombre, $2 = rc, $3 = salida
   return 0
 }
 
-if [ "$(mariadb -N -h "$HOST" -u "$USER" -p"$PASS" "$DB" \
+if [ "$(mariadb -N -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" \
       -e "SELECT (SELECT COUNT(*) FROM EMPLEADOS WHERE CEDULA LIKE '302998878%')
          + (SELECT COUNT(*) FROM CONTRATOS WHERE CEDULA LIKE '302998878%');" 2>/dev/null)" != "0" ]; then
   echo "BASE SUCIA: hay filas 302998878xx antes del test. Limpialas y volve a correr."
@@ -348,7 +349,7 @@ if entroAlMenu "$out" && [ "$rc" != "124" ]; then
   grep -qF "Borrador marcado" "$out" || problemas="${problemas:+$problemas; }no marco el borrador"
   [ -f "$dir/contratos/T7.borrador" ] && problemas="${problemas:+$problemas; }siguio el .borrador"
   [ -f "$dir/contratos/T7.subido" ] || problemas="${problemas:+$problemas; }no quedo el .subido"
-  filas="$(mariadb -N -h "$HOST" -u "$USER" -p"$PASS" "$DB" -e \
+  filas="$(mariadb -N -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" -e \
     "SELECT COUNT(*) FROM CONTRATOS WHERE CEDULA='30299887802' AND ID_EMPLEADO IS NULL AND ESTADO='ACTIVO';" 2>/dev/null)"
   [ "$filas" = "1" ] || problemas="${problemas:+$problemas; }en la BD hay $filas filas (se esperaba 1)"
   if [ -z "$problemas" ]; then
@@ -384,10 +385,10 @@ echo "--- 9. alta precargada desde un contrato huerfano ---"
 dir="$(preparar caso9)"
 # Se limpia lo del caso 7 para que quede UN solo contrato pendiente y el "1"
 # del menu sea inequivoco.
-mariadb -h "$HOST" -u "$USER" -p"$PASS" "$DB" -e "
+mariadb -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" -e "
   DELETE FROM CONTRATOS WHERE CEDULA='30299887802';
   DELETE FROM EMPLEADOS WHERE CEDULA='30299887802';" 2>/dev/null
-mariadb -h "$HOST" -u "$USER" -p"$PASS" "$DB" -e "
+mariadb -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" -e "
   INSERT INTO CONTRATOS (TIPO, FECHA_INICIO, FECHA_FIN, SALARIO, NOMBRE, CEDULA,
                          CARGO, TELEFONO, EMAIL, FECHA_INGRESO, RUTA_DOCUMENTO)
   VALUES ('FIJO', '2026-11-01', NULL, 10000.00, 'Prueba Prefill', '30299887803',
@@ -402,7 +403,7 @@ if entroAlMenu "$out" && [ "$rc" != "124" ]; then
   grep -qF "Contratos firmados sin empleado" "$out" || problemas="no listo los contratos huerfanos"
   grep -qF "Datos cargados del contrato #" "$out" || problemas="${problemas:+$problemas; }no precargo el contrato elegido"
   grep -qF "EXITO" "$out" || problemas="${problemas:+$problemas; }no dio de alta al empleado"
-  estado="$(mariadb -N -h "$HOST" -u "$USER" -p"$PASS" "$DB" -e "
+  estado="$(mariadb -N -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" -e "
     SELECT IF((SELECT COUNT(*) FROM EMPLEADOS WHERE CEDULA='30299887803') = 1
       AND (SELECT ID_EMPLEADO FROM CONTRATOS WHERE CEDULA='30299887803')
         = (SELECT ID_EMPLEADO FROM EMPLEADOS WHERE CEDULA='30299887803')
@@ -441,7 +442,7 @@ rc="$(correr "$dir" "$entrada" "$out")"
 if entroAlMenu "$out" && [ "$rc" != "124" ]; then
   problemas=""
   grep -qF "EXITO: CONTRATO" "$out" || problemas="no registro el contrato"
-  monto="$(mariadb -N -h "$HOST" -u "$USER" -p"$PASS" "$DB" -e \
+  monto="$(mariadb -N -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" -e \
     "SELECT SALARIO FROM CONTRATOS WHERE CEDULA='30299887804';" 2>/dev/null)"
   [ "$monto" = "18000.00" ] || problemas="${problemas:+$problemas; }guardo '$monto' (se esperaba 18000.00)"
   [ -f "$dir/contratos/T10.subido" ] || problemas="${problemas:+$problemas; }no marco el borrador"
@@ -507,7 +508,7 @@ if saneado "escaneo inexistente" "$rc" "$out"; then
   problemas=""
   grep -qF "No existe ese archivo" "$out" || problemas="no aviso de la ruta inexistente"
   grep -qF "Operación cancelada" "$out" || problemas="${problemas:+$problemas; }no corto con EOF"
-  filas="$(mariadb -N -h "$HOST" -u "$USER" -p"$PASS" "$DB" -e \
+  filas="$(mariadb -N -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" -e \
     "SELECT COUNT(*) FROM CONTRATOS WHERE CEDULA='30299887807';" 2>/dev/null)"
   [ "$filas" = "0" ] || problemas="${problemas:+$problemas; }registro $filas contrato(s)"
   [ -f "$dir/contratos/T12.borrador" ] || problemas="${problemas:+$problemas; }el borrador desaparecio"
@@ -523,7 +524,7 @@ fi
 # ---------------------------------------------------------------------------
 echo "--- 13. ver contratos por cedula (opcion 9) ---"
 dir="$(preparar caso13)"
-mariadb -h "$HOST" -u "$USER" -p"$PASS" "$DB" -e "
+mariadb -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" -e "
   DELETE FROM CONTRATOS WHERE CEDULA='30299887808';
   DELETE FROM EMPLEADOS WHERE CEDULA='30299887808';
   INSERT INTO CONTRATOS (TIPO, FECHA_INICIO, FECHA_FIN, SALARIO, NOMBRE, CEDULA,
@@ -555,7 +556,7 @@ rc="$(correr "$dir" '\n4\n10\n30299887808\nS\n13\n0\n' "$out")"
 if entroAlMenu "$out" && [ "$rc" != "124" ]; then
   problemas=""
   grep -qF "EXITO: CONTRATO" "$out" || problemas="no finalizo el contrato"
-  estado="$(mariadb -N -h "$HOST" -u "$USER" -p"$PASS" "$DB" -e \
+  estado="$(mariadb -N -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" -e \
     "SELECT CONCAT(ESTADO, '|', FECHA_FIN) FROM CONTRATOS WHERE CEDULA='30299887808';")"
   case "$estado" in
     FINALIZADO\|*) : ;;

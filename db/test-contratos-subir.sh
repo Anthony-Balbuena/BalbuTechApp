@@ -10,6 +10,7 @@
 set -u
 
 HOST="${DB_HOST:-127.0.0.1}"
+PORT="${DB_PORT:-3306}"
 # (19/11/2026) SQL directo (INSERT/DELETE): necesita root, no `balbu_app`.
 # Se lee DB_ROOT_PASSWORD del .env y se ignora DB_USER=balbu_app a proposito.
 USER="${DB_ROOT_USER:-root}"
@@ -48,7 +49,7 @@ fail=0
 
 # --- Baseline: ninguna cedula marcador puede existir antes de correr ---
 # Si esta sucia, se aborta: seguir daria errores en cascada imposibles de leer.
-base=$(mariadb -N -h "$HOST" -u "$USER" -p"$PASS" "$DB" \
+base=$(mariadb -N -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" \
   -e "SELECT (SELECT COUNT(*) FROM EMPLEADOS WHERE CEDULA LIKE '302998877%')
      + (SELECT COUNT(*) FROM CONTRATOS WHERE CEDULA LIKE '302998877%');" 2>/dev/null)
 if [ "${base:-0}" != "0" ]; then
@@ -58,7 +59,7 @@ if [ "${base:-0}" != "0" ]; then
 fi
 
 # --- Ejecucion ---
-OUT=$(mariadb --force -h "$HOST" -u "$USER" -p"$PASS" "$DB" 2>&1 <<'EOF'
+OUT=$(mariadb --force -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" 2>&1 <<'EOF'
 START TRANSACTION;
 
 -- Existe: Pedro (registrado a mano en el modulo de empleados)
@@ -191,7 +192,7 @@ while IFS= read -r line; do
 done < <(echo "$OUT" | grep "^ERROR")
 
 # 7. Residuos: tras ROLLBACK no queda rastro de las cedulas marcador
-post=$(mariadb -N -h "$HOST" -u "$USER" -p"$PASS" "$DB" \
+post=$(mariadb -N -h "$HOST" -P "$PORT" -u "$USER" -p"$PASS" "$DB" \
   -e "SELECT (SELECT COUNT(*) FROM EMPLEADOS WHERE CEDULA LIKE '302998877%')
      + (SELECT COUNT(*) FROM CONTRATOS WHERE CEDULA LIKE '302998877%');" 2>/dev/null)
 if [ "${post:-x}" != "0" ]; then

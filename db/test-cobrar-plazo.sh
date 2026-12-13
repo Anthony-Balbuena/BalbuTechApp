@@ -31,7 +31,7 @@ DB_PORT="${DB_PORT:-3306}"
 DB_NAME="${DB_NAME:-BALBU_TECH_TEST}"
 DB_USER="${DB_ADMIN_USER:-balbu_admin}"
 DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD (revisar .env)}"
-BALBU_USER="${BALBU_USER:-admin}"
+export BALBU_USER="${BALBU_USER:-admin}"
 BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS}"
 HORAS="${HORAS:-48}"
 
@@ -105,8 +105,17 @@ if ! [[ "$base" =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
-M --force >/dev/null 2>&1 <<'SQL'
-SET @emp = (SELECT ID_EMPLEADO FROM EMPLEADOS ORDER BY ID_EMPLEADO LIMIT 1);
+# El barrido solo puede cancelar borradores propios. No asumir que el usuario es el primero.
+usuario_hex=$(printf '%s' "$BALBU_USER" | od -An -v -tx1 | tr -d ' \n')
+actor=$(N "SELECT ID_USUARIO, ID_EMPLEADO FROM USUARIOS WHERE USUARIO=CONVERT(X'$usuario_hex' USING utf8mb4) AND ESTADO='ACTIVO';")
+if ! [[ "$actor" =~ ^([0-9]+)$'\t'([0-9]+)$ ]]; then
+    echo "FALLO: se necesita un usuario activo con empleado para el barrido." >&2
+    exit 1
+fi
+usuario_id=${BASH_REMATCH[1]}
+empleado_id=${BASH_REMATCH[2]}
+M --force >/dev/null 2>&1 <<SQL
+SET @emp = $empleado_id;
 SET @cli = (SELECT ID_CLIENTE FROM CLIENTES ORDER BY ID_CLIENTE LIMIT 1);
 SET @mar = (SELECT ID_MARCA FROM MARCAS ORDER BY ID_MARCA LIMIT 1);
 SET @cat = (SELECT ID_CATEGORIA FROM CATEGORIAS ORDER BY ID_CATEGORIA LIMIT 1);
@@ -186,7 +195,7 @@ else
 fi
 
 # El SP, no solo la vista: la pantalla lee HORAS_ABIERTA de aca.
-cols_sp="$(N "SET @ID_USUARIO_ACTUAL=1; CALL SP_VENTAS_PENDIENTES_PAGINADO(1, 10);" \
+cols_sp="$(N "SET @ID_USUARIO_ACTUAL=$usuario_id; CALL SP_VENTAS_PENDIENTES_PAGINADO(1, 10);" \
     | sed -n '1p' | awk -F'\t' '{print NF}')"
 if [ "$cols_sp" = "8" ]; then
     ok "SP_VENTAS_PENDIENTES_PAGINADO devuelve 8 columnas (con FECHA y HORAS_ABIERTA)"
@@ -195,7 +204,7 @@ else
 fi
 
 # Y el SP tiene que traer la vencida, no solo la vista.
-en_sp="$(N "SET @ID_USUARIO_ACTUAL=1; CALL SP_VENTAS_PENDIENTES_PAGINADO(1, 10);" \
+en_sp="$(N "SET @ID_USUARIO_ACTUAL=$usuario_id; CALL SP_VENTAS_PENDIENTES_PAGINADO(1, 10);" \
     | awk -F'\t' -v id="$venc" '$1 == id {print $8}')"
 if [ "$en_sp" = "$horas_venc" ]; then
     ok "el SP trae la vencida con su antiguedad ($en_sp h)"
@@ -204,8 +213,8 @@ else
 fi
 
 echo "--- 2. SP_VENTAS_BORRADOR_VIEJO ---"
-b48="$(N "SET @ID_USUARIO_ACTUAL=1; CALL SP_VENTAS_BORRADOR_VIEJO($HORAS);" | awk 'NF{print $1}' | tr '\n' ' ')"
-b_null="$(N "SET @ID_USUARIO_ACTUAL=1; CALL SP_VENTAS_BORRADOR_VIEJO(NULL);" | awk 'NF{print $1}' | tr '\n' ' ')"
+b48="$(N "SET @ID_USUARIO_ACTUAL=$usuario_id; CALL SP_VENTAS_BORRADOR_VIEJO($HORAS);" | awk 'NF{print $1}' | tr '\n' ' ')"
+b_null="$(N "SET @ID_USUARIO_ACTUAL=$usuario_id; CALL SP_VENTAS_BORRADOR_VIEJO(NULL);" | awk 'NF{print $1}' | tr '\n' ' ')"
 
 if printf '%s' "$b48" | grep -qw "$vacia"; then
     ok "el borrador vacio y viejo aparece (#$vacia)"

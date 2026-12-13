@@ -259,6 +259,8 @@ SELECT 'MARK_INCLUIR';
 CALL SP_CONSULTAR_PRODUCTOS_FILTRADO('ZZ REP', 'INCLUIR');
 SELECT 'MARK_CONTAR';
 CALL SP_CONTAR_PRODUCTOS_FILTRADOS('ZZ REP', 'EXCLUIR');
+SELECT 'MARK_ID_TECNICO';
+SELECT @empTec;
 SELECT 'MARK_TECNICOS';
 CALL SP_TECNICOS_DISPONIBLES();
 SELECT 'MARK_REPORTE';
@@ -279,6 +281,7 @@ b_exc=$(bloque EXCLUIR)
 b_sol=$(bloque SOLO)
 b_inc=$(bloque INCLUIR)
 b_cnt=$(bloque CONTAR)
+id_tec=$(bloque ID_TECNICO)
 b_tec=$(bloque TECNICOS)
 b_rep=$(bloque REPORTE)
 
@@ -291,7 +294,11 @@ if printf '%s' "$b_inc" | grep -q 'ZZREP-FILTRO' && printf '%s' "$b_inc" | grep 
 r_cnt=FAIL
 if [ "$(printf '%s' "$b_cnt" | tr -d '[:space:]')" = "1" ]; then r_cnt=OK; fi
 r_tec=FAIL
-if [ "$(printf '%s\n' "$b_tec" | grep -c .)" = "1" ]; then r_tec=OK; fi
+# Puede haber otros técnicos activos. El creado por la prueba debe aparecer una sola vez.
+if [[ "$id_tec" =~ ^[0-9]+$ ]] && printf '%s\n' "$b_tec" | awk -F '\t' -v id="$id_tec" '
+    $1 == id { encontrados++; valido = ($2 == "ZZ REP TECNICO" && $4 == "0") }
+    END { exit !(encontrados == 1 && valido) }
+'; then r_tec=OK; fi
 # (15/11/2026) La fila del reporte: TRANSACCIONES SUBTOTAL ITBIS BRUTO REPUESTO REVENTA.
 # Lo que importa ademas de 15/10 es el SUBTOTAL: tiene que dar 25.00 y no 50.00.
 # Si el destino se hubiera joineado al nivel principal, SUM(C.TOTAL) se habria
