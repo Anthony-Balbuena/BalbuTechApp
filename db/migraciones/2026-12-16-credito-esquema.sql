@@ -1,0 +1,402 @@
+-- ============================================================
+-- 2026-12-16 - CREDITO: esquema de ventas fiadas, cuotas y abonos (C2-B)
+-- ============================================================
+-- Crea en una base que ya existe lo mismo que modulos/45- CREDITO.sql:
+-- POLITICAS_CREDITO, PROMOCIONES_CREDITO, TASAS_CREDITO, FINANCIAMIENTOS,
+-- CUOTAS y APLICACIONES_PAGO, sus triggers, la politica base y los permisos
+-- CREDITO_* con su matriz de roles. Solo AGREGA: no modifica ni borra nada
+-- existente. La tabla de tasas queda vacia (nada es financiable hasta cargarla).
+--
+-- Este archivo NO lo ejecuta db/import.sh (solo globbea modulos/*.sql).
+-- Se aplica a mano, CON RESPALDO PREVIO:
+--
+--   mariadb -h 127.0.0.1 -u balbu_admin -p --database=BALBU_TECH \
+--     --default-character-set=utf8mb4 \
+--     < db/migraciones/2026-12-16-credito-esquema.sql
+--   bash db/verificar-esquema.sh   (la base migrada = import desde cero)
+--
+-- No crea ni recrea rutinas: no hace falta reinyectar guardas ni grants. La
+-- app no usa estas tablas todavia (eso llega en C3).
+--
+-- Es idempotente: tablas con IF NOT EXISTS, triggers con DROP + CREATE, la
+-- politica base solo si no hay ninguna y los permisos solo si faltan.
+-- db/prepare-test-baseline.sh la aplica en cada preparacion de
+-- BALBU_TECH_TEST. Vuelta atras: 2026-12-16-credito-esquema-rollback.sql.
+-- ============================================================
+
+-- ---- Contenido de modulos/45- CREDITO.sql (copia exacta) ----
+-- ============================================================
+-- MODULO 45 - CREDITO (ventas fiadas, cuotas y abonos)
+-- ============================================================
+-- (16/12/2026) Esquema de credito, fase C2 (odd credito-cuotas, S6-S8,
+-- S15-S17). Solo AGREGA: no toca ni reescribe tablas existentes.
+--
+-- Reglas que viven en la base:
+--   - Una sola politica vigente (UQ sobre VIGENTE, que vale 1 o NULL).
+--   - La tasa sale de una matriz por plazo (meses) e inicial (%), de la
+--     politica o de una promocion. Los rangos son [min, max) y un trigger
+--     rechaza solapes dentro de la misma tabla: no hay tasa ambigua.
+--   - Una venta tiene a lo sumo un contrato; capital = precio - inicial.
+--   - El SALDO NO SE GUARDA: es cuotas - aplicaciones de pagos. Asi no hay
+--     dos fuentes que se desincronicen.
+--   - APLICACIONES_PAGO -> PAGOS es RESTRICT: SP_ANULAR_PAGO borra el pago,
+--     y un abono aplicado a cuotas no puede desaparecer asi. El reverso
+--     auditado llega en C4.
+--
+-- Montos DECIMAL(12,2) (centavos exactos en C++: dinero.h); tasas
+-- DECIMAL(9,6) nominales anuales; porcentajes DECIMAL(5,2), que son los
+-- puntos basicos de calculadora_credito.h.
+--
+-- Todo es idempotente (IF NOT EXISTS / DROP TRIGGER IF EXISTS / altas
+-- condicionadas): db/migraciones/2026-12-16-credito-esquema.sql es este mismo
+-- contenido para bases que ya existen.
+-- ============================================================
+
+/*
+TABLA POLITICAS_CREDITO
+Condiciones generales del credito. Versionada: un cambio se carga como fila
+nueva y la anterior queda con VIGENTE = NULL (los contratos guardan el ID de
+la version que aceptaron). VIGENTE solo puede ser 1 o NULL y es UNIQUE, asi
+que la base garantiza una sola vigente.
+*/
+CREATE TABLE IF NOT EXISTS POLITICAS_CREDITO (
+    ID_POLITICA INT NOT NULL AUTO_INCREMENT,
+    NOMBRE VARCHAR(60) NOT NULL,
+    INICIAL_MINIMA_PCT DECIMAL(5, 2) NOT NULL,
+    PLAZO_MAXIMO_MESES INT NOT NULL,
+    LIMITE_CLIENTE DECIMAL(12, 2) NOT NULL,
+    DIAS_GRACIA INT NOT NULL DEFAULT 0,
+    REQUIERE_APROBACION TINYINT(1) NOT NULL DEFAULT 1,
+    BLOQUEAR_SI_VENCIDO TINYINT(1) NOT NULL DEFAULT 1,
+    VIGENTE TINYINT(1) NULL DEFAULT NULL,
+    ID_EMPLEADO_CREA INT NULL,
+    FECHA_CREACION TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ID_POLITICA),
+    CONSTRAINT CK_POLITICA_NOMBRE CHECK (CHAR_LENGTH(TRIM(NOMBRE)) > 0),
+    CONSTRAINT CK_POLITICA_INICIAL CHECK (INICIAL_MINIMA_PCT >= 0 AND INICIAL_MINIMA_PCT <= 100),
+    CONSTRAINT CK_POLITICA_PLAZO CHECK (PLAZO_MAXIMO_MESES BETWEEN 1 AND 600),
+    CONSTRAINT CK_POLITICA_LIMITE CHECK (LIMITE_CLIENTE > 0),
+    CONSTRAINT CK_POLITICA_GRACIA CHECK (DIAS_GRACIA >= 0),
+    CONSTRAINT CK_POLITICA_VIGENTE CHECK (VIGENTE IS NULL OR VIGENTE = 1),
+    CONSTRAINT UQ_POLITICA_VIGENTE UNIQUE (VIGENTE),
+    CONSTRAINT FK_POLITICA_EMPLEADO FOREIGN KEY (ID_EMPLEADO_CREA) REFERENCES EMPLEADOS (ID_EMPLEADO)
+) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+/*
+TABLA PROMOCIONES_CREDITO
+Ofertas con vigencia (ej. "Navidad: 10% de inicial"). Los campos en NULL
+heredan de la politica vigente. Alcance: todo (sin categoria ni producto),
+una categoria o un producto, nunca las dos cosas; si coinciden varias, la
+aplicacion elige la mas especifica (C3). La promocion tiene su propia matriz
+de tasas en TASAS_CREDITO.
+*/
+CREATE TABLE IF NOT EXISTS PROMOCIONES_CREDITO (
+    ID_PROMOCION INT NOT NULL AUTO_INCREMENT,
+    NOMBRE VARCHAR(80) NOT NULL,
+    FECHA_INICIO DATE NOT NULL,
+    FECHA_FIN DATE NOT NULL,
+    INICIAL_MINIMA_PCT DECIMAL(5, 2) NULL,
+    PLAZO_MAXIMO_MESES INT NULL,
+    ID_CATEGORIA INT NULL,
+    ID_PRODUCTO INT NULL,
+    ESTADO ENUM('ACTIVA', 'INACTIVA') NOT NULL DEFAULT 'ACTIVA',
+    ID_EMPLEADO_CREA INT NULL,
+    FECHA_CREACION TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ID_PROMOCION),
+    CONSTRAINT CK_PROMOCION_NOMBRE CHECK (CHAR_LENGTH(TRIM(NOMBRE)) > 0),
+    CONSTRAINT CK_PROMOCION_FECHAS CHECK (FECHA_FIN >= FECHA_INICIO),
+    CONSTRAINT CK_PROMOCION_INICIAL CHECK (INICIAL_MINIMA_PCT IS NULL OR (INICIAL_MINIMA_PCT >= 0 AND INICIAL_MINIMA_PCT <= 100)),
+    CONSTRAINT CK_PROMOCION_PLAZO CHECK (PLAZO_MAXIMO_MESES IS NULL OR PLAZO_MAXIMO_MESES BETWEEN 1 AND 600),
+    CONSTRAINT CK_PROMOCION_ALCANCE CHECK (ID_CATEGORIA IS NULL OR ID_PRODUCTO IS NULL),
+    CONSTRAINT FK_PROMOCION_CATEGORIA FOREIGN KEY (ID_CATEGORIA) REFERENCES CATEGORIAS (ID_CATEGORIA),
+    CONSTRAINT FK_PROMOCION_PRODUCTO FOREIGN KEY (ID_PRODUCTO) REFERENCES PRODUCTOS (ID_PRODUCTO),
+    CONSTRAINT FK_PROMOCION_EMPLEADO FOREIGN KEY (ID_EMPLEADO_CREA) REFERENCES EMPLEADOS (ID_EMPLEADO),
+    -- Busca las promociones vigentes en una fecha.
+    INDEX IX_PROMOCION_VIGENCIA (ESTADO, FECHA_INICIO, FECHA_FIN)
+) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+/*
+TABLA TASAS_CREDITO
+Matriz de tasas: cada fila cubre plazo [PLAZO_MIN, PLAZO_MAX) meses e inicial
+[INICIAL_MIN, INICIAL_MAX) % (MAX en NULL = sin tope). Pertenece a la
+politica o a una promocion (exactamente una). La tasa no depende de la
+frecuencia y no se ajusta a mano (S15). Sin fila coincidente = no financiable.
+*/
+CREATE TABLE IF NOT EXISTS TASAS_CREDITO (
+    ID_TASA INT NOT NULL AUTO_INCREMENT,
+    ID_POLITICA INT NULL,
+    ID_PROMOCION INT NULL,
+    PLAZO_MIN_MESES INT NOT NULL,
+    PLAZO_MAX_MESES INT NULL,
+    INICIAL_MIN_PCT DECIMAL(5, 2) NOT NULL,
+    INICIAL_MAX_PCT DECIMAL(5, 2) NULL,
+    TASA_ANUAL DECIMAL(9, 6) NOT NULL,
+    PRIMARY KEY (ID_TASA),
+    CONSTRAINT CK_TASA_DUENO CHECK ((ID_POLITICA IS NULL) <> (ID_PROMOCION IS NULL)),
+    CONSTRAINT CK_TASA_PLAZO CHECK (PLAZO_MIN_MESES >= 1 AND (PLAZO_MAX_MESES IS NULL OR PLAZO_MAX_MESES > PLAZO_MIN_MESES)),
+    CONSTRAINT CK_TASA_INICIAL CHECK (INICIAL_MIN_PCT >= 0 AND INICIAL_MIN_PCT <= 100
+        AND (INICIAL_MAX_PCT IS NULL OR (INICIAL_MAX_PCT > INICIAL_MIN_PCT AND INICIAL_MAX_PCT <= 100))),
+    CONSTRAINT CK_TASA_VALOR CHECK (TASA_ANUAL >= 0 AND TASA_ANUAL <= 1000),
+    CONSTRAINT FK_TASA_POLITICA FOREIGN KEY (ID_POLITICA) REFERENCES POLITICAS_CREDITO (ID_POLITICA),
+    CONSTRAINT FK_TASA_PROMOCION FOREIGN KEY (ID_PROMOCION) REFERENCES PROMOCIONES_CREDITO (ID_PROMOCION)
+) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+/*
+TABLA FINANCIAMIENTOS
+El contrato de una venta fiada. CONDICIONES guarda la copia (JSON) de la
+politica, la promocion y la fila de tasa que el cliente acepto: cambiar la
+politica despues no cambia este contrato. Estados (S10): PENDIENTE de
+aprobacion, APROBADO/RECHAZADO, ACTIVO mientras se cobra, LIQUIDADO al
+cerrar el saldo, CANCELADO.
+*/
+CREATE TABLE IF NOT EXISTS FINANCIAMIENTOS (
+    ID_FINANCIAMIENTO INT NOT NULL AUTO_INCREMENT,
+    ID_VENTA INT NOT NULL,
+    ID_CLIENTE INT NOT NULL,
+    ID_POLITICA INT NOT NULL,
+    ID_PROMOCION INT NULL,
+    ID_TASA INT NOT NULL,
+    PRECIO_TOTAL DECIMAL(12, 2) NOT NULL,
+    INICIAL DECIMAL(12, 2) NOT NULL,
+    CAPITAL DECIMAL(12, 2) NOT NULL,
+    TASA_ANUAL DECIMAL(9, 6) NOT NULL,
+    FRECUENCIA ENUM('MENSUAL', 'QUINCENAL') NOT NULL,
+    PLAZO_MESES INT NOT NULL,
+    FECHA_INICIO DATE NOT NULL,
+    ESTADO ENUM('PENDIENTE', 'APROBADO', 'RECHAZADO', 'ACTIVO', 'LIQUIDADO', 'CANCELADO') NOT NULL DEFAULT 'PENDIENTE',
+    CONDICIONES LONGTEXT NOT NULL,
+    ID_EMPLEADO_CREA INT NOT NULL,
+    ID_EMPLEADO_APRUEBA INT NULL,
+    FECHA_CREACION TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FECHA_APROBACION DATETIME NULL,
+    PRIMARY KEY (ID_FINANCIAMIENTO),
+    CONSTRAINT UQ_FINANCIAMIENTO_VENTA UNIQUE (ID_VENTA),
+    CONSTRAINT CK_FINANCIAMIENTO_MONTOS CHECK (PRECIO_TOTAL > 0 AND INICIAL >= 0 AND CAPITAL > 0),
+    CONSTRAINT CK_FINANCIAMIENTO_CAPITAL CHECK (CAPITAL = PRECIO_TOTAL - INICIAL),
+    CONSTRAINT CK_FINANCIAMIENTO_TASA CHECK (TASA_ANUAL >= 0 AND TASA_ANUAL <= 1000),
+    CONSTRAINT CK_FINANCIAMIENTO_PLAZO CHECK (PLAZO_MESES BETWEEN 1 AND 600),
+    CONSTRAINT CK_FINANCIAMIENTO_CONDICIONES CHECK (JSON_VALID(CONDICIONES)),
+    CONSTRAINT FK_FINANCIAMIENTO_VENTA FOREIGN KEY (ID_VENTA) REFERENCES VENTAS (ID_VENTA),
+    CONSTRAINT FK_FINANCIAMIENTO_CLIENTE FOREIGN KEY (ID_CLIENTE) REFERENCES CLIENTES (ID_CLIENTE),
+    CONSTRAINT FK_FINANCIAMIENTO_POLITICA FOREIGN KEY (ID_POLITICA) REFERENCES POLITICAS_CREDITO (ID_POLITICA),
+    CONSTRAINT FK_FINANCIAMIENTO_PROMOCION FOREIGN KEY (ID_PROMOCION) REFERENCES PROMOCIONES_CREDITO (ID_PROMOCION),
+    CONSTRAINT FK_FINANCIAMIENTO_TASA FOREIGN KEY (ID_TASA) REFERENCES TASAS_CREDITO (ID_TASA),
+    CONSTRAINT FK_FINANCIAMIENTO_CREA FOREIGN KEY (ID_EMPLEADO_CREA) REFERENCES EMPLEADOS (ID_EMPLEADO),
+    CONSTRAINT FK_FINANCIAMIENTO_APRUEBA FOREIGN KEY (ID_EMPLEADO_APRUEBA) REFERENCES EMPLEADOS (ID_EMPLEADO),
+    -- Cartera de un cliente y contratos por estado (cobranza, bloqueo por vencidas).
+    INDEX IX_FINANCIAMIENTO_CLIENTE (ID_CLIENTE, ESTADO),
+    INDEX IX_FINANCIAMIENTO_ESTADO (ESTADO)
+) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+/*
+TABLA CUOTAS
+Calendario del contrato, tal como lo calcula calculadora_credito.cpp. "Vencida"
+no es un estado guardado: se calcula con VENCIMIENTO y la fecha del dia.
+*/
+CREATE TABLE IF NOT EXISTS CUOTAS (
+    ID_CUOTA INT NOT NULL AUTO_INCREMENT,
+    ID_FINANCIAMIENTO INT NOT NULL,
+    NUMERO INT NOT NULL,
+    VENCIMIENTO DATE NOT NULL,
+    CAPITAL DECIMAL(12, 2) NOT NULL,
+    INTERES DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    ESTADO ENUM('PENDIENTE', 'PARCIAL', 'PAGADA') NOT NULL DEFAULT 'PENDIENTE',
+    PRIMARY KEY (ID_CUOTA),
+    CONSTRAINT UQ_CUOTA_NUMERO UNIQUE (ID_FINANCIAMIENTO, NUMERO),
+    CONSTRAINT CK_CUOTA_NUMERO CHECK (NUMERO >= 1),
+    CONSTRAINT CK_CUOTA_MONTOS CHECK (CAPITAL > 0 AND INTERES >= 0),
+    CONSTRAINT FK_CUOTA_FINANCIAMIENTO FOREIGN KEY (ID_FINANCIAMIENTO) REFERENCES FINANCIAMIENTOS (ID_FINANCIAMIENTO),
+    -- Cobranza: cuotas abiertas por vencimiento.
+    INDEX IX_CUOTA_ESTADO_VENCIMIENTO (ESTADO, VENCIMIENTO)
+) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+/*
+TABLA APLICACIONES_PAGO
+Que parte de cada pago (PAGOS) fue a cada cuota, separando capital e interes.
+Un pago puede repartirse en varias cuotas y una cuota recibir varios pagos.
+*/
+CREATE TABLE IF NOT EXISTS APLICACIONES_PAGO (
+    ID_APLICACION INT NOT NULL AUTO_INCREMENT,
+    ID_PAGO INT NOT NULL,
+    ID_CUOTA INT NOT NULL,
+    CAPITAL_APLICADO DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    INTERES_APLICADO DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    FECHA TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (ID_APLICACION),
+    CONSTRAINT UQ_APLICACION_PAGO_CUOTA UNIQUE (ID_PAGO, ID_CUOTA),
+    CONSTRAINT CK_APLICACION_NO_NEGATIVA CHECK (CAPITAL_APLICADO >= 0 AND INTERES_APLICADO >= 0),
+    CONSTRAINT CK_APLICACION_MONTO CHECK (CAPITAL_APLICADO + INTERES_APLICADO > 0),
+    CONSTRAINT FK_APLICACION_PAGO FOREIGN KEY (ID_PAGO) REFERENCES PAGOS (ID_PAGO) ON DELETE RESTRICT,
+    CONSTRAINT FK_APLICACION_CUOTA FOREIGN KEY (ID_CUOTA) REFERENCES CUOTAS (ID_CUOTA),
+    INDEX IX_APLICACION_CUOTA (ID_CUOTA)
+) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DELIMITER //
+
+/*
+TR_TASA_SIN_SOLAPE_INS / TR_TASA_SIN_SOLAPE_UPD
+Rechazan una fila cuyo rectangulo plazo x inicial se cruza con otra de la
+MISMA tabla (misma politica o misma promocion). Dos rangos [a,b) y [c,d) se
+cruzan si a < d y c < b (NULL = sin tope). Antes de comparar bloquean la fila
+duena (politica o promocion) para que dos altas simultaneas no pasen las dos.
+*/
+DROP TRIGGER IF EXISTS TR_TASA_SIN_SOLAPE_INS //
+CREATE TRIGGER TR_TASA_SIN_SOLAPE_INS
+BEFORE INSERT ON TASAS_CREDITO
+FOR EACH ROW
+BEGIN
+    DECLARE v_lock INT;
+    IF NEW.ID_POLITICA IS NOT NULL THEN
+        SELECT ID_POLITICA INTO v_lock FROM POLITICAS_CREDITO
+         WHERE ID_POLITICA = NEW.ID_POLITICA FOR UPDATE;
+    ELSEIF NEW.ID_PROMOCION IS NOT NULL THEN
+        SELECT ID_PROMOCION INTO v_lock FROM PROMOCIONES_CREDITO
+         WHERE ID_PROMOCION = NEW.ID_PROMOCION FOR UPDATE;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM TASAS_CREDITO T
+         WHERE T.ID_POLITICA <=> NEW.ID_POLITICA
+           AND T.ID_PROMOCION <=> NEW.ID_PROMOCION
+           AND NEW.PLAZO_MIN_MESES < COALESCE(T.PLAZO_MAX_MESES, 2147483647)
+           AND T.PLAZO_MIN_MESES < COALESCE(NEW.PLAZO_MAX_MESES, 2147483647)
+           AND NEW.INICIAL_MIN_PCT < COALESCE(T.INICIAL_MAX_PCT, 1000)
+           AND T.INICIAL_MIN_PCT < COALESCE(NEW.INICIAL_MAX_PCT, 1000)
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: EL RANGO DE PLAZO E INICIAL SE SOLAPA CON OTRA FILA DE LA MISMA TABLA DE TASAS.';
+    END IF;
+END //
+
+DROP TRIGGER IF EXISTS TR_TASA_SIN_SOLAPE_UPD //
+CREATE TRIGGER TR_TASA_SIN_SOLAPE_UPD
+BEFORE UPDATE ON TASAS_CREDITO
+FOR EACH ROW
+BEGIN
+    DECLARE v_lock INT;
+    IF NEW.ID_POLITICA IS NOT NULL THEN
+        SELECT ID_POLITICA INTO v_lock FROM POLITICAS_CREDITO
+         WHERE ID_POLITICA = NEW.ID_POLITICA FOR UPDATE;
+    ELSEIF NEW.ID_PROMOCION IS NOT NULL THEN
+        SELECT ID_PROMOCION INTO v_lock FROM PROMOCIONES_CREDITO
+         WHERE ID_PROMOCION = NEW.ID_PROMOCION FOR UPDATE;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM TASAS_CREDITO T
+         WHERE T.ID_TASA <> NEW.ID_TASA
+           AND T.ID_POLITICA <=> NEW.ID_POLITICA
+           AND T.ID_PROMOCION <=> NEW.ID_PROMOCION
+           AND NEW.PLAZO_MIN_MESES < COALESCE(T.PLAZO_MAX_MESES, 2147483647)
+           AND T.PLAZO_MIN_MESES < COALESCE(NEW.PLAZO_MAX_MESES, 2147483647)
+           AND NEW.INICIAL_MIN_PCT < COALESCE(T.INICIAL_MAX_PCT, 1000)
+           AND T.INICIAL_MIN_PCT < COALESCE(NEW.INICIAL_MAX_PCT, 1000)
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: EL RANGO DE PLAZO E INICIAL SE SOLAPA CON OTRA FILA DE LA MISMA TABLA DE TASAS.';
+    END IF;
+END //
+
+/*
+TR_APLICACION_VALIDAR
+Ultima defensa del criterio de aceptacion 3 (dos cajas cobrando a la vez):
+bloquea la cuota y rechaza una aplicacion que
+  - venga de un pago de OTRA venta que la del contrato de la cuota, o
+  - lleve lo aplicado por encima del capital o del interes de la cuota.
+La logica de cobro (C4) ya bloquea en orden; esto impide sobreaplicar aunque
+alguien inserte por otro camino.
+*/
+DROP TRIGGER IF EXISTS TR_APLICACION_VALIDAR //
+CREATE TRIGGER TR_APLICACION_VALIDAR
+BEFORE INSERT ON APLICACIONES_PAGO
+FOR EACH ROW
+BEGIN
+    DECLARE v_venta_cuota INT;
+    DECLARE v_capital DECIMAL(12, 2);
+    DECLARE v_interes DECIMAL(12, 2);
+    DECLARE v_capital_aplicado DECIMAL(12, 2);
+    DECLARE v_interes_aplicado DECIMAL(12, 2);
+
+    SELECT F.ID_VENTA, C.CAPITAL, C.INTERES
+      INTO v_venta_cuota, v_capital, v_interes
+      FROM CUOTAS C
+      JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+     WHERE C.ID_CUOTA = NEW.ID_CUOTA
+       FOR UPDATE;
+
+    IF NOT EXISTS (SELECT 1 FROM PAGOS WHERE ID_PAGO = NEW.ID_PAGO AND ID_VENTA = v_venta_cuota) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: EL PAGO NO CORRESPONDE A LA VENTA DE ESTA CUOTA.';
+    END IF;
+
+    SELECT COALESCE(SUM(CAPITAL_APLICADO), 0), COALESCE(SUM(INTERES_APLICADO), 0)
+      INTO v_capital_aplicado, v_interes_aplicado
+      FROM APLICACIONES_PAGO
+     WHERE ID_CUOTA = NEW.ID_CUOTA;
+
+    IF v_capital_aplicado + NEW.CAPITAL_APLICADO > v_capital
+       OR v_interes_aplicado + NEW.INTERES_APLICADO > v_interes THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: LA APLICACION SUPERA LO QUE DEBE LA CUOTA.';
+    END IF;
+END //
+
+DELIMITER ;
+
+-- ------------------------------------------------------------
+-- Datos iniciales
+-- ------------------------------------------------------------
+
+-- Politica base (S6): solo si todavia no hay ninguna politica. La tabla de
+-- tasas queda vacia: hasta cargarla, nada es financiable (S15).
+INSERT INTO POLITICAS_CREDITO
+    (NOMBRE, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE,
+     DIAS_GRACIA, REQUIERE_APROBACION, BLOQUEAR_SI_VENCIDO, VIGENTE)
+SELECT 'POLITICA BASE', 20.00, 12, 100000.00, 5, 1, 1, 1
+FROM DUAL
+WHERE NOT EXISTS (SELECT 1 FROM POLITICAS_CREDITO);
+
+-- Permisos (S16). Se asignan a los roles SOLO si el permiso lo crea esta
+-- corrida: reimportar no vuelve a dar un permiso que se quito a mano.
+CREATE TEMPORARY TABLE TMP_CREDITO_PERMISOS (
+    NOMBRE VARCHAR(80) NOT NULL PRIMARY KEY,
+    DESCRIPCION VARCHAR(200) NOT NULL,
+    NUEVO TINYINT(1) NOT NULL DEFAULT 0
+);
+INSERT INTO TMP_CREDITO_PERMISOS (NOMBRE, DESCRIPCION) VALUES
+    ('CREDITO_VENDER', 'Registrar ventas fiadas (cotizar y crear el contrato)'),
+    ('CREDITO_COBRAR', 'Cobrar abonos de ventas fiadas'),
+    ('CREDITO_APROBAR', 'Aprobar o rechazar contratos de credito'),
+    ('CREDITO_REVERSAR', 'Revertir abonos de credito (reverso auditado)'),
+    ('CREDITO_POLITICAS', 'Administrar politica, promociones y tasas de credito'),
+    ('CREDITO_VER', 'Consultar contratos, cuotas y cartera de credito');
+UPDATE TMP_CREDITO_PERMISOS T
+   SET T.NUEVO = NOT EXISTS (SELECT 1 FROM PERMISOS P WHERE P.NOMBRE_PERMISO = T.NOMBRE);
+INSERT INTO PERMISOS (NOMBRE_PERMISO, DESCRIPCION)
+SELECT NOMBRE, DESCRIPCION FROM TMP_CREDITO_PERMISOS WHERE NUEVO = 1;
+
+CREATE TEMPORARY TABLE TMP_CREDITO_MATRIZ (
+    ROL VARCHAR(50) NOT NULL,
+    PERMISO VARCHAR(80) NOT NULL,
+    PRIMARY KEY (ROL, PERMISO)
+);
+INSERT INTO TMP_CREDITO_MATRIZ (ROL, PERMISO) VALUES
+    ('ADMIN', 'CREDITO_VENDER'), ('ADMIN', 'CREDITO_COBRAR'), ('ADMIN', 'CREDITO_APROBAR'),
+    ('ADMIN', 'CREDITO_REVERSAR'), ('ADMIN', 'CREDITO_POLITICAS'), ('ADMIN', 'CREDITO_VER'),
+    ('GERENTE', 'CREDITO_VENDER'), ('GERENTE', 'CREDITO_COBRAR'), ('GERENTE', 'CREDITO_APROBAR'),
+    ('GERENTE', 'CREDITO_REVERSAR'), ('GERENTE', 'CREDITO_POLITICAS'), ('GERENTE', 'CREDITO_VER'),
+    ('SUBGERENTE', 'CREDITO_VENDER'), ('SUBGERENTE', 'CREDITO_COBRAR'),
+    ('SUBGERENTE', 'CREDITO_APROBAR'), ('SUBGERENTE', 'CREDITO_VER'),
+    ('VENDEDOR', 'CREDITO_VENDER'), ('VENDEDOR', 'CREDITO_COBRAR'), ('VENDEDOR', 'CREDITO_VER'),
+    ('CONTABILIDAD', 'CREDITO_VER');
+-- Se une con ROLES para no romper la FK si algun rol no existe en la base.
+INSERT INTO ROL_PERMISO (ROL_NOMBRE, ID_PERMISO)
+SELECT M.ROL, P.ID_PERMISO
+  FROM TMP_CREDITO_MATRIZ M
+  JOIN TMP_CREDITO_PERMISOS T ON T.NOMBRE = M.PERMISO AND T.NUEVO = 1
+  JOIN PERMISOS P ON P.NOMBRE_PERMISO = M.PERMISO
+  JOIN ROLES R ON R.NOMBRE_ROL = M.ROL
+ON DUPLICATE KEY UPDATE ROL_NOMBRE = ROL_NOMBRE;
+
+DROP TEMPORARY TABLE TMP_CREDITO_MATRIZ;
+DROP TEMPORARY TABLE TMP_CREDITO_PERMISOS;
+
+SELECT 'Esquema de credito disponible (6 tablas, 3 triggers, politica base, permisos CREDITO_*).' AS RESULTADO;

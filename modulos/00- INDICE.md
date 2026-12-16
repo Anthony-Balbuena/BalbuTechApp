@@ -184,6 +184,7 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 | [PAGOS](<24- PAGOS.md>) | 2T · 8SP · 6TR · 1V | Cobros, anulación, reporte de ventas y la caja por turno (absorbe el 41). | ✅ |
 | [GARANTIAS](<25- GARANTIAS.md>) | 4T · 13SP · 5TR | Garantía, reclamo, asignación, reparación y el flujo completo (absorbe el 27, el 34, el 35 y el 63; 13 rutinas distintas). | ✅ |
 | [DEVOLUCIONES](<26- DEVOLUCIONES.md>) | 1T · 2SP · 5TR · 2V | Devolución de mercancía del cliente. | ✅ |
+| [CREDITO](<45- CREDITO.md>) | 6T · 3TR | Ventas fiadas: política, promociones, matriz de tasas, contratos, cuotas y aplicación de abonos; permisos `CREDITO_*` (16/12/2026, fase C2). | — |
 | [LECTURAS_VENTAS](<39- LECTURAS_VENTAS.md>) | 30SP · 2V | Las consultas de solo lectura de ventas, compras y caja (absorbe el reporte paginado del 60 y las ganancias del 38). | ✅ |
 
 ### RRHH y personal
