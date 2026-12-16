@@ -70,15 +70,16 @@ espera_error() {
 }
 
 # 1. Tablas y politica base.
-for t in POLITICAS_CREDITO PROMOCIONES_CREDITO TASAS_CREDITO FINANCIAMIENTOS CUOTAS APLICACIONES_PAGO; do
+for t in POLITICAS_CREDITO PROMOCIONES_CREDITO TASAS_CREDITO FINANCIAMIENTOS FINANCIAMIENTO_LINEAS \
+         AUTORIZACIONES_CREDITO CUOTAS APLICACIONES_PAGO; do
     n=$(Q "SELECT COUNT(*) FROM information_schema.TABLES
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$t' AND ENGINE = 'InnoDB';")
     igual "$n" "1" "tabla $t existe (InnoDB)"
 done
 base=$(Q "SELECT CONCAT_WS('|', INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE,
-                          DIAS_GRACIA, REQUIERE_APROBACION, BLOQUEAR_SI_VENCIDO, VIGENTE)
+                          DIAS_GRACIA, REQUIERE_APROBACION, MONTO_APROBACION, BLOQUEAR_SI_VENCIDO, VIGENTE)
             FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")
-igual "$base" "20.00|12|100000.00|5|1|1|1" "S6 politica base vigente con 20%, 12 meses, RD\$100,000, 5 dias"
+igual "$base" "20.00|12|100000.00|5|1|70000.00|1|1" "S6/S18 politica base: 20%, 12 meses, RD\$100,000, 5 dias, aprobacion sobre 70,000"
 igual "$(Q "SELECT COUNT(*) FROM POLITICAS_CREDITO WHERE NOMBRE = 'POLITICA BASE';")" "1" \
     "S6 la politica base se siembra una sola vez"
 ID_POL=$(Q "SELECT ID_POLITICA FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")
@@ -162,6 +163,8 @@ idx() { # tabla indice -> "1" si es UNIQUE con esas columnas
 igual "$(idx FINANCIAMIENTOS UQ_FINANCIAMIENTO_VENTA)" "ID_VENTA" "S17 una venta tiene un solo contrato"
 igual "$(idx CUOTAS UQ_CUOTA_NUMERO)" "ID_FINANCIAMIENTO,NUMERO" "S17 UNIQUE(financiamiento, numero) en CUOTAS"
 igual "$(idx APLICACIONES_PAGO UQ_APLICACION_PAGO_CUOTA)" "ID_PAGO,ID_CUOTA" "S17 un pago se aplica una vez por cuota"
+igual "$(idx FINANCIAMIENTO_LINEAS UQ_FINANCIAMIENTO_LINEA_DETALLE)" "ID_DETALLE_VENTA" "S19 cada linea de venta entra en un solo contrato"
+igual "$(idx AUTORIZACIONES_CREDITO UQ_AUTORIZACION_FINANCIAMIENTO)" "ID_FINANCIAMIENTO" "S18 una autorizacion aprueba un solo contrato"
 ck() { Q "SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
           WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = '$1'
             AND CONSTRAINT_NAME = '$2' AND CONSTRAINT_TYPE = 'CHECK';"; }

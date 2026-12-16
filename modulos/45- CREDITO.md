@@ -1,15 +1,19 @@
 # Módulo 45 — CREDITO
 
 Ventas fiadas: la venta se cobra en una inicial más cuotas quincenales o
-mensuales, con interés opcional. Este módulo es la **fase C2**: el esquema, las
-reglas que viven en la base y los permisos. La app todavía no lo usa; el alta
-de la venta fiada llega en C3 y los abonos en C4.
+mensuales, con interés opcional.
+
+- **Fase C2:** el esquema, las reglas que viven en la base y los permisos.
+- **Fase C3:** cotizar, autorizar y crear la venta fiada (sección "Alta de la venta fiada").
+- **Fase C4:** los abonos (todavía no está).
 
 - **Archivo:** `modulos/45- CREDITO.sql`. Es idempotente: se puede reimportar.
-- **Bases existentes:** `db/migraciones/2026-12-16-credito-esquema.sql` (copia
-  exacta del módulo con encabezado; manual, con respaldo previo). Vuelta atrás:
-  `2026-12-16-credito-esquema-rollback.sql`, que se niega si ya hay datos de
-  crédito.
+- **Bases existentes:** `db/migraciones/2026-12-16-credito-esquema.sql`.
+  - Es una copia exacta del módulo, más el mapeo de permisos de sus SP.
+  - Se aplica a mano, con respaldo previo.
+  - Después hay que reinyectar las guardas y reponer los grants.
+- **Vuelta atrás:** `2026-12-16-credito-esquema-rollback.sql`, que se niega si
+  ya hay datos de crédito.
 - **Cálculo:** las cuotas y la búsqueda de tasa están en
   `calculadora_credito.{h,cpp}` (C1). Esta base guarda lo que esa calculadora
   produce.
@@ -38,6 +42,7 @@ anterior queda con `VIGENTE = NULL`.
 | `LIMITE_CLIENTE` | `DECIMAL(12,2)` | > 0. Deuda máxima por cliente. |
 | `DIAS_GRACIA` | `INT` | ≥ 0. |
 | `REQUIERE_APROBACION`, `BLOQUEAR_SI_VENCIDO` | `TINYINT(1)` | Banderas. |
+| `MONTO_APROBACION` | `DECIMAL(12,2)` | > 0. Por encima de este **monto a financiar** hace falta la clave de un supervisor (S18). Base: 70,000. |
 | `VIGENTE` | `TINYINT(1)` NULL | Solo `1` o `NULL`, con `UNIQUE`: **una sola política vigente**. |
 
 **Semilla:** `POLITICA BASE`, con inicial del 20 %, 12 meses, RD$100,000,
@@ -87,6 +92,21 @@ El contrato de una venta fiada.
 Estados: `PENDIENTE`, `APROBADO`, `RECHAZADO`, `ACTIVO`, `LIQUIDADO`,
 `CANCELADO`. La frecuencia es `MENSUAL` o `QUINCENAL` (días 15 y fin de mes).
 
+### FINANCIAMIENTO_LINEAS
+
+Una fila por producto de la venta (S19). Guarda:
+- su monto;
+- la promoción que le tocó, o `NULL` si va con la política;
+- la fila de tasa, la tasa, la inicial mínima y el plazo máximo de su regla.
+
+Cada línea de venta entra en un solo contrato (`UQ_FINANCIAMIENTO_LINEA_DETALLE`).
+
+### AUTORIZACIONES_CREDITO
+
+Aprobaciones de supervisor de un solo uso (S18):
+- un token de 64 caracteres que vence a los 10 minutos;
+- se consume al crear el contrato (`ID_FINANCIAMIENTO`, `UNIQUE`).
+
 ### CUOTAS
 
 El calendario del contrato: `UNIQUE(ID_FINANCIAMIENTO, NUMERO)`, capital > 0 e
@@ -104,6 +124,58 @@ separado.
 | Montos ≥ 0 y su suma > 0 | `CK_APLICACION_NO_NEGATIVA`, `CK_APLICACION_MONTO` |
 | El pago es de la misma venta que el contrato de la cuota | `TR_APLICACION_VALIDAR` → `ERROR: EL PAGO NO CORRESPONDE A LA VENTA DE ESTA CUOTA.` |
 | Lo aplicado no supera el capital ni el interés de la cuota (bloquea la cuota) | `TR_APLICACION_VALIDAR` → `ERROR: LA APLICACION SUPERA LO QUE DEBE LA CUOTA.` |
+
+## Alta de la venta fiada (C3)
+
+La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
+- los abonos entran como `PAGOS`;
+- `TR_AUTO_FINALIZAR_VENTA` la pasa a `REALIZADA`, con el bono del 1 %, al llegar al 100 %;
+- `VISTA_VENTAS_PENDIENTES_PAGO`, redefinida en este módulo, deja afuera las
+  ventas con contrato vivo, así que no aparecen como "sin cobrar" de 48 h.
+
+### Reglas de cada línea (S19)
+
+`45_SP_CONDICIONES_CREDITO` es interno y es la única copia de las reglas:
+- **Promoción:** cada producto toma su promoción vigente más específica
+  (producto > categoría > general). Dos al mismo nivel son un error de
+  configuración. Si no tiene promoción, va con la política.
+- **Tasa:** sale de la matriz de la promoción si tiene una propia; si no, de
+  la de la política. La fila se busca con el plazo y el **% de inicial del
+  contrato**, así que conviene que las matrices empiecen en 0 % y dejar que
+  la inicial mínima la controle la regla.
+- **Condiciones del contrato:**
+  - inicial mínima = Σ monto × % de cada línea;
+  - plazo máximo = el menor de las líneas;
+  - tasa = promedio ponderado por monto, con 6 decimales.
+- **Bloqueos del cliente:**
+  - sin cédula;
+  - cuotas vencidas fuera de los días de gracia;
+  - deuda viva + capital nuevo por encima del límite.
+
+### SP públicos (permiso `CREDITO_VENDER`)
+
+| SP | Qué hace |
+|---|---|
+| `45_SP_COTIZAR_FINANCIAMIENTO(lineas JSON, cliente, inicial, plazo)` | Solo lee. `lineas` = `[{"producto": id, "monto": "total con ITBIS"}]`. Devuelve `ESTADO` (`OK`/`NO_FINANCIABLE`), `MOTIVO`, `PRECIO_TOTAL`, `INICIAL_MINIMA`, `CAPITAL`, `TASA_ANUAL`, `PLAZO_MAXIMO` y `REQUIERE_APROBACION`. |
+| `45_SP_AUTORIZAR_CREDITO(usuario, credencial)` | Clave del supervisor: el derivado PBKDF2 de la app, igual que en el login, con su bloqueo de 5 fallos en 15 minutos. Exige `CREDITO_APROBAR`. Devuelve `RESULTADO` (`OK`, `CLAVE`, `BLOQUEADO`, `INACTIVO`, `SIN_PERMISO`), `MINUTOS` y `TOKEN`. |
+| `45_SP_CREAR_FINANCIAMIENTO(venta, inicial, plazo, frecuencia, tasa_cotizada, cuotas JSON, autorizacion, empleado)` | Corre dentro de la transacción del cierre (ver abajo). |
+
+### Lo que valida `45_SP_CREAR_FINANCIAMIENTO`
+
+Este SP no confía en la pantalla:
+- **Condiciones:** las recalcula con las líneas reales; una tasa distinta a la
+  cotizada da `ERROR: LAS CONDICIONES CAMBIARON; VUELVA A COTIZAR.`.
+- **Inicial:** lo pagado tiene que ser exactamente la inicial.
+- **Cuotas:**
+  - cantidad según la frecuencia y numeración 1..n;
+  - capital > 0 e interés ≥ 0;
+  - vencimientos futuros y crecientes;
+  - la suma del capital igual al capital financiado.
+- **Aprobación:** por encima del tope, el aprobador es el usuario de la
+  sesión si tiene `CREDITO_APROBAR`, o la autorización de un solo uso.
+
+El contrato nace `ACTIVO` con sus líneas, sus cuotas y la copia JSON de las
+condiciones.
 
 ## Permisos
 
@@ -128,4 +200,9 @@ reimportar no devuelve un permiso que se quitó a mano.
 - la estructura de contratos, cuotas y aplicaciones;
 - la matriz de permisos exacta.
 
-El comportamiento con ventas y pagos reales lo prueban C3 y C4.
+`db/test-credito-alta.sh` (C3) cubre, en una transacción que se revierte:
+- el ejemplo del celular y el cargador;
+- promociones, bloqueos del cliente y límite;
+- cada rechazo del alta con su mensaje exacto;
+- la aprobación por encima de 70,000: un solo uso, vencimiento y bloqueo por intentos;
+- la vista de pendientes.

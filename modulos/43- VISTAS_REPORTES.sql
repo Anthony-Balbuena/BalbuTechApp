@@ -186,6 +186,9 @@ no son deuda y no se listan aca.
 para que «Cobrar venta en proceso» pueda marcar en rojo las que pasaron el
 plazo de cobro. Se calcula con NOW(), asi que es la antiguedad al momento
 de la consulta, no un valor guardado.
+
+(16/12/2026) El modulo 45 (CREDITO) la redefine para dejar afuera las ventas
+con un contrato de credito vivo; la version final de la base es la de alla.
 */
 CREATE OR REPLACE VIEW VISTA_VENTAS_PENDIENTES_PAGO AS
 SELECT
