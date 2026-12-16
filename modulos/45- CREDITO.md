@@ -157,7 +157,7 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
 | SP | Qué hace |
 |---|---|
 | `45_SP_COTIZAR_FINANCIAMIENTO(lineas JSON, cliente, inicial, plazo)` | Solo lee. `lineas` = `[{"producto": id, "monto": "total con ITBIS"}]`. Devuelve `ESTADO` (`OK`/`NO_FINANCIABLE`), `MOTIVO`, `PRECIO_TOTAL`, `INICIAL_MINIMA`, `CAPITAL`, `TASA_ANUAL`, `PLAZO_MAXIMO` y `REQUIERE_APROBACION`. |
-| `45_SP_AUTORIZAR_CREDITO(usuario, credencial)` | Clave del supervisor: el derivado PBKDF2 de la app, igual que en el login, con su bloqueo de 5 fallos en 15 minutos. Exige `CREDITO_APROBAR`. Devuelve `RESULTADO` (`OK`, `CLAVE`, `BLOQUEADO`, `INACTIVO`, `SIN_PERMISO`), `MINUTOS` y `TOKEN`. |
+| `45_SP_AUTORIZAR_CREDITO(usuario, credencial)` | Clave del supervisor: el derivado PBKDF2 de la app, igual que en el login, con su bloqueo de 5 fallos en 15 minutos. Bloquea la fila del usuario mientras cuenta y registra el intento, así los intentos en paralelo no se saltean el bloqueo. Exige `CREDITO_APROBAR`. Devuelve `RESULTADO` (`OK`, `CLAVE`, `BLOQUEADO`, `INACTIVO`, `SIN_PERMISO`), `MINUTOS` y `TOKEN`. |
 | `45_SP_CREAR_FINANCIAMIENTO(venta, inicial, plazo, frecuencia, tasa_cotizada, cuotas JSON, autorizacion, empleado)` | Corre dentro de la transacción del cierre (ver abajo). |
 
 ### Lo que valida `45_SP_CREAR_FINANCIAMIENTO`
@@ -171,8 +171,14 @@ Este SP no confía en la pantalla:
   - capital > 0 e interés ≥ 0;
   - vencimientos futuros y crecientes;
   - la suma del capital igual al capital financiado.
+  - **el calendario tiene que ser el de la calculadora de C1:** el interés de
+    cada cuota es `saldo × tasa / (100 % × periodos)`, redondeado half-up en
+    aritmética entera exacta. Las cuotas son iguales salvo la última, que no
+    se aparta más de 2 centavos por cuota.
 - **Aprobación:** por encima del tope, el aprobador es el usuario de la
-  sesión si tiene `CREDITO_APROBAR`, o la autorización de un solo uso.
+  sesión si tiene `CREDITO_APROBAR`, o la autorización de un solo uso. Al
+  consumirla se vuelve a verificar que el supervisor siga `ACTIVO` y con el
+  permiso.
 
 El contrato nace `ACTIVO` con sus líneas, sus cuotas y la copia JSON de las
 condiciones.

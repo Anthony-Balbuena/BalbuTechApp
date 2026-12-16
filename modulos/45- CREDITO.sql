@@ -735,6 +735,25 @@ BEGIN
     DECLARE v_serv VARCHAR(128) DEFAULT NULL;
     DECLARE v_pepper VARCHAR(255) DEFAULT NULL;
     DECLARE v_token CHAR(64) DEFAULT NULL;
+    DECLARE v_lock INT DEFAULT NULL;
+    DECLARE v_propia TINYINT DEFAULT 0;
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        IF v_propia = 1 THEN ROLLBACK; END IF;
+        RESIGNAL;
+    END;
+
+    -- Intentos del mismo usuario de a uno: se bloquea su fila hasta registrar
+    -- el intento, asi dos pedidos en paralelo no leen el mismo conteo de
+    -- fallos y no se saltean el bloqueo de 5.
+    IF @@in_transaction = 0 THEN
+        START TRANSACTION;
+        SET v_propia = 1;
+    END IF;
+    SELECT ID_USUARIO INTO v_lock
+      FROM USUARIOS WHERE USUARIO = P_USUARIO COLLATE utf8mb4_unicode_ci
+       FOR UPDATE;
 
     SELECT IFNULL(MAX(FECHA_ACCESO), v_desde) INTO v_desde
       FROM LOG_ACCESOS
@@ -789,6 +808,9 @@ BEGIN
             SELECT 'OK' AS RESULTADO, 0 AS MINUTOS, v_token AS TOKEN;
         END IF;
     END IF;
+    IF v_propia = 1 THEN
+        COMMIT;
+    END IF;
 END //
 
 /*
@@ -836,6 +858,14 @@ BEGIN
     DECLARE v_cuotas INT;
     DECLARE v_aprueba INT DEFAULT NULL;
     DECLARE v_id INT;
+    DECLARE v_periodos INT;
+    DECLARE v_k INT;
+    DECLARE v_tasa_u DECIMAL(20, 0);
+    DECLARE v_den DECIMAL(20, 0);
+    DECLARE v_saldo_c DECIMAL(20, 0);
+    DECLARE v_cap_c DECIMAL(20, 0);
+    DECLARE v_int_c DECIMAL(20, 0);
+    DECLARE v_total_c DECIMAL(20, 0);
 
     -- El handler NO borra las tablas temporales: el aviso de un DROP ... IF
     -- EXISTS reemplazaria al error original que RESIGNAL tiene que devolver.
@@ -937,9 +967,32 @@ BEGIN
             WHERE X.ANTERIOR IS NOT NULL AND X.VENCIMIENTO <= X.ANTERIOR) > 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LOS VENCIMIENTOS DEBEN SER FUTUROS Y CRECIENTES.';
     END IF;
-    IF v_tasa = 0 AND (SELECT SUM(INTERES) FROM TMP_CREDITO_CUOTAS) <> 0 THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: SIN TASA NO PUEDE HABER INTERES.';
-    END IF;
+    -- Calendario con la regla de calculadora_credito (C1), en centavos y
+    -- aritmetica entera exacta: interes = saldo x tasa / (100 % x periodos)
+    -- half-up; todas las cuotas iguales salvo la ultima, que liquida el saldo
+    -- y no se aparta mas de 2 centavos por cuota del resto.
+    SET v_periodos = IF(P_FRECUENCIA = 'MENSUAL', 12, 24);
+    SET v_tasa_u = v_tasa * 1000000;
+    SET v_den = 100 * 1000000 * v_periodos;
+    SET v_saldo_c = (v_precio - P_INICIAL) * 100;
+    SET v_k = 1;
+    WHILE v_k <= v_n DO
+        SELECT CAPITAL * 100, INTERES * 100 INTO v_cap_c, v_int_c
+          FROM TMP_CREDITO_CUOTAS WHERE NUMERO = v_k;
+        IF v_int_c <> (v_saldo_c * v_tasa_u * 2 + v_den) DIV (2 * v_den) THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'ERROR: EL INTERES DE UNA CUOTA NO CORRESPONDE A LA TASA Y AL SALDO.';
+        END IF;
+        IF v_k = 1 THEN
+            SET v_total_c = v_cap_c + v_int_c;
+        ELSEIF v_k < v_n AND v_cap_c + v_int_c <> v_total_c THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LAS CUOTAS (SALVO LA ULTIMA) DEBEN SER IGUALES.';
+        ELSEIF v_k = v_n AND ABS(v_cap_c + v_int_c - v_total_c) > 2 * v_n THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA ULTIMA CUOTA SE APARTA DEMASIADO DE LAS DEMAS.';
+        END IF;
+        SET v_saldo_c = v_saldo_c - v_cap_c;
+        SET v_k = v_k + 1;
+    END WHILE;
 
     -- 5. Aprobacion (S18).
     IF v_requiere = 1 THEN
@@ -957,9 +1010,17 @@ BEGIN
                 SIGNAL SQLSTATE '45000'
                     SET MESSAGE_TEXT = 'ERROR: ESTE CREDITO SUPERA EL MONTO DE APROBACION Y REQUIERE LA CLAVE DE UN SUPERVISOR.';
             END IF;
-            SELECT ID_EMPLEADO INTO v_aprueba
-              FROM AUTORIZACIONES_CREDITO
-             WHERE TOKEN = P_AUTORIZACION AND ID_FINANCIAMIENTO IS NULL AND EXPIRA > NOW()
+            -- Se revalida al consumir: el supervisor tiene que seguir ACTIVO y
+            -- con CREDITO_APROBAR (pudo perderlo despues de emitir la clave).
+            SELECT A.ID_EMPLEADO INTO v_aprueba
+              FROM AUTORIZACIONES_CREDITO A
+              JOIN USUARIOS U ON U.ID_USUARIO = A.ID_USUARIO
+              JOIN ROLES R ON R.ID_ROL = U.ID_ROL
+             WHERE A.TOKEN = P_AUTORIZACION AND A.ID_FINANCIAMIENTO IS NULL AND A.EXPIRA > NOW()
+               AND U.ESTADO = 'ACTIVO'
+               AND EXISTS (SELECT 1 FROM ROL_PERMISO RP
+                             JOIN PERMISOS P ON P.ID_PERMISO = RP.ID_PERMISO
+                            WHERE RP.ROL_NOMBRE = R.NOMBRE_ROL AND P.NOMBRE_PERMISO = 'CREDITO_APROBAR')
                FOR UPDATE;
             IF v_aprueba IS NULL THEN
                 SIGNAL SQLSTATE '45000'
