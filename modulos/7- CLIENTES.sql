@@ -1,14 +1,19 @@
 -- Active: 1788274174973@@127.0.0.1@3306@BALBU_TECH
 /*
 TABLA CLIENTES
-Guarda los clientes de la tienda: nombre, telefono, email y direccion.
+Guarda los clientes de la tienda: nombre, cedula, telefono, email y direccion.
 Nombre, telefono y email son obligatorios, unicos y con formato valido
 (el email debe llevar @). Todo cliente arranca ACTIVO y cada uno tiene su
 fecha de registro.
+(16/12/2026) CEDULA: 11 digitos sin guiones, unica. La columna admite NULL
+solo por los clientes que ya existian antes de la migracion
+db/migraciones/2026-12-16-clientes-cedula.sql; SP_INSERTAR_CLIENTES la exige
+en toda alta nueva (garantias y ventas fiadas).
 */
 CREATE TABLE CLIENTES (
     ID_CLIENTE INT NOT NULL AUTO_INCREMENT,
     NOMBRE VARCHAR(100) NOT NULL,
+    CEDULA CHAR(11) NULL,
     TELEFONO VARCHAR(20) NOT NULL UNIQUE,
     EMAIL VARCHAR(100) NOT NULL UNIQUE,
     DIRECCION VARCHAR(150),
@@ -17,6 +22,9 @@ CREATE TABLE CLIENTES (
     PRIMARY KEY (ID_CLIENTE),
     CONSTRAINT CK_CLIENTE_EMAIL CHECK (EMAIL LIKE '%@%.%'),
     CONSTRAINT CK_CLIENTE_NOMBRE CHECK (CHAR_LENGTH(TRIM(NOMBRE)) > 0),
+    CONSTRAINT CK_CLIENTE_CEDULA CHECK (CEDULA IS NULL OR CEDULA REGEXP '^[0-9]{11}$'),
+    -- Una cedula no puede repetirse entre clientes (los NULL no chocan).
+    UNIQUE KEY UQ_CLIENTE_CEDULA (CEDULA),
     -- Busca clientes por su nombre, util para localizarlos rapido en el sistema.
     INDEX IX_CLIENTE_NOMBRE (NOMBRE)
 ) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -25,33 +33,48 @@ CREATE TABLE CLIENTES (
 DELIMITER //
 /*
 SP_INSERTAR_CLIENTES
-Da de alta un cliente nuevo limpiando nombre, telefono, email y
-direccion. Obliga a que nombre, telefono y email vengan completos, revisa
-que el telefono y el email no existan en otro cliente y si todo esta bien
-responde con un mensaje y el ID creado.
+Da de alta un cliente nuevo limpiando nombre, telefono, email,
+direccion y cedula. Obliga a que nombre, telefono, email y cedula vengan
+completos, revisa que telefono, email y cedula no existan en otro cliente y
+si todo esta bien responde con un mensaje y el ID creado.
+(16/12/2026) P_CEDULA: se le sacan espacios y guiones ('001-1234567-8' ->
+'00112345678') y tiene que quedar en 11 digitos.
 */
  DROP PROCEDURE IF EXISTS SP_INSERTAR_CLIENTES ; 
 CREATE PROCEDURE SP_INSERTAR_CLIENTES(
     IN P_NOMBRE    VARCHAR(100),
     IN P_TELEFONO  VARCHAR(20),
     IN P_EMAIL     VARCHAR(100),
-    IN P_DIRECCION VARCHAR(150)
+    IN P_DIRECCION VARCHAR(150),
+    IN P_CEDULA    VARCHAR(20)
 )
 proc_label: BEGIN
     DECLARE v_nombre_limpio    VARCHAR(100);
     DECLARE v_telefono_limpio  VARCHAR(20);
     DECLARE v_email_limpio     VARCHAR(100);
     DECLARE v_direccion_limpia VARCHAR(150);
+    DECLARE v_cedula_limpia    VARCHAR(20);
 
     -- 0. LIMPIEZA PROFUNDA
     SET v_nombre_limpio    = REGEXP_REPLACE(TRIM(P_NOMBRE), '[[:space:]]+', ' ');
     SET v_telefono_limpio  = TRIM(P_TELEFONO);
     SET v_email_limpio     = LOWER(TRIM(P_EMAIL));
     SET v_direccion_limpia = REGEXP_REPLACE(TRIM(P_DIRECCION), '[[:space:]]+', ' ');
+    SET v_cedula_limpia    = REGEXP_REPLACE(COALESCE(P_CEDULA, ''), '[[:space:]-]', '');
 
     -- 1. VALIDACIONES DE OBLIGATORIEDAD
     IF v_nombre_limpio = '' OR v_telefono_limpio = '' OR v_email_limpio = '' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NOMBRE, TELÉFONO Y EMAIL SON OBLIGATORIOS.';
+        LEAVE proc_label;
+    END IF;
+
+    IF v_cedula_limpia = '' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA CÉDULA ES OBLIGATORIA.';
+        LEAVE proc_label;
+    END IF;
+
+    IF v_cedula_limpia NOT REGEXP '^[0-9]{11}$' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA CÉDULA DEBE TENER 11 DÍGITOS.';
         LEAVE proc_label;
     END IF;
 
@@ -66,9 +89,14 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
+    IF EXISTS (SELECT 1 FROM CLIENTES WHERE CEDULA = v_cedula_limpia) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: ESTA CÉDULA YA ESTÁ REGISTRADA.';
+        LEAVE proc_label;
+    END IF;
+
     -- 3. INSERCIÓN FINAL
-    INSERT INTO CLIENTES (NOMBRE, TELEFONO, EMAIL, DIRECCION) 
-    VALUES (v_nombre_limpio, v_telefono_limpio, v_email_limpio, v_direccion_limpia);
+    INSERT INTO CLIENTES (NOMBRE, CEDULA, TELEFONO, EMAIL, DIRECCION) 
+    VALUES (v_nombre_limpio, v_cedula_limpia, v_telefono_limpio, v_email_limpio, v_direccion_limpia);
 
     -- 4. MENSAJE ESTANDARIZADO PARA C++
     SELECT CONCAT('EXITO: CLIENTE "', v_nombre_limpio, '" INSERTADO. ID: ', LAST_INSERT_ID()) AS MENSAJE;
@@ -83,8 +111,10 @@ DELIMITER //
 SP_ACTUALIZAR_CLIENTES
 Actualiza los datos que se le envien de un cliente existente.
 Comprueba que el cliente exista, limpia los valores nuevos y revisa que
-telefono y email no le pertenezcan a otro; lo que llegue en NULL se queda
-como estaba.
+telefono, email y cedula no le pertenezcan a otro; lo que llegue en NULL se
+queda como estaba.
+(16/12/2026) P_CEDULA: NULL no la toca (asi se le carga despues a un
+cliente viejo); una vez cargada no se puede borrar.
 */
 DROP PROCEDURE IF EXISTS SP_ACTUALIZAR_CLIENTES ;
 CREATE PROCEDURE SP_ACTUALIZAR_CLIENTES( 
@@ -92,7 +122,8 @@ CREATE PROCEDURE SP_ACTUALIZAR_CLIENTES(
     IN P_NOMBRE     VARCHAR(100),
     IN P_TELEFONO   VARCHAR(20),
     IN P_EMAIL      VARCHAR(100),
-    IN P_DIRECCION  VARCHAR(150)
+    IN P_DIRECCION  VARCHAR(150),
+    IN P_CEDULA     VARCHAR(20)
 )
 proc_label: BEGIN
     -- Declaración de variables para el proceso de limpieza
@@ -100,6 +131,7 @@ proc_label: BEGIN
     DECLARE v_telefono_limpio  VARCHAR(20);
     DECLARE v_email_limpio     VARCHAR(100);
     DECLARE v_dir_limpia       VARCHAR(150);
+    DECLARE v_cedula_limpia    VARCHAR(20);
 
     -- 1. VALIDAR EXISTENCIA DEL CLIENTE
     IF NOT EXISTS (SELECT 1 FROM CLIENTES WHERE ID_CLIENTE = P_ID_CLIENTE) THEN 
@@ -142,13 +174,28 @@ proc_label: BEGIN
         SET v_dir_limpia = REGEXP_REPLACE(TRIM(P_DIRECCION), '[[:space:]]+', ' ');
     END IF;
 
+    IF P_CEDULA IS NOT NULL THEN
+        SET v_cedula_limpia = REGEXP_REPLACE(P_CEDULA, '[[:space:]-]', '');
+        IF v_cedula_limpia = '' THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA CÉDULA NO SE PUEDE BORRAR.';
+            LEAVE proc_label;
+        ELSEIF v_cedula_limpia NOT REGEXP '^[0-9]{11}$' THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA CÉDULA DEBE TENER 11 DÍGITOS.';
+            LEAVE proc_label;
+        ELSEIF EXISTS (SELECT 1 FROM CLIENTES WHERE CEDULA = v_cedula_limpia AND ID_CLIENTE <> P_ID_CLIENTE) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA CÉDULA YA PERTENECE A OTRO CLIENTE.';
+            LEAVE proc_label;
+        END IF;
+    END IF;
+
   -- 3. ACTUALIZACIÓN DINÁMICA
     UPDATE CLIENTES 
     SET 
         NOMBRE    = COALESCE(v_nombre_limpio, NOMBRE),
         TELEFONO  = COALESCE(v_telefono_limpio, TELEFONO),
         EMAIL     = COALESCE(v_email_limpio, EMAIL),
-        DIRECCION = COALESCE(v_dir_limpia, DIRECCION)
+        DIRECCION = COALESCE(v_dir_limpia, DIRECCION),
+        CEDULA    = COALESCE(v_cedula_limpia, CEDULA)
     WHERE ID_CLIENTE = P_ID_CLIENTE;
 
     -- 4. FORMA SEGURA DE RETORNAR EL MENSAJE

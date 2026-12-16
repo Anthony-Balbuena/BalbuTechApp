@@ -73,11 +73,14 @@ void registrarCliente() {
     cout << "\n--- REGISTRO DE CLIENTE ---" << endl;
     try {
         string nombre = leerDatoSeguro("Nombre completo: ");
+        string cedula = leerDatoSeguro("Cedula (11 digitos): ");
         string telefono = leerDatoSeguro("Telefono: ");
         string email = leerDatoSeguro("Email: ");
         string direccion = leerDatoSeguro("Direccion (Enter para omitir): ");
 
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_INSERTAR_CLIENTES(?,?,?,?)"));
+        // (16/12/2026) La cedula es obligatoria en toda alta: el SP la limpia
+        // (guiones y espacios) y la valida; aca solo se pasa tal cual.
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_INSERTAR_CLIENTES(?,?,?,?,?)"));
         pstmt->setString(1, nombre);
         pstmt->setString(2, telefono);
         pstmt->setString(3, email);
@@ -87,6 +90,7 @@ void registrarCliente() {
         } else {
             pstmt->setString(4, direccion);
         }
+        pstmt->setString(5, cedula);
 
         string respuesta = Recogermensaje(pstmt.get());
         cout << "\n--------------------------------------------" << endl;
@@ -122,14 +126,17 @@ void actualizarCliente() {
         string telefono = leerDatoSeguro("Nuevo telefono (Enter para omitir): ");
         string email = leerDatoSeguro("Nuevo email (Enter para omitir): ");
         string direccion = leerDatoSeguro("Nueva direccion (Enter para omitir): ");
+        // Enter = no tocarla; asi se le carga la cedula a un cliente viejo.
+        string cedula = leerDatoSeguro("Nueva cedula (Enter para omitir): ");
 
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_CLIENTES(?, ?, ?, ?, ?)"));
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_CLIENTES(?, ?, ?, ?, ?, ?)"));
         pstmt->setInt(1, idCliente);
 
         if (nombre.empty()) pstmt->setNull(2, sql::DataType::VARCHAR); else pstmt->setString(2, nombre);
         if (telefono.empty()) pstmt->setNull(3, sql::DataType::VARCHAR); else pstmt->setString(3, telefono);
         if (email.empty()) pstmt->setNull(4, sql::DataType::VARCHAR); else pstmt->setString(4, email);
         if (direccion.empty()) pstmt->setNull(5, sql::DataType::VARCHAR); else pstmt->setString(5, direccion);
+        if (cedula.empty()) pstmt->setNull(6, sql::DataType::VARCHAR); else pstmt->setString(6, cedula);
 
         string respuesta = Recogermensaje(pstmt.get());
         cout << "\n--------------------------------------------" << endl;

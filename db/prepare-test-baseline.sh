@@ -26,6 +26,9 @@ client=(mariadb --no-defaults --skip-ssl --protocol=tcp -h "$DB_HOST" -P "$DB_PO
     # concurrency regressions; do not reimport modules or replace test data.
     cat db/migraciones/2026-12-06-recarga-rutinas-candados.sql
     cat db/migraciones/2026-12-06-alinear-permisos-balbu-tech.sql
+    # Credito C2-A: CLIENTES.CEDULA y los SP de clientes con P_CEDULA.
+    # Idempotente; las guardas se reinyectan abajo.
+    cat db/migraciones/2026-12-16-clientes-cedula.sql
     cat <<'SQL'
 INSERT INTO CLIENTES (NOMBRE, TELEFONO, EMAIL, DIRECCION)
 SELECT 'SANDBOX BASE CLIENT', '8090000001', 'sandbox-base-client@test.local', 'TEST'
