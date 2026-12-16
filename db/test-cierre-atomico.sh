@@ -172,7 +172,7 @@ escribir "$pb\n2\n\n"                      # producto B, cantidad 2, sin descuen
 escribir '\n'                              # Producto vacio -> cierra la carga
 escribir '\n'                              # Quitar algo? -> no
 
-if esperar "$out1" "Cerrar venta? (s/n): "; then
+if esperar "$out1" "Cerrar venta? (s/n"; then
     ok "el carrito quedo armado con los dos productos"
     escribir 's\n'
 else
@@ -253,7 +253,7 @@ escribir '\n13\n1\n'
 escribir "$pa\n3\n\n"                      # una sola linea, cantidad 3
 escribir '\n'                              # Producto vacio
 escribir '\n'                              # Quitar algo? -> no
-if esperar "$out2" "Cerrar venta? (s/n): "; then
+if esperar "$out2" "Cerrar venta? (s/n"; then
     escribir 's\n'
     if esperar "$out2" "ID cliente: "; then
         escribir "$cli\n"

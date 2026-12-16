@@ -4,7 +4,7 @@ Ventas fiadas: la venta se cobra en una inicial más cuotas quincenales o
 mensuales, con interés opcional.
 
 - **Fase C2:** el esquema, las reglas que viven en la base y los permisos.
-- **Fase C3:** cotizar, autorizar y crear la venta fiada (sección "Alta de la venta fiada").
+- **Fase C3:** cotizar, autorizar y crear la venta fiada. La pantalla de caja pregunta `f = fiado` cuando el usuario tiene `CREDITO_VENDER`; muestra cotización y simulación de cuotas; la inicial, el contrato y las cuotas se guardan en la misma transacción que la venta.
 - **Fase C4:** los abonos (todavía no está).
 
 - **Archivo:** `modulos/45- CREDITO.sql`. Es idempotente: se puede reimportar.
@@ -206,9 +206,13 @@ reimportar no devuelve un permiso que se quitó a mano.
 - la estructura de contratos, cuotas y aplicaciones;
 - la matriz de permisos exacta.
 
-`db/test-credito-alta.sh` (C3) cubre, en una transacción que se revierte:
+`db/test-credito-alta.sh` (C3-A) cubre, en una transacción que se revierte:
 - el ejemplo del celular y el cargador;
 - promociones, bloqueos del cliente y límite;
 - cada rechazo del alta con su mensaje exacto;
 - la aprobación por encima de 70,000: un solo uso, vencimiento y bloqueo por intentos;
 - la vista de pendientes.
+
+`db/test-credito-pos.sh` (C3-B) maneja la app por FIFO y cubre:
+- venta fiada completa desde la caja (promo, inicial, cuotas y contrato);
+- fallo después del cierre de líneas, pero antes del commit (todo revierte, incluido el stock).

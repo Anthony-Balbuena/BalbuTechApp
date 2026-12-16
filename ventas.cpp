@@ -1,6 +1,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -17,6 +18,7 @@
 #include "sesion.h"
 #include "tabla.h"
 #include "web_export.h"
+#include "credito_pos.h"
 #include "ventas.h"
 
 using namespace std;
@@ -411,7 +413,16 @@ public:
 //
 // No elimina el EN_PROCESO: el pago sigue siendo un paso aparte
 // (24_SP_REGISTRAR_PAGO). Lo que garantiza es que el carrito sea todo o nada.
-static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito) {
+//
+// (16/12/2026, credito C3-B) Dos parametros opcionales para la venta fiada:
+//   idClienteFijo     el cliente ya elegido (no se vuelve a pedir; un solo
+//                     intento);
+//   antesDeConfirmar  corre DENTRO de la transaccion, despues de las lineas y
+//                     antes del commit (inicial + contrato). Si devuelve false
+//                     se revierte todo, igual que una linea que falla.
+// Sin ellos, la venta de contado se comporta exactamente como antes.
+static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito, int idClienteFijo = 0,
+                               const function<bool(int idVenta)> &antesDeConfirmar = nullptr) {
     CierreVenta out;
     if (carrito.empty()) return out;
     int idEmp = sesionActual.idEmpleado, idCli = 0, idVenta = 0;
@@ -421,10 +432,11 @@ static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito) {
     }
     try {
         bool iniciada = false;
-        for (int intento = 1; intento <= MAX_INTENTOS && !iniciada; ++intento) {
+        const int intentos = idClienteFijo > 0 ? 1 : MAX_INTENTOS;
+        for (int intento = 1; intento <= intentos && !iniciada; ++intento) {
             // El ID se pide ANTES de abrir la transaccion: no se espera teclado
             // con una transaccion abierta.
-            string cliStr = leerDatoSeguro("ID cliente: ");
+            string cliStr = idClienteFijo > 0 ? to_string(idClienteFijo) : leerDatoSeguro("ID cliente: ");
             if (!esNumerico(cliStr)) {
                 cout << ROJO << "ID cliente invalido (intento " << intento << " de " << MAX_INTENTOS << ")." << RESET << endl;
                 continue;
@@ -490,6 +502,12 @@ static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito) {
             if (lineaFallo) {
                 // El guard revierte al volver: cabecera, lineas ya cargadas y su
                 // descuento de stock desaparecen juntos. No queda nada a medias.
+                cout << "No se registró nada: la venta #" << idVenta
+                     << " se revirtió completa (el stock volvió solo)." << endl;
+                return out;
+            }
+
+            if (antesDeConfirmar && !antesDeConfirmar(idVenta)) {
                 cout << "No se registró nada: la venta #" << idVenta
                      << " se revirtió completa (el stock volvió solo)." << endl;
                 return out;
@@ -668,7 +686,29 @@ static void ventaRapida() {
             if (carrito.empty()) { cout << "Carrito vacio." << endl; return; }
             mostrarCarrito(carrito, tasa);
         }
-        string cerrar = leerDatoSeguro("Cerrar venta? (s/n): ");
+        // (16/12/2026, credito C3-B) Con CREDITO_VENDER se ofrece el fiado.
+        const bool puedeFiar = tienePermiso("CREDITO_VENDER");
+        string cerrar = leerDatoSeguro(puedeFiar ? "Cerrar venta? (s/n, f = fiado): "
+                                                 : "Cerrar venta? (s/n): ");
+        if (puedeFiar && (cerrar == "f" || cerrar == "F")) {
+            vector<LineaFiado> lineas;
+            for (auto &l : carrito) {
+                // Mismo redondeo que mostrarCarrito y la base: neto con
+                // descuento al centavo y luego el ITBIS de la linea.
+                const double tasaLinea = l.exento ? 0.0 : tasa;
+                const Centavos neto = llround(l.precio * l.cantidad * (100.0 - l.descuento));
+                const Centavos itbis = llround((double)neto * tasaLinea / 100.0);
+                lineas.push_back({l.idProducto, l.nombre, neto + itbis});
+            }
+            PlanFiado plan;
+            if (!prepararFiado(lineas, plan)) continue;
+            CierreVenta c = cerrarVenta(carrito, plan.idCliente, [&](int idVenta) {
+                return registrarFiado(idVenta, sesionActual.idEmpleado, plan);
+            });
+            if (c.idVenta <= 0) continue;
+            confirmarFiado(c.idVenta, plan);
+            return;
+        }
         if (cerrar != "s" && cerrar != "S") {
             cout << "Venta no guardada." << endl;
             return;

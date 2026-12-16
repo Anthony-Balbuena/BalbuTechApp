@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# Test de la venta fiada desde la caja (16/12/2026, credito C3-B).
+#
+# Maneja la app real por un FIFO, igual que db/test-cierre-atomico.sh.
+# Cubre (odd credito-cuotas, S2, S10, S11, S14.5, S19):
+#   1. Venta fiada completa: carrito -> "f" -> cliente, inicial, plazo,
+#      frecuencia -> simulacion -> metodo de la inicial -> confirmar. Queda
+#      UN contrato ACTIVO con la tasa de la promocion, 6 cuotas que suman el
+#      capital y el interes amortizado, la inicial cobrada, el stock
+#      descontado una vez y la venta EN_PROCESO fuera de la lista de
+#      pendientes.
+#   2. Fallo dentro del cierre (criterio 5): con la app esperando
+#      "Confirmar la venta fiada?" se cambia la tasa de la promocion desde
+#      otra conexion; el alta la rechaza y NO queda nada: ni venta, ni
+#      lineas, ni pago, ni contrato, y el stock vuelve solo.
+#
+# Uso:
+#   DB_NAME=BALBU_TECH_TEST BALBU_ALLOW_DEV_LOGIN=1 BALBU_USER=<u> BALBU_PASS=<p> \
+#   bash db/test-credito-pos.sh
+# ESCRIBE y COMMITEA (la app es otra conexion): usa marcadores ZZ POSCRED y
+# los borra al salir. Solo corre contra BALBU_TECH_TEST.
+set -u
+export BALBU_ALLOW_DEV_LOGIN=1
+
+APP="${APP:-./output/app}"
+LIMITE="${LIMITE:-60}"
+DB_HOST="${DB_HOST:-db}"
+DB_PORT="${DB_PORT:-3306}"
+DB_NAME="${DB_NAME:-BALBU_TECH_TEST}"
+DB_USER="${DB_ADMIN_USER:-balbu_admin}"
+DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD (revisar .env)}"
+# database.cpp usa DB_USER/DB_PASSWORD (no DB_ADMIN_*): exportar el acceso
+# administrativo de la base descartable para que la app pueda iniciar.
+export DB_USER DB_PASSWORD
+# seed-admin actualiza la cuenta admin vinculada al empleado test fijo. Limpio
+# sus intentos fallidos en esta base descartable para aislarla de la batería.
+BALBU_USER="admin"
+BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS}"
+export BALBU_USER BALBU_PASS
+
+case "$DB_NAME" in
+    BALBU_TECH_TEST*) ;;
+    *) echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST." >&2; exit 2 ;;
+esac
+
+cd "$(dirname "$0")/.." || exit 1
+if [ ! -x "$APP" ]; then
+    echo "FALTA el binario $APP: corre 'bash build.sh' primero." >&2
+    exit 1
+fi
+APP_ABS="$(pwd)/${APP#./}"
+
+M() { MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --default-character-set=utf8mb4 --database="$DB_NAME" "$@" 2>&1; }
+N() { M -N -B -e "$1"; }
+
+# Solo sobrevive estado de pruebas en BALBU_TECH_TEST*: los intentos fallidos
+# previos bloquean el usuario por unos minutos. Se limpia únicamente el fixture.
+M -e "DELETE FROM LOG_ACCESOS WHERE USUARIO = '$BALBU_USER';" >/dev/null
+bash db/seed-admin.sh "$BALBU_USER" "$BALBU_PASS" ADMIN >/dev/null
+
+limpiar_db() {
+    M --force >/dev/null 2>&1 <<'SQL'
+DROP TRIGGER IF EXISTS TR_BLOQUEAR_BORRADO_VENTA;
+SET @ventas = (SELECT GROUP_CONCAT(V.ID_VENTA) FROM VENTAS V
+                 JOIN CLIENTES C ON C.ID_CLIENTE = V.ID_CLIENTE
+                WHERE C.NOMBRE LIKE 'ZZ POSCRED%');
+DELETE A FROM AUTORIZACIONES_CREDITO A JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = A.ID_FINANCIAMIENTO
+ WHERE FIND_IN_SET(F.ID_VENTA, @ventas);
+DELETE C FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+ WHERE FIND_IN_SET(F.ID_VENTA, @ventas);
+DELETE L FROM FINANCIAMIENTO_LINEAS L JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = L.ID_FINANCIAMIENTO
+ WHERE FIND_IN_SET(F.ID_VENTA, @ventas);
+DELETE FROM FINANCIAMIENTOS WHERE FIND_IN_SET(ID_VENTA, @ventas);
+DELETE FROM PAGOS WHERE FIND_IN_SET(ID_VENTA, @ventas);
+DELETE FROM HISTORIAL_ESTADOS_VENTA WHERE FIND_IN_SET(ID_VENTA, @ventas);
+DELETE FROM VENTAS WHERE FIND_IN_SET(ID_VENTA, @ventas);
+DELETE FROM TASAS_CREDITO WHERE ID_PROMOCION IN
+    (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZ POSCRED PROMO');
+DELETE FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZ POSCRED PROMO';
+DELETE FROM HISTORIAL_MOVIMIENTOS_PRODUCTO WHERE ID_PRODUCTO IN
+    (SELECT ID_PRODUCTO FROM PRODUCTOS WHERE NOMBRE LIKE 'ZZ POSCRED%');
+DELETE FROM MOVIMIENTOS_INVENTARIO WHERE ID_PRODUCTO IN
+    (SELECT ID_PRODUCTO FROM PRODUCTOS WHERE NOMBRE LIKE 'ZZ POSCRED%');
+DELETE FROM INVENTARIO WHERE ID_PRODUCTO IN
+    (SELECT ID_PRODUCTO FROM PRODUCTOS WHERE NOMBRE LIKE 'ZZ POSCRED%');
+DELETE FROM PRODUCTOS WHERE NOMBRE LIKE 'ZZ POSCRED%';
+DELETE FROM CATEGORIAS WHERE NOMBRE = 'ZZ POSCRED CAT';
+DELETE FROM CLIENTES WHERE NOMBRE LIKE 'ZZ POSCRED%';
+DELETE FROM METODOS_PAGO WHERE NOMBRE = 'ZZ POSCRED EFECTIVO';
+DELIMITER //
+CREATE TRIGGER TR_BLOQUEAR_BORRADO_VENTA
+BEFORE DELETE ON VENTAS
+FOR EACH ROW
+BEGIN
+    SIGNAL SQLSTATE '45000'
+    SET MESSAGE_TEXT = 'ERROR: LA VENTA NO SE PUEDE BORRAR; USE SP_CANCELAR_VENTA PARA ANULARLA.';
+END //
+DELIMITER ;
+SQL
+}
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/credito-pos.XXXXXX")"
+limpiar() { limpiar_db; rm -rf "$TMP"; }
+trap limpiar EXIT
+
+fail=0
+ok()    { echo "OK    $1"; }
+fallo() { echo "FALLO $1: $2"; fail=1; }
+igual() { if [ "$1" = "$2" ]; then ok "$3"; else fallo "$3" "obtenido '$1', esperado '$2'"; fi; }
+
+# ---------------------------------------------------------------------------
+# Escenario: dos clientes con cedula, un celular de 30,000 (exento, para que
+# los montos sean exactos) en una categoria con promocion propia: inicial 10 %
+# y matriz [1,13) meses x [0 %, sin tope) al 12 %.
+# ---------------------------------------------------------------------------
+echo "--- 0. escenario ---"
+limpiar_db
+M --force >/dev/null 2>&1 <<'SQL'
+SET @mar = (SELECT ID_MARCA FROM MARCAS ORDER BY ID_MARCA LIMIT 1);
+SET @prov = (SELECT ID_PROVEEDOR FROM PROVEEDORES ORDER BY ID_PROVEEDOR LIMIT 1);
+INSERT INTO CATEGORIAS (NOMBRE) VALUES ('ZZ POSCRED CAT');
+SET @cat = LAST_INSERT_ID();
+INSERT INTO PRODUCTOS (NOMBRE, DESCRIPCION, PRECIO, CODIGO, ID_MARCA, ID_CATEGORIA, ID_PROVEEDOR, EXENTO_ITBIS)
+VALUES ('ZZ POSCRED CELULAR', 'marcador credito pos', 30000.00, 'ZZ-POSCRED', @mar, @cat, @prov, 1);
+SET @p = LAST_INSERT_ID();
+INSERT INTO INVENTARIO (ID_PRODUCTO, STOCK_ACTUAL, STOCK_MINIMO, UBICACION) VALUES (@p, 10, 1, 'ZZ');
+INSERT INTO CLIENTES (NOMBRE, CEDULA, TELEFONO, EMAIL)
+VALUES ('ZZ POSCRED UNO', '00399900001', '8093990001', 'zz.poscred1@correo.test'),
+       ('ZZ POSCRED DOS', '00399900002', '8093990002', 'zz.poscred2@correo.test');
+INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('ZZ POSCRED EFECTIVO');
+INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, ID_CATEGORIA)
+VALUES ('ZZ POSCRED PROMO', CURDATE() - INTERVAL 1 DAY, CURDATE() + INTERVAL 30 DAY, 10, @cat);
+INSERT INTO TASAS_CREDITO (ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL)
+VALUES (LAST_INSERT_ID(), 1, 13, 0, NULL, 12);
+SQL
+prod="$(N "SELECT ID_PRODUCTO FROM PRODUCTOS WHERE NOMBRE = 'ZZ POSCRED CELULAR';")"
+cli1="$(N "SELECT ID_CLIENTE FROM CLIENTES WHERE NOMBRE = 'ZZ POSCRED UNO';")"
+cli2="$(N "SELECT ID_CLIENTE FROM CLIENTES WHERE NOMBRE = 'ZZ POSCRED DOS';")"
+met="$(N "SELECT ID_METODO_PAGO FROM METODOS_PAGO WHERE NOMBRE = 'ZZ POSCRED EFECTIVO';")"
+promo="$(N "SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZ POSCRED PROMO';")"
+if [[ "$prod" =~ ^[0-9]+$ && "$cli1" =~ ^[0-9]+$ && "$cli2" =~ ^[0-9]+$ && "$met" =~ ^[0-9]+$ && "$promo" =~ ^[0-9]+$ ]]; then
+    ok "escenario armado (producto #$prod, clientes #$cli1 y #$cli2)"
+else
+    echo "FALLO: no se pudo armar el escenario." >&2
+    exit 1
+fi
+
+APP_PID=""
+abrir_app() {
+    local fifo="$TMP/in"
+    rm -f "$fifo"; mkfifo "$fifo"
+    ( timeout "$LIMITE" "$APP_ABS" <"$fifo" >"$1" 2>&1 ) &
+    APP_PID=$!
+    exec 3>"$fifo"
+}
+escribir() { printf '%b' "$1" >&3; }
+esperar() {
+    for _ in $(seq 1 150); do
+        grep -qF -- "$2" "$1" 2>/dev/null && return 0
+        sleep 0.2
+    done
+    return 1
+}
+cerrar_app() { exec 3>&- 2>/dev/null || true; wait "$APP_PID" 2>/dev/null || true; }
+
+# fiado <salida> <cliente> -> deja la app esperando "Confirmar la venta fiada?"
+fiado() {
+    local out="$1" cli="$2"
+    abrir_app "$out"
+    escribir '\n13\n1\n'              # login DEV, Ventas, Venta rapida
+    escribir "$prod\n1\n\n"           # celular, cantidad 1, sin descuento
+    escribir '\n\n'                   # fin del carrito, no quitar nada
+    esperar "$out" "f = fiado): " || {
+        fallo "prompt de cierre" "no ofrecio el fiado"
+        echo "--- ultima salida de la app ---" >&2
+        sed 's/\\x1b\\[[0-9;]*m//g' "$out" | tail -80 >&2
+        return 1
+    }
+    escribir 'f\n'
+    esperar "$out" "ID cliente: " && escribir "$cli\n"
+    esperar "$out" "Inicial (RD\$): " && escribir '3000\n'
+    esperar "$out" "Plazo en meses: " && escribir '6\n'
+    esperar "$out" "Frecuencia: " && escribir '9\n'
+    if esperar "$out" "Frecuencia invalida"; then
+        ok "rechaza frecuencia desconocida sin asumir mensual"
+        escribir '1\n'
+    else
+        fallo "frecuencia" "acepto un valor distinto de 1 o 2"
+        return 1
+    fi
+    esperar "$out" "SIMULACION DE CUOTAS" || { fallo "simulacion" "no mostro las cuotas"; return 1; }
+    esperar "$out" "ID metodo para la inicial: " && escribir "$met\n"
+    esperar "$out" "Confirmar la venta fiada? (s/n): " || { fallo "confirmacion" "no pidio confirmar"; return 1; }
+    return 0
+}
+
+# ===========================================================================
+# CASO 1: venta fiada completa
+# ===========================================================================
+echo "--- 1. venta fiada completa ---"
+out1="$TMP/caso1.txt"
+if fiado "$out1" "$cli1"; then
+    escribir 's\n'
+    esperar "$out1" "La venta queda EN_PROCESO hasta terminar de pagar." \
+        && ok "la caja confirmo el contrato" || fallo "confirmacion" "no informo el contrato"
+fi
+escribir '0\n0\n0\n'
+cerrar_app
+sed 's/\x1b\[[0-9;]*m//g' "$out1" > "$TMP/caso1.limpio"
+
+venta1="$(N "SELECT MAX(ID_VENTA) FROM VENTAS WHERE ID_CLIENTE = $cli1;")"
+igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE = $cli1;")" "1" "S10 una sola venta (la fiada no crea ventas extra)"
+igual "$(N "SELECT ESTADO FROM VENTAS WHERE ID_VENTA = ${venta1:-0};")" "EN_PROCESO" "S10 la venta fiada queda EN_PROCESO"
+igual "$(N "SELECT CONCAT_WS('|', ESTADO, PRECIO_TOTAL, INICIAL, CAPITAL, TASA_ANUAL, FRECUENCIA, PLAZO_MESES) FROM FINANCIAMIENTOS WHERE ID_VENTA = ${venta1:-0};")" \
+      "ACTIVO|30000.00|3000.00|27000.00|12.000000|MENSUAL|6" "S2/S19 contrato con la tasa de la promocion"
+igual "$(N "SELECT CONCAT(COUNT(*), '|', SUM(C.CAPITAL), '|', SUM(C.INTERES)) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = ${venta1:-0};")" \
+      "6|27000.00|952.83" "S4/S11 seis cuotas amortizadas al 12 % que suman el capital"
+igual "$(N "SELECT CONCAT(COUNT(*), '|', IFNULL(SUM(MONTO), 0)) FROM PAGOS WHERE ID_VENTA = ${venta1:-0};")" "1|3000.00" "S11 la inicial cobrada una vez"
+igual "$(N "SELECT ID_PROMOCION FROM FINANCIAMIENTO_LINEAS L JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = L.ID_FINANCIAMIENTO WHERE F.ID_VENTA = ${venta1:-0};")" "$promo" "S19 la linea guarda la promocion aplicada"
+igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")" "9" "S10 el stock baja una sola vez"
+igual "$(N "SELECT COUNT(*) FROM VISTA_VENTAS_PENDIENTES_PAGO WHERE ID_VENTA = ${venta1:-0};")" "0" "S10 la venta fiada no aparece en pendientes de 48 h"
+
+# ===========================================================================
+# CASO 2: falla el alta dentro del cierre -> no queda nada (criterio 5)
+# ===========================================================================
+echo "--- 2. fallo dentro del cierre: todo o nada ---"
+out2="$TMP/caso2.txt"
+if fiado "$out2" "$cli2"; then
+    # Todavia no hay transaccion: se cambia la tasa que se acaba de cotizar.
+    N "UPDATE TASAS_CREDITO SET TASA_ANUAL = 13 WHERE ID_PROMOCION = $promo;" >/dev/null
+    escribir 's\n'
+    esperar "$out2" "se revirtió completa" \
+        && ok "la caja informo que no se registro nada" || fallo "reverso" "no informo el reverso"
+    esperar "$out2" "LAS CONDICIONES CAMBIARON" \
+        && ok "la base explico por que (la tasa cambio)" || fallo "motivo" "no mostro el motivo"
+fi
+escribir '\nn\n0\n0\n0\n'
+cerrar_app
+igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE = $cli2;")" "0" "S14.5 no quedo la venta"
+igual "$(N "SELECT COUNT(*) FROM PAGOS P JOIN VENTAS V ON V.ID_VENTA = P.ID_VENTA WHERE V.ID_CLIENTE = $cli2;")" "0" "S14.5 no quedo la inicial"
+igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE = $cli2;")" "0" "S14.5 no quedo contrato"
+igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")" "9" "S14.5 el stock volvio solo"
+
+echo
+if [ "$fail" -eq 0 ]; then
+    echo "Resultado: todo OK"
+    exit 0
+fi
+echo "Resultado: hubo fallos (salidas en $TMP mientras corre)"
+exit 1

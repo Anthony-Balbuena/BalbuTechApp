@@ -69,6 +69,8 @@ int diasDelMes(int anio, int mes)
 
 std::string formatearFecha(const Fecha &f)
 {
+    if (!fechaValida(f))
+        return "";
     char buf[16];
     std::snprintf(buf, sizeof buf, "%04d-%02d-%02d", f.anio, f.mes, f.dia);
     return buf;
@@ -76,7 +78,26 @@ std::string formatearFecha(const Fecha &f)
 
 int cantidadCuotas(int plazoMeses, Frecuencia f)
 {
-    return f == Frecuencia::Mensual ? plazoMeses : plazoMeses * 2;
+    if (f == Frecuencia::Mensual)
+        return plazoMeses;
+    if (f == Frecuencia::Quincenal)
+        return plazoMeses * 2;
+    return 0; // valor fuera del enum (dato corrupto o cast): no hay cuotas
+}
+
+std::string cuotasJson(const std::vector<Cuota> &cuotas)
+{
+    std::string out = "[";
+    for (size_t i = 0; i < cuotas.size(); ++i) {
+        const Cuota &c = cuotas[i];
+        if (i > 0)
+            out += ",";
+        out += "{\"numero\":" + std::to_string(c.numero) +
+               ",\"vencimiento\":\"" + formatearFecha(c.vencimiento) +
+               "\",\"capital\":\"" + formatearMonto(c.capital) +
+               "\",\"interes\":\"" + formatearMonto(c.interes) + "\"}";
+    }
+    return out + "]";
 }
 
 std::vector<Fecha> calcularVencimientos(const Fecha &venta, int cantidad,
@@ -132,11 +153,15 @@ ResultadoCuotas calcularCuotas(const CondicionesCredito &c)
         return error("La tasa anual debe estar entre 0% y 1000%.");
     if (!fechaValida(c.fechaVenta))
         return error("La fecha de venta no es valida.");
+    if (c.frecuencia != Frecuencia::Mensual && c.frecuencia != Frecuencia::Quincenal)
+        return error("La frecuencia debe ser mensual o quincenal.");
 
     const int n = cantidadCuotas(c.plazoMeses, c.frecuencia);
     const int periodos = periodosPorAnio(c.frecuencia);
     const std::vector<Fecha> venc =
         calcularVencimientos(c.fechaVenta, n, c.frecuencia);
+    if (static_cast<int>(venc.size()) != n || venc.back().anio > 9999)
+        return error("El plazo termina despues del anio 9999.");
 
     // Cuota fija (todas menos la ultima). Sin interes: capital / n half-up.
     // Con interes: formula amortizada en long double, redondeada al centavo;

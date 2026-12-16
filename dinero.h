@@ -31,4 +31,54 @@ inline std::string formatearMonto(Centavos c)
     return (negativo ? "-" : "") + std::to_string(abs / 100) + "." + centavos;
 }
 
+// (C3-B) Lee un DECIMAL de la base ("12.375000", "3400.00", "-1.5") como un
+// entero escalado a `decimales` digitos: parsearDecimal("12.375", 6) =
+// 12375000. Exacto, sin double. Rechaza vacio, separadores que no sean punto,
+// letras, decimales significativos de mas ("1.235" con 2) y desbordes.
+inline bool parsearDecimal(const std::string &texto, int decimales, std::int64_t &out)
+{
+    if (decimales < 0 || decimales > 9)
+        return false;
+    size_t i = 0;
+    const bool negativo = !texto.empty() && texto[0] == '-';
+    if (negativo)
+        i = 1;
+    std::int64_t valor = 0;
+    int leidos = 0;     // decimales ya incorporados
+    bool punto = false;
+    bool digitos = false;
+    for (; i < texto.size(); ++i) {
+        const char c = texto[i];
+        if (c == '.') {
+            if (punto)
+                return false;
+            punto = true;
+            continue;
+        }
+        if (c < '0' || c > '9')
+            return false;
+        digitos = true;
+        if (punto && leidos == decimales) {
+            if (c != '0')
+                return false;   // decimal significativo de mas
+            continue;
+        }
+        const std::int64_t digito = c - '0';
+        if (valor > (INT64_MAX - digito) / 10)
+            return false;
+        valor = valor * 10 + digito;
+        if (punto)
+            ++leidos;
+    }
+    if (!digitos)
+        return false;
+    for (; leidos < decimales; ++leidos) {
+        if (valor > INT64_MAX / 10)
+            return false;
+        valor *= 10;
+    }
+    out = negativo ? -valor : valor;
+    return true;
+}
+
 #endif

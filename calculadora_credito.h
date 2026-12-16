@@ -39,7 +39,7 @@ struct Fecha {
 bool operator==(const Fecha &a, const Fecha &b);
 bool esBisiesto(int anio);
 int diasDelMes(int anio, int mes);
-std::string formatearFecha(const Fecha &f); // "2026-12-31"
+std::string formatearFecha(const Fecha &f); // "2026-12-31"; "" si no es valida
 
 // Tasa nominal anual en millonesimas de punto porcentual, la misma precision
 // que DECIMAL(9,6): 12.5 % = 12'500'000. Cero = sin interes.
@@ -83,6 +83,10 @@ std::vector<Fecha> calcularVencimientos(const Fecha &venta, int cantidad,
 // desbordes y cualquier plan con una cuota <= 0 (capital demasiado chico
 // para tantas cuotas). Sum(capital de las cuotas) == capital siempre.
 ResultadoCuotas calcularCuotas(const CondicionesCredito &c);
+
+// (C3-B) JSON de cuotas para 45_SP_CREAR_FINANCIAMIENTO:
+// [{"numero":1,"vencimiento":"2026-02-28","capital":"5.00","interes":"0.00"}]
+std::string cuotasJson(const std::vector<Cuota> &cuotas);
 
 // Una fila de la matriz de tasas. Rangos [min, max); max vacio = sin tope.
 struct FilaTasa {

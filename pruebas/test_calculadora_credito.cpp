@@ -229,8 +229,49 @@ static void pruebasTasa()
     igual(amb.estado == EstadoTasa::Ambigua && !amb.fila, true, "S15 filas solapadas = Ambigua, no adivina");
 }
 
+// (C3-B) Avisos de la revision de C1 y helpers que usa la pantalla del fiado.
+static void pruebasC3()
+{
+    // R3-001 de C1: un valor de Frecuencia fuera del enum se rechaza.
+    ResultadoCuotas f = calcularCuotas({100000, 6, static_cast<Frecuencia>(7), 0, {2026, 1, 1}});
+    igual(f.ok == false && f.error == "La frecuencia debe ser mensual o quincenal." && f.cuotas.empty(), true,
+          "S5 frecuencia invalida se rechaza");
+    igual(cantidadCuotas(6, static_cast<Frecuencia>(7)), 0, "S5 cantidadCuotas de frecuencia invalida = 0");
+    // R3-002 de C1: formatearFecha no inventa una fecha.
+    igual(formatearFecha({2026, 2, 30}), std::string(""), "formatearFecha de 30 de febrero = vacio");
+    igual(formatearFecha({2026, 13, 1}), std::string(""), "formatearFecha de mes 13 = vacio");
+    // Aviso del verificador: ningun vencimiento despues del anio 9999.
+    ResultadoCuotas y = calcularCuotas({100000, 1, Frecuencia::Mensual, 0, {9999, 12, 31}});
+    igual(y.ok == false && y.error == "El plazo termina despues del anio 9999.", true,
+          "un plazo que pasa del anio 9999 se rechaza");
+
+    // parsearDecimal: los DECIMAL de la base, exactos y sin double.
+    std::int64_t v = 0;
+    igual(parsearDecimal("12.375000", 6, v) && v == 12375000, true, "parsear tasa 12.375000 en micro");
+    igual(parsearDecimal("3400.00", 2, v) && v == 340000, true, "parsear 3400.00 en centavos");
+    igual(parsearDecimal("3400", 2, v) && v == 340000, true, "parsear 3400 sin decimales");
+    igual(parsearDecimal("0.5", 2, v) && v == 50, true, "parsear 0.5 = 50 centavos");
+    igual(parsearDecimal("-1.25", 2, v) && v == -125, true, "parsear negativo");
+    igual(parsearDecimal("1.230", 2, v) && v == 123, true, "ceros de mas al final se aceptan");
+    igual(parsearDecimal("1.235", 2, v), false, "mas decimales de los permitidos se rechaza");
+    igual(parsearDecimal("", 2, v), false, "vacio se rechaza");
+    igual(parsearDecimal("1,5", 2, v), false, "coma se rechaza");
+    igual(parsearDecimal("12a", 2, v), false, "letras se rechazan");
+    igual(parsearDecimal(".", 2, v), false, "un punto solo se rechaza");
+    igual(parsearDecimal("99999999999999999999", 2, v), false, "desborde se rechaza");
+
+    // cuotasJson: lo que recibe 45_SP_CREAR_FINANCIAMIENTO.
+    ResultadoCuotas r = calcularCuotas({1000, 2, Frecuencia::Mensual, 0, {2026, 1, 31}});
+    igual(cuotasJson(r.cuotas),
+          std::string("[{\"numero\":1,\"vencimiento\":\"2026-02-28\",\"capital\":\"5.00\",\"interes\":\"0.00\"},"
+                      "{\"numero\":2,\"vencimiento\":\"2026-03-31\",\"capital\":\"5.00\",\"interes\":\"0.00\"}]"),
+          "cuotasJson arma el JSON del SP");
+    igual(cuotasJson({}), std::string("[]"), "cuotasJson vacio");
+}
+
 int main()
 {
+    pruebasC3();
     pruebasDinero();
     pruebasFechas();
     pruebasCuotas();
