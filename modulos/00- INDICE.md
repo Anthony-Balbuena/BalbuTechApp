@@ -167,8 +167,8 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 
 | Módulo | Objetos | Qué guarda | App |
 |---|---|---|---|
-| [INVENTARIO](<17- INVENTARIO.md>) | 2T · 6SP · 1TR · 2V · 1FN | Stock actual, mínimo y ubicación, más el kardex de movimientos (absorbe el 20). | ◐ |
-| [HISTORIAL_MOVIMIENTOS_PRODUCTO](<32- HISTORIAL_MOVIMIENTOS_PRODUCTO.md>) | 2T · 4SP · 4TR | El mismo movimiento, con stock antes y después; más el mapa producto–proveedor (absorbe el 40). | ◐ |
+| [INVENTARIO](<17-INVENTARIO.md>) | 2T · 6SP · 1TR · 2V · 1FN | Stock actual, mínimo y ubicación, más el kardex de movimientos (absorbe el 20). | ◐ |
+| [HISTORIAL_MOVIMIENTOS_PRODUCTO](<32-HISTORIAL_MOVIMIENTOS_PRODUCTO.md>) | 2T · 4SP · 4TR | El mismo movimiento, con stock antes y después; más el mapa producto–proveedor (absorbe el 40). | ◐ |
 
 ### Compras
 
@@ -185,14 +185,14 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 | [GARANTIAS](<25-GARANTIAS.md>) | 4T · 13SP · 5TR | Garantía, reclamo, asignación, reparación y el flujo completo (absorbe el 27, el 34, el 35 y el 63; 13 rutinas distintas). | ✅ |
 | [DEVOLUCIONES](<26-DEVOLUCIONES.md>) | 1T · 2SP · 5TR · 2V | Devolución de mercancía del cliente. | ✅ |
 | [CREDITO](<45-CREDITO.md>) | 6T · 3TR | Ventas fiadas: política, promociones, matriz de tasas, contratos, cuotas y aplicación de abonos; permisos `CREDITO_*` (16/12/2026, fase C2). | — |
-| [LECTURAS_VENTAS](<39- LECTURAS_VENTAS.md>) | 30SP · 2V | Las consultas de solo lectura de ventas, compras y caja (absorbe el reporte paginado del 60 y las ganancias del 38). | ✅ |
+| [LECTURAS_VENTAS](<39-LECTURAS_VENTAS.md>) | 30SP · 2V | Las consultas de solo lectura de ventas, compras y caja (absorbe el reporte paginado del 60 y las ganancias del 38). | ✅ |
 
 ### RRHH y personal
 
 | Módulo | Objetos | Qué guarda | App |
 |---|---|---|---|
 | [EMPLEADOS](<8-EMPLEADOS.md>) | 2T · 14SP · 3TR | Empleados, cargo, salario y estado, el `UNIQUE` de cédula (absorbe el 59), los contratos (absorbe el 42) y la nómina: recibo con los bonos del mes y su pago. | ◐ |
-| [USUARIOS](<10- USUARIOS.md>) | 1T · 8SP · 1TR | Cuentas de acceso, atadas a un empleado y un rol. | ✅ |
+| [USUARIOS](<10-USUARIOS.md>) | 1T · 8SP · 1TR | Cuentas de acceso, atadas a un empleado y un rol. | ✅ |
 | [ASISTENCIA_EMPLEADOS](<11-ASISTENCIA_EMPLEADOS.md>) | 1T · 6SP · 1TR | Entrada y salida por día. | ✅ |
 | [VACACIONES_EMPLEADOS](<12-VACACIONES_EMPLEADOS.md>) | 1T · 8SP · 2TR | Solicitudes y cupo de vacaciones. | ✅ |
 | [PERMISOS_EMPLEADOS](<13-PERMISOS_EMPLEADOS.md>) | 2T · 6SP · 3TR · 2V | Permisos y ausencias del empleado, y su bitácora de auditoría (absorbe el 30 y el 69). | ✅ |

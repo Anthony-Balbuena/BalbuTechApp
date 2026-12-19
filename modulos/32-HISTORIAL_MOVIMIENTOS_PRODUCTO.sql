@@ -232,7 +232,7 @@ a la que ya escribia el trigger de negocio (o la de
 17_TR_REGISTRAR_HISTORIAL_INVENTARIO, tambien eliminado): cada movimiento
 dejaba 3 filas en el historial.
 Desde esta fase el historial lo escribe UNA sola vez quien hace el
-movimiento (lista completa en 17- INVENTARIO.sql).
+movimiento (lista completa en 17-INVENTARIO.sql).
 */
 
 

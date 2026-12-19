@@ -13,7 +13,7 @@ reportes de stock.
 > manual y sus consultas viven ahora **en este mismo archivo**, al final, en la
 > sección «MOVIMIENTOS_INVENTARIO (ex módulo 20)».
 
-Fuente: `modulos/17- INVENTARIO.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/17-INVENTARIO.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 
@@ -154,7 +154,7 @@ sección, arriba) y `HISTORIAL_MOVIMIENTOS_PRODUCTO` (32).
 > **21** y las devoluciones al **26**. La sección quedó como tabla + SP de ajuste
 > manual + kardex.
 
-Fuente: `modulos/17- INVENTARIO.sql`, sección del ex módulo `20` · Base:
+Fuente: `modulos/17-INVENTARIO.sql`, sección del ex módulo `20` · Base:
 `BALBU_TECH` · Revisado: 20/10/2026 · Fusionado: 14/11/2026.
 
 ### Tablas

@@ -15,7 +15,7 @@ mapa también necesita `COMPRAS` (19).
 > viven ahora **en este mismo archivo**, al final, en la sección
 > «PRODUCTO_PROVEEDOR (ex módulo 40)».
 
-Fuente: `modulos/32- HISTORIAL_MOVIMIENTOS_PRODUCTO.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/32-HISTORIAL_MOVIMIENTOS_PRODUCTO.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 
@@ -102,7 +102,7 @@ Corre `FOLLOWS TR_MARCAR_VENTA_DEVUELTA`, o sea **después** de
 | `TR_HISTORIAL_DEVOLUCION` sobre `DETALLES_DEVOLUCION` | La tabla no existe; las devoluciones viven enteras en `DEVOLUCIONES`. Quedó comentado y con su `DROP` para limpiar bases viejas. |
 
 > Regla que quedó: **una sola fila por movimiento**, escrita por quien lo hizo
-> (la lista completa está en `17- INVENTARIO.sql`).
+> (la lista completa está en `17-INVENTARIO.sql`).
 
 ## Reglas de negocio
 
@@ -132,7 +132,7 @@ no lo reemplaza ni lo modifica.
 **Depende de:** `PRODUCTOS` (9), `PROVEEDORES` (5) y, por el trigger,
 `COMPRAS` y `DETALLE_COMPRA` (19).
 
-Fuente: `modulos/32- HISTORIAL_MOVIMIENTOS_PRODUCTO.sql`, sección del ex módulo
+Fuente: `modulos/32-HISTORIAL_MOVIMIENTOS_PRODUCTO.sql`, sección del ex módulo
 `40` · Base: `BALBU_TECH` · Revisado: 20/10/2026 · Fusionado: 14/11/2026.
 
 ### Tablas

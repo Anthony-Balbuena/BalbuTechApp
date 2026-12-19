@@ -48,7 +48,7 @@ R --database="$DB" <"$TMP/clone.sql"
 R --database="$DB" <db/mapear-permisos.sql >"$TMP/mapping.log"
 python3 - <<'PY' >"$TMP/header.sql"
 import re
-s=open('modulos/39- LECTURAS_VENTAS.sql').read()
+s=open('modulos/39-LECTURAS_VENTAS.sql').read()
 m=re.search(r'CREATE PROCEDURE SP_COMPRA_ENCABEZADO\([\s\S]*?END\s*//',s)
 assert m
 ddl=m.group().replace('BEGIN', "BEGIN\nCALL SP_EXIGIR_PERMISO('SP_COMPRA_ENCABEZADO');", 1)

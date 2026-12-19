@@ -16,7 +16,7 @@ a mano en el `.cpp`.
 > `SP_REPORTE_PERIODO_GANANCIA` viven ahora **en este mismo archivo**, al final,
 > en la sección «GANANCIAS (ex módulo 38)».
 
-Fuente: `modulos/39- LECTURAS_VENTAS.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
+Fuente: `modulos/39-LECTURAS_VENTAS.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
 
 ## Lecturas de ventas (`ventas.cpp`)
 
@@ -259,7 +259,7 @@ La ganancia va sobre la **base sin IVA**: el impuesto no es ganancia.
 **Depende de:** `DETALLES_VENTA` (21), `VENTAS` (21) y `DEVOLUCIONES` (26).
 **Es usado por:** `ventas.cpp` (`SP_REPORTE_PERIODO_GANANCIA`). Las dos vistas, no.
 
-Fuente: `modulos/39- LECTURAS_VENTAS.sql`, sección del ex módulo `38` · Base:
+Fuente: `modulos/39-LECTURAS_VENTAS.sql`, sección del ex módulo `38` · Base:
 `BALBU_TECH` · Revisado: 20/10/2026 · Fusionado: 14/11/2026.
 
 > **Las dos vistas viven al final del archivo, y los SP que las consultan están

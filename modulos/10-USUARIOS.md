@@ -8,7 +8,7 @@ guarda la contraseña como **hash PBKDF2**. La cuenta arranca `ACTIVO`.
 **Es usado por:** `LOG_USUARIOS` (29), `PERMISOS_RO` (36) y `AUDITORIA_SISTEMA`
 (6).
 
-Fuente: `modulos/10- USUARIOS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/10-USUARIOS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 

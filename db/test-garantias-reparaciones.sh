@@ -29,7 +29,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 # Reimportar los modulos que el test toca: sobre una base existente los 1050
 # (tabla existe) y 1061 (indice/columna duplicada) son el resultado esperado.
-for MOD in "modulos/9-PRODUCTOS.sql" "modulos/17- INVENTARIO.sql" "modulos/25-GARANTIAS.sql"; do
+for MOD in "modulos/9-PRODUCTOS.sql" "modulos/17-INVENTARIO.sql" "modulos/25-GARANTIAS.sql"; do
     log=$(mktemp)
     mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
         --default-character-set=utf8mb4 --database="$DB_NAME" --force \

@@ -218,7 +218,7 @@ R --database="$DB" <"$TMP/clone.sql"
 R --database="$DB" <db/mapear-permisos.sql >"$TMP/mapping.log"
 python3 - <<'PY' >"$TMP/header.sql"
 import re
-source = open('modulos/39- LECTURAS_VENTAS.sql').read()
+source = open('modulos/39-LECTURAS_VENTAS.sql').read()
 match = re.search(r'CREATE PROCEDURE SP_COMPRA_ENCABEZADO\([\s\S]*?END\s*//', source)
 assert match, 'SP_COMPRA_ENCABEZADO definition not found'
 ddl = match.group().replace('BEGIN', "BEGIN\nCALL SP_EXIGIR_PERMISO('SP_COMPRA_ENCABEZADO');", 1)
@@ -1032,7 +1032,7 @@ fi
 # 32-, which declares FOLLOWS TR_MARCAR_VENTA_DEVUELTA.
 python3 - <<'PY' >"$TMP/case9.sql"
 import re
-source = open('modulos/32- HISTORIAL_MOVIMIENTOS_PRODUCTO.sql').read()
+source = open('modulos/32-HISTORIAL_MOVIMIENTOS_PRODUCTO.sql').read()
 match = re.search(r'^CREATE TRIGGER TR_HISTORIAL_DEVOLUCION\b[\s\S]*?END\s*//', source, re.M)
 assert match, 'TR_HISTORIAL_DEVOLUCION definition not found'
 ddl = match.group()
