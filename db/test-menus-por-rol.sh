@@ -1415,13 +1415,14 @@ elif [ "$rc_ven_ven" -ne 0 ]; then
 else
     submenu_ven_ven=$(awk '/=== MODULO DE VENTAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_ven_ven")
     n_sub_ven_ven=$(printf '%s\n' "$submenu_ven_ven" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_ven_ven" -ne 10 ]; then
-        echo "FALLO VENDEDOR/Ventas: $n_sub_ven_ven opciones, se esperaban 10"
+    if [ "$n_sub_ven_ven" -ne 12 ]; then
+        echo "FALLO VENDEDOR/Ventas: $n_sub_ven_ven opciones, se esperaban 12"
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Venta rapida (carrito)" "Ver venta con IVA" "Cancelar venta" \
                  "Anular pago" "Devolucion de venta" "Cierre de caja" \
                  "Cobrar venta" "Historial de venta" "Garantias" \
+                 "Cobrar cuota (credito)" "Reimprimir recibo" \
                  "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_ven_ven" | grep -Fq "$label"; then
             echo "FALLO VENDEDOR/Ventas: falta la opcion '$label'"
@@ -1429,15 +1430,16 @@ else
         fi
     done
     for label in "Reporte por rango" "Ganancias" "Reporte por periodo" \
-                 "Ganancias por periodo" "Exportar datos para la web"; do
+                 "Ganancias por periodo" "Exportar datos para la web" \
+                 "Reversar abono"; do
         if printf '%s\n' "$submenu_ven_ven" | grep -Fq "$label"; then
-            echo "FALLO VENDEDOR/Ventas: el submenu muestra '$label' sin CONSULTAR_REPORTES"
+            echo "FALLO VENDEDOR/Ventas: el submenu muestra '$label' sin su permiso"
             fail=1; fallos=$((fallos+1))
         fi
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK VENDEDOR/Ventas (10 opciones, sin reportes)"
+        echo "OK VENDEDOR/Ventas (12 opciones, sin reportes ni reverso)"
     fi
 fi
 

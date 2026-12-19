@@ -52,4 +52,8 @@ bool registrarFiado(int idVenta, int idEmpleado, PlanFiado &plan);
 // Despues del commit.
 void confirmarFiado(int idVenta, const PlanFiado &plan);
 
+// (T4b) Lista los metodos de pago y pide el ID. false si no hay ninguno o se cancela.
+// La usan la inicial del fiado y el cobro de cuotas (credito_cobro.cpp).
+bool elegirMetodoPago(int &idMetodo, const std::string &mensaje = "ID metodo para la inicial: ");
+
 #endif

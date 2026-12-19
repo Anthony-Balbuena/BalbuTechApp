@@ -232,7 +232,10 @@ bool autorizarSupervisor(const string &usuario, const string &clave, string &tok
     }
 }
 
-bool elegirMetodoPago(int &idMetodo)
+
+} // namespace
+
+bool elegirMetodoPago(int &idMetodo, const string &mensaje)
 {
     try {
         unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
@@ -250,15 +253,13 @@ bool elegirMetodoPago(int &idMetodo)
             cout << ROJO << "Sin metodos de pago registrados." << RESET << endl;
             return false;
         }
-        idMetodo = (int)leerNumeroConIntentos("ID metodo para la inicial: ", 1, 999999999);
+        idMetodo = (int)leerNumeroConIntentos(mensaje, 1, 999999999);
         return true;
     } catch (const sql::SQLException &e) {
         cout << ROJO << e.what() << RESET << endl;
         return false;
     }
 }
-
-} // namespace
 
 bool prepararFiado(const vector<LineaFiado> &lineas, PlanFiado &plan)
 {
@@ -351,7 +352,7 @@ bool prepararFiado(const vector<LineaFiado> &lineas, PlanFiado &plan)
             }
         }
 
-        if (plan.inicial > 0 && !elegirMetodoPago(plan.idMetodoPago)) return false;
+        if (plan.inicial > 0 && !elegirMetodoPago(plan.idMetodoPago, "ID metodo para la inicial: ")) return false;
 
         string confirmar = leerDatoSeguro("Confirmar la venta fiada? (s/n): ");
         if (confirmar != "s" && confirmar != "S") {

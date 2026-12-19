@@ -399,8 +399,8 @@ visible**. Cada opción pide un permiso; `Volver` es siempre visible.
 
 ### Mapa del submenú de Ventas
 
-El submenú conserva el orden histórico de 15 opciones, pero **numera solo lo
-visible**. Cada opción pide un permiso; `Volver` es siempre visible.
+El submenú conserva el orden histórico de 18 opciones (las tres de crédito van al
+final, antes de `Volver`, para no renumerar las existentes; T4b), pero **numera solo lo visible**. Cada opción pide un permiso; `Volver` es siempre visible.
 
 | # | Opción | Permiso |
 |---|---|---|
@@ -418,13 +418,17 @@ visible**. Cada opción pide un permiso; `Volver` es siempre visible.
 | 12 | Garantias | `GESTIONAR_VENTAS` |
 | 13 | Historial de venta | `CONSULTAR_HISTORIAL_VENTA` |
 | 14 | Exportar datos para la web | `CONSULTAR_REPORTES` |
-| 15 | Volver al Menu Principal | *(siempre)* |
+| 15 | Cobrar cuota (credito) | `CREDITO_COBRAR` |
+| 16 | Reimprimir recibo | `CREDITO_COBRAR` o `CREDITO_VER` |
+| 17 | Reversar abono | `CREDITO_REVERSAR` |
+| 18 | Volver al Menu Principal | *(siempre)* |
 
 > **El corte ahora se ve desde la app**: `VENDEDOR` tiene `GESTIONAR_VENTAS`
-> pero ya no `CONSULTAR_REPORTES`, así que ve 10 opciones (las 7 de gestión,
-> `Historial de venta`, `Garantías` y `Volver`) y ninguna de reportes ni
-> ganancias. `ADMIN`, `GERENTE` y `SUBGERENTE` conservan `CONSULTAR_REPORTES` y
-> siguen viendo las 15. Queda fijado en `db/test-menus-por-rol.sh` con VENDEDOR
+> pero ya no `CONSULTAR_REPORTES`, así que ve 12 opciones (las 7 de gestión,
+> `Cobrar cuota (credito)`, `Reimprimir recibo`, `Historial de venta`, `Garantías`
+> y `Volver`) y ninguna de reportes ni ganancias. `ADMIN`, `GERENTE` y
+> `SUBGERENTE` conservan `CONSULTAR_REPORTES` y siguen viendo las opciones de
+> reportes (`ADMIN` ve 18 en total). Queda fijado en `db/test-menus-por-rol.sh` con VENDEDOR
 > y con un rol sintético. `Exportar datos para la web` perdió el chequeo interno
 > que tenía dentro del `switch`: ahora la opción ni se muestra sin el permiso.
 

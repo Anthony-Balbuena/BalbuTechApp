@@ -19,6 +19,7 @@
 #include "tabla.h"
 #include "web_export.h"
 #include "credito_pos.h"
+#include "credito_cobro.h"
 #include "ventas.h"
 
 using namespace std;
@@ -41,7 +42,8 @@ namespace {
 enum class AccionVenta {
     VentaRapida, VerVentaIVA, CancelarVenta, AnularPago, Devolucion,
     ReporteRango, CierreCaja, Ganancias, CobrarVenta, ReportePeriodo,
-    GananciasPeriodo, Garantias, Historial, ExportarWeb, Volver
+    GananciasPeriodo, Garantias, Historial, ExportarWeb, CobrarCuota, ReimprimirRecibo,
+    ReversarAbono, Volver
 };
 
 struct OpcionVenta {
@@ -80,6 +82,11 @@ static const vector<OpcionVenta>& opcionesVentas() {
                                                                AccionVenta::Garantias},
         {"Historial de venta",           {"CONSULTAR_HISTORIAL_VENTA"}, AccionVenta::Historial},
         {"Exportar datos para la web",   {"CONSULTAR_REPORTES"}, AccionVenta::ExportarWeb},
+        // (20/12/2026, T4b) Abonos de credito: cobrar, reimprimir y reversar (S12, S13, S22).
+        // Van al final para no renumerar las opciones que ya existian.
+        {"Cobrar cuota (credito)",       {"CREDITO_COBRAR"},     AccionVenta::CobrarCuota},
+        {"Reimprimir recibo",            {"CREDITO_COBRAR", "CREDITO_VER"}, AccionVenta::ReimprimirRecibo},
+        {"Reversar abono",               {"CREDITO_REVERSAR"},   AccionVenta::ReversarAbono},
         {"Volver al Menu Principal",     {},                    AccionVenta::Volver}
     };
     return opciones;
@@ -994,6 +1001,11 @@ static void anularPagoUI() {
         cout << "\n--------------------------------------------" << endl;
         cout << ">>> " << respuesta << " <<<" << endl;
         cout << "--------------------------------------------" << endl;
+        // (T4b, S13) Una venta fiada no se anula por aqui: la base lo rechaza y el abono se reversa.
+        if (respuesta.find("FIADA") != string::npos) {
+            cout << AMARILLO << "Para un abono de venta fiada use \"Reversar abono\" (motivo obligatorio)."
+                 << RESET << endl;
+        }
         drenarResultados(pstmt.get());
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
@@ -2475,6 +2487,9 @@ void ejecutarSubmenuVentas() {
             case AccionVenta::Garantias:        ejecutarSubmenuGarantias(); break;
             case AccionVenta::Historial:        historialVentaUI(); break;
             case AccionVenta::ExportarWeb:      exportarDatosWeb(); break;
+            case AccionVenta::CobrarCuota:      cobrarCuotaUI(); break;
+            case AccionVenta::ReimprimirRecibo: reimprimirReciboUI(); break;
+            case AccionVenta::ReversarAbono:    reversarAbonoUI(); break;
             case AccionVenta::Volver:           return;
         }
         pausar();

@@ -251,6 +251,26 @@ Este SP no confía en la pantalla:
 El contrato nace `ACTIVO` con sus líneas, sus cuotas y la copia JSON de las
 condiciones.
 
+## App: cobrar, reimprimir y reversar (T4b)
+
+Ventas (submenú) tiene tres opciones nuevas, con la misma regla de permisos que el resto del menú
+(`credito_cobro.cpp`; el menú está en `ventas.cpp`):
+
+| Opción | Permiso | Qué hace |
+|---|---|---|
+| Cobrar cuota (credito) | `CREDITO_COBRAR` | Cliente por cédula o ID → contrato activo → cuotas y cancelación de hoy → monto (Enter = próxima cuota, `t` = cancelación total) → método → confirmar → `45_SP_REGISTRAR_ABONO`. Pide un turno ABIERTO (si hay varios, elige uno). Una clave `UUID` por confirmación; si se corta la conexión, reintenta con la **misma** clave. |
+| Reimprimir recibo | `CREDITO_COBRAR` o `CREDITO_VER` | Rearma el recibo desde la base (foto del cobro: `PAGOS.SALDO_RESTANTE` y `APLICACIONES_PAGO`). Un abono anulado sale marcado `ANULADO` con fecha y motivo. |
+| Reversar abono | `CREDITO_REVERSAR` | Lista los abonos de turnos ABIERTOS, pide el ID y el motivo (obligatorio) y llama a `45_SP_REVERSAR_ABONO`. Muestra su mensaje, incluido el `AVISO` si el bono ya fue pagado. |
+
+**Recibo (S22).** Número `REC-<ID_PAGO>`, fecha, cliente y cédula, contrato y venta, monto cobrado,
+método, desglose por cuota (mora, interés, capital), saldo restante, estado del contrato al cobro y
+cajero. Se muestra en pantalla y se guarda en `recibos/REC-<ID_PAGO>.txt` (UTF-8, carpeta relativa al
+directorio de trabajo; `recibos/` está en `.gitignore`). Siempre se arma desde la base, así que la
+pantalla, el archivo y la reimpresión coinciden, y un replay no cambia el contenido.
+
+**Anular pago (contado).** Para un pago de una venta fiada, la base rechaza `SP_ANULAR_PAGO` y la pantalla
+apunta a `Reversar abono`. Los pagos de contado no cambian.
+
 ## Permisos
 
 Los permisos se asignan a los roles solo cuando la corrida los crea. Así,
