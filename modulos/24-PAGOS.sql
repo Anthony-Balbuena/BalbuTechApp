@@ -20,10 +20,24 @@ CREATE TABLE PAGOS (
     MONTO_RECIBIDO DECIMAL(10, 2) NULL CHECK (MONTO_RECIBIDO >= MONTO),
     CLAVE_IDEMPOTENCIA CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     FECHA TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    -- (20/12/2026, T4a) Un pago se anula, no se borra: ESTADO ANULADO con quien,
+    -- cuando y por que. ID_TURNO = turno de caja en que se cobro (abonos, S12).
+    ESTADO ENUM('ACTIVO', 'ANULADO') NOT NULL DEFAULT 'ACTIVO',
+    ID_TURNO INT NULL,
+    FECHA_ANULACION DATETIME NULL,
+    ID_EMPLEADO_ANULA INT NULL,
+    MOTIVO_ANULACION VARCHAR(255) NULL,
+    -- (T4a, receipt) Foto del abono al cobrarlo: saldo que quedaba y estado del
+    -- contrato. Un replay devuelve esta foto, no el saldo de hoy. NULL = no es abono.
+    SALDO_RESTANTE DECIMAL(12, 2) NULL,
+    CONTRATO_ESTADO_COBRO VARCHAR(20) NULL,
     PRIMARY KEY (ID_PAGO),
     CONSTRAINT FK_PAGO_VENTA FOREIGN KEY (ID_VENTA) REFERENCES VENTAS (ID_VENTA) ON DELETE CASCADE,
     CONSTRAINT FK_PAGO_METODO FOREIGN KEY (ID_METODO_PAGO) REFERENCES METODOS_PAGO (ID_METODO_PAGO),
     CONSTRAINT FK_PAGO_EMPLEADO FOREIGN KEY (ID_EMPLEADO) REFERENCES EMPLEADOS (ID_EMPLEADO),
+    CONSTRAINT FK_PAGO_ANULA_EMPLEADO FOREIGN KEY (ID_EMPLEADO_ANULA) REFERENCES EMPLEADOS (ID_EMPLEADO),
+    CONSTRAINT CK_PAGO_ANULACION CHECK ((ESTADO = 'ACTIVO' AND FECHA_ANULACION IS NULL AND ID_EMPLEADO_ANULA IS NULL)
+        OR (ESTADO = 'ANULADO' AND FECHA_ANULACION IS NOT NULL AND ID_EMPLEADO_ANULA IS NOT NULL)),
     CONSTRAINT UQ_PAGOS_IDEMPOTENCIA UNIQUE (CLAVE_IDEMPOTENCIA),
     -- Busca y ordena los pagos por fecha, util para los reportes de caja y el cierre del
     -- dia.
@@ -50,6 +64,9 @@ DROP PROCEDURE IF EXISTS 24_SP_REGISTRAR_PAGO;
 
 -- ============================================================
 -- VERSION NUEVA (la que se crea) - P9
+-- (20/12/2026, T4a) Una venta con contrato ACTIVO o LIQUIDADO se cobra solo
+-- como abono (45_SP_REGISTRAR_ABONO). Una clave que ya se anulo no vuelve a
+-- dar EXITO: se rechaza.
 -- ============================================================
 CREATE PROCEDURE 24_SP_REGISTRAR_PAGO(
     IN P_ID_VENTA INT,
@@ -70,6 +87,7 @@ proc_label: BEGIN
     DECLARE V_MONTO_EXISTE DECIMAL(10, 2);
     DECLARE V_ID_EMPLEADO_EXISTE INT DEFAULT 0;
     DECLARE V_MONTO_RECIBIDO_EXISTE DECIMAL(10, 2);
+    DECLARE V_ESTADO_EXISTE VARCHAR(10);
 
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
@@ -99,9 +117,9 @@ proc_label: BEGIN
     SELECT COUNT(*) INTO V_CLAVE_EXISTE
       FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = P_CLAVE_IDEMPOTENCIA;
     IF V_CLAVE_EXISTE > 0 THEN
-        SELECT ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, MONTO_RECIBIDO
+        SELECT ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, MONTO_RECIBIDO, ESTADO
           INTO V_ID_VENTA_EXISTE, V_ID_METODO_EXISTE, V_MONTO_EXISTE,
-               V_ID_EMPLEADO_EXISTE, V_MONTO_RECIBIDO_EXISTE
+               V_ID_EMPLEADO_EXISTE, V_MONTO_RECIBIDO_EXISTE, V_ESTADO_EXISTE
           FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = P_CLAVE_IDEMPOTENCIA;
         IF V_ID_VENTA_EXISTE <> P_ID_VENTA
            OR NOT (V_ID_METODO_EXISTE <=> P_ID_METODO_PAGO)
@@ -110,6 +128,9 @@ proc_label: BEGIN
            OR NOT (V_MONTO_RECIBIDO_EXISTE <=> IFNULL(P_MONTO_RECIBIDO, P_MONTO)) THEN
             SIGNAL SQLSTATE '45000'
               SET MESSAGE_TEXT = 'ERROR: LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO.';
+        END IF;
+        IF V_ESTADO_EXISTE = 'ANULADO' THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: ESE PAGO YA FUE ANULADO.';
         END IF;
         SELECT NOMBRE INTO V_NOMBRE_EMPLEADO FROM EMPLEADOS WHERE ID_EMPLEADO = P_ID_EMPLEADO;
         IF V_PROPIA_TRANSACCION = 1 THEN COMMIT; END IF;
@@ -144,6 +165,14 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
+    -- 3b. (T4a, S12) Lo fiado se cobra como abono a sus cuotas, no como contado.
+    IF EXISTS (SELECT 1 FROM FINANCIAMIENTOS
+                WHERE ID_VENTA = P_ID_VENTA AND ESTADO IN ('ACTIVO', 'LIQUIDADO')) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: LA VENTA ES FIADA; LOS COBROS SE REGISTRAN COMO ABONO A LA CUOTA.';
+        LEAVE proc_label;
+    END IF;
+
     -- 4. Insertar el pago: lo aplicado (MONTO) y lo entregado (MONTO_RECIBIDO);
     --    si el parametro no viene, se guarda igual a MONTO (vuelto 0)
     INSERT INTO PAGOS (ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, MONTO_RECIBIDO, CLAVE_IDEMPOTENCIA)
@@ -164,21 +193,17 @@ DELIMITER //
 DROP PROCEDURE IF EXISTS SP_ANULAR_PAGO ;
 /*
 SP_ANULAR_PAGO
-Anula un pago que se registro por error. Al borrarlo los totales vuelven a
-cuadrar solos, porque todo se calcula con SUM sobre PAGOS. Si con eso la venta
-deja de estar cobrada al 100%, la venta vuelve a EN_PROCESO y se elimina el
-bono del 1% que se habia creado al cobrar (solo si sigue PENDIENTE; si ya
-fue aprobado se deja para que lo resuelva nomina).
-No se puede anular un pago de una venta CANCELADA ni DEVUELTA.
-NOTA (Parte 4, 07/10/2026): es el unico camino para deshacer un cobro.
+Anula un pago de contado que se registro por error. (T4a, 20/12/2026) Ya no
+borra la fila: la marca ANULADO con quien y cuando (rastro), y todos los
+totales (SUM sobre PAGOS) cuentan solo los ACTIVO. Si con eso la venta deja
+de estar cobrada al 100%, la venta vuelve a EN_PROCESO y se quita el bono del
+1% PENDIENTE (si ya fue aprobado se deja para que lo resuelva nomina).
+No se puede anular un pago de una venta CANCELADA ni DEVUELTA, ni un pago de
+una venta fiada (ahi el camino es el reverso de abono, 45_SP_REVERSAR_ABONO).
 Patron de TRANSACCION PROPIA: si nadie abrio una (@@in_transaction = 0)
 la abre y la cierra con COMMIT; si venimos de adentro de otra, no la
 toca y el EXIT HANDLER hace ROLLBACK solo cuando la transaccion es suya
-(y RESIGNAL para que el que llama decida). Al borrar el pago, si la
-venta deja de estar cobrada al 100%: se reabre a EN_PROCESO y se borra
-el bono del 1% PENDIENTE (si ya esta APROBADO se deja - lo resuelve
-nomina). Con la venta reaberta y sin pagos, ya califica para
-SP_CANCELAR_VENTA (ese era el bloqueo del paso 3 de alla).
+(y RESIGNAL para que el que llama decida).
 */
 CREATE PROCEDURE SP_ANULAR_PAGO(
     IN P_ID_PAGO INT,
@@ -188,6 +213,7 @@ proc_label: BEGIN
     DECLARE V_PROPIA_TRANSACCION INT DEFAULT 0;
     DECLARE V_ID_VENTA INT;
     DECLARE V_MONTO DECIMAL(10, 2);
+    DECLARE V_ESTADO_PAGO VARCHAR(10);
     DECLARE V_ESTADO VARCHAR(20);
     DECLARE V_TOTAL_VENTA DECIMAL(12, 2);
     DECLARE V_TOTAL_PAGADO DECIMAL(12, 2);
@@ -217,12 +243,22 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- 2. El pago debe existir
-    SELECT ID_VENTA, MONTO INTO V_ID_VENTA, V_MONTO
+    -- 2. El pago debe existir y seguir ACTIVO
+    SELECT ID_VENTA, MONTO, ESTADO INTO V_ID_VENTA, V_MONTO, V_ESTADO_PAGO
     FROM PAGOS WHERE ID_PAGO = P_ID_PAGO;
 
     IF V_ID_VENTA IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL PAGO NO EXISTE.';
+        LEAVE proc_label;
+    END IF;
+    IF V_ESTADO_PAGO = 'ANULADO' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL PAGO YA ESTA ANULADO.';
+        LEAVE proc_label;
+    END IF;
+    IF EXISTS (SELECT 1 FROM FINANCIAMIENTOS
+                WHERE ID_VENTA = V_ID_VENTA AND ESTADO IN ('ACTIVO', 'LIQUIDADO')) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: LA VENTA ES FIADA; EL PAGO SE REVIERTE CON EL REVERSO DE ABONO.';
         LEAVE proc_label;
     END IF;
 
@@ -235,7 +271,7 @@ proc_label: BEGIN
     SELECT BRUTO_NETO INTO V_BRUTO
       FROM VW_VENTA_NETA WHERE ID_VENTA = V_ID_VENTA;
     SELECT IFNULL(SUM(MONTO), 0) INTO V_TOTAL_PAGADO
-    FROM PAGOS WHERE ID_VENTA = V_ID_VENTA;
+    FROM PAGOS WHERE ID_VENTA = V_ID_VENTA AND ESTADO = 'ACTIVO';
 
     IF V_ESTADO NOT IN ('EN_PROCESO', 'REALIZADA') THEN
         SIGNAL SQLSTATE '45000'
@@ -243,12 +279,16 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- 4. Borra el pago
-    DELETE FROM PAGOS WHERE ID_PAGO = P_ID_PAGO;
+    -- 4. Marca el pago ANULADO con su rastro (no se borra nada)
+    UPDATE PAGOS
+       SET ESTADO = 'ANULADO',
+           FECHA_ANULACION = NOW(),
+           ID_EMPLEADO_ANULA = P_ID_EMPLEADO
+     WHERE ID_PAGO = P_ID_PAGO;
 
-    -- 5. Recalcula lo cobrado
+    -- 5. Recalcula lo cobrado (solo pagos ACTIVO)
     SELECT IFNULL(SUM(MONTO), 0) INTO V_TOTAL_PAGADO
-    FROM PAGOS WHERE ID_VENTA = V_ID_VENTA;
+    FROM PAGOS WHERE ID_VENTA = V_ID_VENTA AND ESTADO = 'ACTIVO';
 
     -- 6. Si dejo de estar cobrada al 100% del BRUTO, se reabre y se quita el bono del 1%
     IF V_ESTADO = 'REALIZADA' AND V_TOTAL_PAGADO < V_BRUTO THEN
@@ -291,6 +331,9 @@ dentro del MISMO INSERT que hace 24_SP_REGISTRAR_PAGO, antes de guardar:
 1) la venta esta abierta (EN_PROCESO) y 2) pagado + nuevo <= TOTAL; si no
 cuadra, SIGNAL y no se guarda nada. Nunca mira MONTO_RECIBIDO (el vuelto):
 solo MONTO, lo que se aplica a la venta.
+NOTA (T4a, 20/12/2026): solo cuentan los pagos ACTIVO. Con contrato de
+credito vivo (ACTIVO o LIQUIDADO) el tope no es el BRUTO: el abono trae
+interes y mora, y 45_SP_REGISTRAR_ABONO ya lo limita contra las cuotas.
 */
 CREATE TRIGGER TR_VALIDAR_MONTO_PAGO
 BEFORE INSERT ON PAGOS
@@ -299,22 +342,27 @@ BEGIN
     DECLARE V_TOTAL_VENTA DECIMAL(10, 2);
     DECLARE V_TOTAL_PAGADO DECIMAL(10, 2);
     DECLARE V_ESTADO VARCHAR(20);
+    DECLARE V_FINANCIADA INT DEFAULT 0;
     -- (11/10/2026) Cobro por BRUTO.
 
     SELECT TOTAL, ESTADO INTO V_TOTAL_VENTA, V_ESTADO FROM VENTAS WHERE ID_VENTA = NEW.ID_VENTA;
-    SELECT IFNULL(SUM(MONTO), 0) INTO V_TOTAL_PAGADO FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA;
+    SELECT IFNULL(SUM(MONTO), 0) INTO V_TOTAL_PAGADO FROM PAGOS
+     WHERE ID_VENTA = NEW.ID_VENTA AND ESTADO = 'ACTIVO';
 
     -- (29/10/2026) BRUTO neto de devoluciones (VW_VENTA_NETA).
     SELECT BRUTO_NETO INTO V_TOTAL_VENTA
       FROM VW_VENTA_NETA WHERE ID_VENTA = NEW.ID_VENTA;
 
+    SELECT COUNT(*) INTO V_FINANCIADA FROM FINANCIAMIENTOS
+     WHERE ID_VENTA = NEW.ID_VENTA AND ESTADO IN ('ACTIVO', 'LIQUIDADO');
+
     IF V_ESTADO <> 'EN_PROCESO' THEN
-        SIGNAL SQLSTATE '45000' 
+        SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'ERROR: LA VENTA NO ESTA ABIERTA PARA RECIBIR PAGOS.';
     END IF;
 
-    IF (V_TOTAL_PAGADO + NEW.MONTO) > V_TOTAL_VENTA THEN
-        SIGNAL SQLSTATE '45000' 
+    IF V_FINANCIADA = 0 AND (V_TOTAL_PAGADO + NEW.MONTO) > V_TOTAL_VENTA THEN
+        SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'ERROR: EL MONTO DEL PAGO EXCEDE EL TOTAL DE LA VENTA.';
     END IF;
 END //
@@ -357,6 +405,9 @@ guardar el pago, en el mismo INSERT. El bono del 1% se calcula sobre el
 TOTAL de la venta (no sobre lo pagado) y solo dispara la PRIMERA vez que
 se cubre: la condicion V_ESTADO = 'EN_PROCESO' es el guardia
 anti-doble-bono (un pago extra o un UPDATE ya no vuelve a crear bono).
+NOTA (T4a, 20/12/2026): una venta fiada queda EN_PROCESO hasta liquidar
+(S10): con contrato vivo no se finaliza aca; lo cierra 45_SP_REGISTRAR_ABONO
+cuando todas las cuotas estan PAGADA (interes y mora tambien suman pagos).
 */
 CREATE TRIGGER TR_AUTO_FINALIZAR_VENTA
 AFTER INSERT ON PAGOS
@@ -366,6 +417,7 @@ BEGIN
     DECLARE V_TOTAL_PAGADO DECIMAL(12, 2);
     DECLARE V_ESTADO VARCHAR(20);
     DECLARE V_ID_EMPLEADO INT;
+    DECLARE V_FINANCIADA INT DEFAULT 0;
     -- (11/10/2026) SUBTOTAL para el bono; el cierre es por BRUTO.
     DECLARE V_SUBTOTAL DECIMAL(12, 2);
 
@@ -378,10 +430,13 @@ BEGIN
       FROM VW_VENTA_NETA WHERE ID_VENTA = NEW.ID_VENTA;
 
     SELECT IFNULL(SUM(MONTO), 0) INTO V_TOTAL_PAGADO
-    FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA;
+    FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA AND ESTADO = 'ACTIVO';
+
+    SELECT COUNT(*) INTO V_FINANCIADA FROM FINANCIAMIENTOS
+     WHERE ID_VENTA = NEW.ID_VENTA AND ESTADO IN ('ACTIVO', 'LIQUIDADO');
 
     -- Solo la primera vez que se cubre el total (la venta sigue EN_PROCESO)
-    IF V_ESTADO = 'EN_PROCESO' AND V_TOTAL_PAGADO >= V_TOTAL_VENTA THEN
+    IF V_ESTADO = 'EN_PROCESO' AND V_FINANCIADA = 0 AND V_TOTAL_PAGADO >= V_TOTAL_VENTA THEN
         UPDATE VENTAS SET ESTADO = 'REALIZADA' WHERE ID_VENTA = NEW.ID_VENTA;
 
         INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
@@ -402,6 +457,8 @@ moverlo a otra venta, no puede pasarse del total y no toca pagos de una
 venta que ya esta CANCELADA o DEVUELTA (ahi la plata ya quedo resuelta).
 Misma regla que TR_VALIDAR_MONTO_PAGO al insertar y que
 TR_VALIDAR_BORRADO_PAGO al borrar.
+NOTA (T4a, 20/12/2026): un pago ANULADO es historia: no vuelve a ACTIVO ni
+cambia de monto. Anular (ESTADO ACTIVO -> ANULADO) no pasa por el tope.
 */
 CREATE TRIGGER TR_VALIDAR_UPDATE_PAGO
 BEFORE UPDATE ON PAGOS
@@ -410,6 +467,13 @@ BEGIN
     DECLARE V_TOTAL_VENTA DECIMAL(12, 2);
     DECLARE V_TOTAL_PAGADO DECIMAL(12, 2);
     DECLARE V_ESTADO VARCHAR(20);
+    DECLARE V_FINANCIADA INT DEFAULT 0;
+
+    IF OLD.ESTADO = 'ANULADO'
+       AND (NEW.ESTADO <> OLD.ESTADO OR NEW.MONTO <> OLD.MONTO OR NEW.ID_VENTA <> OLD.ID_VENTA) THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'ERROR: UN PAGO ANULADO NO SE MODIFICA.';
+    END IF;
 
     -- El pago se queda en su venta
     IF NEW.ID_VENTA <> OLD.ID_VENTA THEN
@@ -429,11 +493,15 @@ BEGIN
         SET MESSAGE_TEXT = 'ERROR: LA VENTA NO ADMITE CAMBIOS DE PAGO (ESTA CANCELADA O DEVUELTA).';
     END IF;
 
+    SELECT COUNT(*) INTO V_FINANCIADA FROM FINANCIAMIENTOS
+     WHERE ID_VENTA = NEW.ID_VENTA AND ESTADO IN ('ACTIVO', 'LIQUIDADO');
+
     -- La suma con el cambio aplicado no puede pasarse del total
     SELECT IFNULL(SUM(MONTO), 0) INTO V_TOTAL_PAGADO
-      FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA;
+      FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA AND ESTADO = 'ACTIVO';
 
-    IF (V_TOTAL_PAGADO - OLD.MONTO + NEW.MONTO) > V_TOTAL_VENTA THEN
+    IF NEW.ESTADO = 'ACTIVO' AND V_FINANCIADA = 0
+       AND (V_TOTAL_PAGADO - OLD.MONTO + NEW.MONTO) > V_TOTAL_VENTA THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'ERROR: EL MONTO DEL PAGO EXCEDE EL TOTAL DE LA VENTA.';
     END IF;
@@ -448,6 +516,8 @@ Si alguien le cambia el monto a un pago, la venta puede quedar cobrada al
 100% o dejar de estarlo: aqui se vuelve a sumar lo cobrado y se mueve el
 estado (con su bono del 1% y su reapertura) igual que al insertar o al
 anular, para que un UPDATE directo no deje la venta mintiendo.
+NOTA (T4a, 20/12/2026): solo pagos ACTIVO suman; con contrato vivo el estado
+lo mueve el credito (liquidacion y reverso), no este trigger.
 */
 CREATE TRIGGER TR_RECALCULAR_ESTADO_PAGO_UPDATE
 AFTER UPDATE ON PAGOS
@@ -457,6 +527,7 @@ BEGIN
     DECLARE V_TOTAL_PAGADO DECIMAL(12, 2);
     DECLARE V_ESTADO VARCHAR(20);
     DECLARE V_ID_EMPLEADO INT;
+    DECLARE V_FINANCIADA INT DEFAULT 0;
     -- (11/10/2026) SUBTOTAL para el bono; comparaciones por BRUTO.
     DECLARE V_SUBTOTAL DECIMAL(12, 2);
 
@@ -469,10 +540,14 @@ BEGIN
           FROM VW_VENTA_NETA WHERE ID_VENTA = NEW.ID_VENTA;
 
         SELECT IFNULL(SUM(MONTO), 0) INTO V_TOTAL_PAGADO
-          FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA;
+          FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA AND ESTADO = 'ACTIVO';
+
+        SELECT COUNT(*) INTO V_FINANCIADA FROM FINANCIAMIENTOS
+         WHERE ID_VENTA = NEW.ID_VENTA AND ESTADO IN ('ACTIVO', 'LIQUIDADO');
 
         -- Quedo cobrada al 100%: se cierra y nace el bono del 1%
-        IF V_ESTADO = 'EN_PROCESO' AND V_TOTAL_VENTA > 0 AND V_TOTAL_PAGADO >= V_TOTAL_VENTA THEN
+        IF V_FINANCIADA = 0 AND V_ESTADO = 'EN_PROCESO' AND V_TOTAL_VENTA > 0
+           AND V_TOTAL_PAGADO >= V_TOTAL_VENTA THEN
             UPDATE VENTAS SET ESTADO = 'REALIZADA' WHERE ID_VENTA = NEW.ID_VENTA;
 
             INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
@@ -483,7 +558,7 @@ BEGIN
         END IF;
 
         -- Dejo de estar cobrada: se reabre y se va el bono pendiente
-        IF V_ESTADO = 'REALIZADA' AND V_TOTAL_PAGADO < V_TOTAL_VENTA THEN
+        IF V_FINANCIADA = 0 AND V_ESTADO = 'REALIZADA' AND V_TOTAL_PAGADO < V_TOTAL_VENTA THEN
             UPDATE VENTAS SET ESTADO = 'EN_PROCESO' WHERE ID_VENTA = NEW.ID_VENTA;
 
             DELETE FROM BONOS_EMPLEADOS
@@ -503,6 +578,8 @@ Cuando un pago desaparece (DELETE directo, no por SP) la venta puede dejar
 de estar cobrada: aqui se vuelve a sumar lo cobrado y se mueve el estado,
 mismo trabajo que hace SP_ANULAR_PAGO pero para el borrado que no pasa por
 el. Con su bono del 1% pendiente, que ya no corresponde si se fue el pago.
+NOTA (T4a, 20/12/2026): solo pagos ACTIVO suman; con contrato vivo el estado
+lo mueve el credito, no este trigger.
 */
 CREATE TRIGGER TR_RECALCULAR_ESTADO_PAGO_BORRADO
 AFTER DELETE ON PAGOS
@@ -512,6 +589,7 @@ BEGIN
     DECLARE V_TOTAL_PAGADO DECIMAL(12, 2);
     DECLARE V_ESTADO VARCHAR(20);
     DECLARE V_ID_EMPLEADO INT;
+    DECLARE V_FINANCIADA INT DEFAULT 0;
     -- (11/10/2026) SUBTOTAL para el bono; comparaciones por BRUTO.
     DECLARE V_SUBTOTAL DECIMAL(12, 2);
 
@@ -523,9 +601,12 @@ BEGIN
       FROM VW_VENTA_NETA WHERE ID_VENTA = OLD.ID_VENTA;
 
     SELECT IFNULL(SUM(MONTO), 0) INTO V_TOTAL_PAGADO
-      FROM PAGOS WHERE ID_VENTA = OLD.ID_VENTA;
+      FROM PAGOS WHERE ID_VENTA = OLD.ID_VENTA AND ESTADO = 'ACTIVO';
 
-    IF V_ESTADO = 'REALIZADA' AND V_TOTAL_PAGADO < V_TOTAL_VENTA THEN
+    SELECT COUNT(*) INTO V_FINANCIADA FROM FINANCIAMIENTOS
+     WHERE ID_VENTA = OLD.ID_VENTA AND ESTADO IN ('ACTIVO', 'LIQUIDADO');
+
+    IF V_FINANCIADA = 0 AND V_ESTADO = 'REALIZADA' AND V_TOTAL_PAGADO < V_TOTAL_VENTA THEN
         UPDATE VENTAS SET ESTADO = 'EN_PROCESO' WHERE ID_VENTA = OLD.ID_VENTA;
 
         DELETE FROM BONOS_EMPLEADOS
@@ -534,7 +615,7 @@ BEGIN
           AND ESTADO = 'PENDIENTE';
     END IF;
 
-    IF V_ESTADO = 'EN_PROCESO' AND V_TOTAL_VENTA > 0 AND V_TOTAL_PAGADO >= V_TOTAL_VENTA THEN
+    IF V_FINANCIADA = 0 AND V_ESTADO = 'EN_PROCESO' AND V_TOTAL_VENTA > 0 AND V_TOTAL_PAGADO >= V_TOTAL_VENTA THEN
         UPDATE VENTAS SET ESTADO = 'REALIZADA' WHERE ID_VENTA = OLD.ID_VENTA;
 
         INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
@@ -556,6 +637,7 @@ Muestra los pagos con el nombre de su metodo de pago, monto y fecha.
 Sirve como resumen de cobros para revisar en pantalla o en reportes.
 Ahora trae tambien al empleado que cobro (P8).
 Ahora trae tambien el monto recibido y el VUELTO (P9).
+(T4a, 20/12/2026) ESTADO (ACTIVO o ANULADO) va al final: un pago anulado se ve como tal.
 */
 CREATE OR REPLACE VIEW VISTA_RESUMEN_PAGOS AS
 SELECT 
@@ -566,7 +648,8 @@ SELECT
     P.MONTO,
     P.MONTO_RECIBIDO,
     P.MONTO_RECIBIDO - P.MONTO AS VUELTO,
-    P.FECHA
+    P.FECHA,
+    P.ESTADO
 FROM PAGOS P
 JOIN METODOS_PAGO MP ON P.ID_METODO_PAGO = MP.ID_METODO_PAGO
 JOIN EMPLEADOS E ON P.ID_EMPLEADO = E.ID_EMPLEADO;
@@ -625,6 +708,8 @@ Cierre de caja de un dia: primero el resumen general (ventas, monto en
 REALIZADAS a BRUTO y cobro real), despues las ventas agrupadas por estado
 (montos a BRUTO) y por ultimo lo cobrado desglosado por metodo de pago.
 Son 3 result sets seguidos. Solo lectura.
+(T4a, 20/12/2026) Lo cobrado cuenta solo pagos ACTIVO: un abono o un pago
+anulado no entra en el cierre.
 */
 CREATE PROCEDURE SP_CIERRE_CAJA(IN P_FECHA DATE)
 proc_label: BEGIN
@@ -645,7 +730,8 @@ proc_label: BEGIN
             AND ESTADO = 'REALIZADA')
             AS MONTO_REALIZADO,
         (SELECT IFNULL(SUM(MONTO), 0) FROM PAGOS
-          WHERE FECHA >= P_FECHA AND FECHA < P_FECHA + INTERVAL 1 DAY)
+          WHERE FECHA >= P_FECHA AND FECHA < P_FECHA + INTERVAL 1 DAY
+            AND ESTADO = 'ACTIVO')
             AS COBRADO;
 
     -- 3. Las ventas del dia agrupadas por estado (montos a BRUTO neto)
@@ -663,6 +749,7 @@ proc_label: BEGIN
       FROM PAGOS P
       JOIN METODOS_PAGO MP ON MP.ID_METODO_PAGO = P.ID_METODO_PAGO
      WHERE P.FECHA >= P_FECHA AND P.FECHA < P_FECHA + INTERVAL 1 DAY
+       AND P.ESTADO = 'ACTIVO'
      GROUP BY MP.ID_METODO_PAGO, MP.NOMBRE
      ORDER BY COBRADO DESC;
 END //
@@ -739,6 +826,10 @@ CREATE TABLE IF NOT EXISTS TURNO_CAJA (
     CONSTRAINT FK_TURNO_CIERRE FOREIGN KEY (ID_EMPLEADO_CIERRE) REFERENCES EMPLEADOS (ID_EMPLEADO)
 ) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- (20/12/2026, T4a) El pago cobrado en un turno de caja: el abono y su reverso
+-- miran el estado de ese turno. Va aca porque TURNO_CAJA se crea despues de PAGOS.
+ALTER TABLE PAGOS ADD CONSTRAINT FK_PAGO_TURNO FOREIGN KEY (ID_TURNO) REFERENCES TURNO_CAJA (ID_TURNO);
+
 DELIMITER //
 DROP PROCEDURE IF EXISTS SP_ABRIR_TURNO ;
 /*
@@ -784,7 +875,7 @@ SP_ESTADO_TURNO
 Enseña el turno ABIERTO de una caja con lo cobrado hasta ahora
 (ventana: FECHA_APERTURA -> ahora). Si no hay turno abierto,
 devuelve una fila con ESTADO_TURNO = 'SIN TURNO' (fila única, sin join).
-Solo lectura.
+Solo lectura. (T4a) Lo cobrado cuenta solo pagos ACTIVO.
 */
 CREATE PROCEDURE SP_ESTADO_TURNO(IN P_CAJA VARCHAR(20))
 proc_label: BEGIN
@@ -810,12 +901,14 @@ proc_label: BEGIN
         (SELECT IFNULL(SUM(P.MONTO), 0)
            FROM PAGOS P
           WHERE P.FECHA >= T.FECHA_APERTURA
-            AND P.FECHA <= NOW()) AS COBRADO_HASTA_AHORA,
+            AND P.FECHA <= NOW()
+            AND P.ESTADO = 'ACTIVO') AS COBRADO_HASTA_AHORA,
         (T.MONTO_INICIAL +
          (SELECT IFNULL(SUM(P.MONTO), 0)
             FROM PAGOS P
            WHERE P.FECHA >= T.FECHA_APERTURA
-             AND P.FECHA <= NOW())) AS SALDO_ESPERADO_VIVO
+             AND P.FECHA <= NOW()
+             AND P.ESTADO = 'ACTIVO')) AS SALDO_ESPERADO_VIVO
     FROM TURNO_CAJA T
     JOIN EMPLEADOS E ON E.ID_EMPLEADO = T.ID_EMPLEADO_APERTURA
     WHERE T.ID_TURNO = V_ID;
@@ -831,6 +924,8 @@ Cierra el turno con su cuadre: calcula el saldo ESPERADO (monto inicial
 SALDO_REAL que cuenta el empleado y guarda la DIFERENCIA (real - esperado).
 0 = cuadra; negativo = falta plata; positivo = sobra.
 Devuelve el resumen del cierre como result set.
+(T4a) El esperado cuenta solo pagos ACTIVO: un abono o un pago anulado no
+mueve el cuadre.
 */
 CREATE PROCEDURE SP_CERRAR_TURNO(
     IN P_ID_TURNO INT,
@@ -855,7 +950,8 @@ proc_label: BEGIN
     SELECT MONTO_INICIAL + IFNULL(
         (SELECT SUM(P.MONTO) FROM PAGOS P
           WHERE P.FECHA >= (SELECT FECHA_APERTURA FROM TURNO_CAJA WHERE ID_TURNO = P_ID_TURNO)
-            AND P.FECHA <= NOW()), 0)
+            AND P.FECHA <= NOW()
+            AND P.ESTADO = 'ACTIVO'), 0)
     INTO V_ESPERADO
     FROM TURNO_CAJA WHERE ID_TURNO = P_ID_TURNO;
 

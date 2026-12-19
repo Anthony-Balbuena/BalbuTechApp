@@ -57,6 +57,17 @@ bruto de `VISTA_VENTA_CON_IVA` (43) y de `SP_REPORTE_PERIODO`.
 | `MONTO_RECIBIDO` | `DECIMAL(10,2)` | NULL, CHECK `>= MONTO` | Lo que el cliente **entregó**, para el vuelto (P9, 07/10/2026). |
 | `CLAVE_IDEMPOTENCIA` | `CHAR(36)` | NOT NULL, UNIQUE | Identifica el intento de pago; permite devolver el resultado previo ante un reintento idéntico. |
 | `FECHA` | `TIMESTAMP` | NOT NULL, DEFAULT `CURRENT_TIMESTAMP` | Cuándo. |
+| `ESTADO` | `ENUM('ACTIVO','ANULADO')` | NOT NULL, DEFAULT `ACTIVO` | (T4a, 20/12/2026) Un pago se **anula, no se borra**. Todo total (`SUM`) cuenta solo `ACTIVO`. |
+| `ID_TURNO` | `INT` | NULL, FK → `TURNO_CAJA` | (T4a) Turno de caja en que se cobró. Lo usan los abonos (S12) y su reverso (S13). |
+| `FECHA_ANULACION` | `DATETIME` | NULL | (T4a) Cuándo se anuló. |
+| `ID_EMPLEADO_ANULA` | `INT` | NULL, FK → `EMPLEADOS` | (T4a) Quién anuló. |
+| `MOTIVO_ANULACION` | `VARCHAR(255)` | NULL | (T4a) Motivo (obligatorio en el reverso de un abono). |
+
+| `SALDO_RESTANTE` | `DECIMAL(12,2)` | NULL | (T4a, recibo) Saldo del contrato **al momento del cobro** (solo abonos). Un replay devuelve esta foto. |
+| `CONTRATO_ESTADO_COBRO` | `VARCHAR(20)` | NULL | (T4a, recibo) Estado del contrato al cobrar (solo abonos). |
+
+`CK_PAGO_ANULACION`: un pago `ACTIVO` no tiene fecha ni quién anuló; uno `ANULADO`
+las tiene siempre. Cambios en `PAGOS`: migración `2026-12-20-credito-abonos.sql`, con rollback.
 
 **Índices:** `IX_PAGOS_FECHA` (reportes de caja y cierre del día) y
 `UQ_PAGOS_IDEMPOTENCIA` (rechaza que una clave se inserte dos veces). El acceso
@@ -115,6 +126,7 @@ cobro.
 
 1. empleado inexistente → `ERROR: EL EMPLEADO NO EXISTE.`
 2. pago inexistente → `ERROR: EL PAGO NO EXISTE.`
+   (T4a) pago ya `ANULADO` → `ERROR: EL PAGO YA ESTA ANULADO.`; venta fiada (contrato `ACTIVO`/`LIQUIDADO`) → `ERROR: LA VENTA ES FIADA; EL PAGO SE REVIERTE CON EL REVERSO DE ABONO.`
 3. venta `CANCELADA`/`DEVUELTA` (o inexistente) →
    `ERROR: LA VENTA NO ADMITE CAMBIOS DE PAGO (ESTA CANCELADA O DEVUELTA).`
 4. **Borra** el pago y recalcula lo cobrado.
@@ -200,7 +212,7 @@ no deje la venta mintiendo.
 ### `VISTA_RESUMEN_PAGOS`
 
 Pago con nombre del método, empleado que cobró, monto, recibido, **vuelto**
-(`MONTO_RECIBIDO − MONTO`) y fecha.
+(`MONTO_RECIBIDO − MONTO`), fecha y, al final, `ESTADO` (T4a): un pago `ANULADO` se muestra como tal.
 
 > Usa `JOIN` (no `LEFT JOIN`): un pago con método o empleado inexistente
 > desaparecería del resumen. Los FK lo impiden, así que en la práctica es

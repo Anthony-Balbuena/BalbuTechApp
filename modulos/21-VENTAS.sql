@@ -241,7 +241,8 @@ proc_label: BEGIN
     END IF;
 
     -- 3. Si ya tiene pagos, primero hay que resolverlos afuera
-    IF EXISTS (SELECT 1 FROM PAGOS WHERE ID_VENTA = P_ID_VENTA) THEN
+    -- (T4a) Solo cuentan los pagos ACTIVO: un pago anulado no bloquea la cancelacion.
+    IF EXISTS (SELECT 1 FROM PAGOS WHERE ID_VENTA = P_ID_VENTA AND ESTADO = 'ACTIVO') THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA VENTA TIENE PAGOS REGISTRADOS, NO SE PUEDE CANCELAR.';
         LEAVE proc_label;
     END IF;
@@ -513,7 +514,7 @@ BEGIN
             -- Solo se marca REALIZADA una venta cobrada al 100% de su
             -- BRUTO neto (29/10/2026: descuenta las devoluciones).
             SELECT IFNULL(SUM(MONTO), 0) INTO V_COBRADO
-              FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA;
+              FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA AND ESTADO = 'ACTIVO';
             SELECT BRUTO_NETO INTO V_BRUTO
               FROM VW_VENTA_NETA WHERE ID_VENTA = NEW.ID_VENTA;
             IF OLD.ESTADO <> 'EN_PROCESO' OR V_BRUTO <= 0 OR V_COBRADO < V_BRUTO THEN
@@ -538,7 +539,7 @@ BEGIN
                 SIGNAL SQLSTATE '45000'
                 SET MESSAGE_TEXT = 'ERROR: SOLO SE CANCELA UNA VENTA EN PROCESO.';
             END IF;
-            IF EXISTS (SELECT 1 FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA) THEN
+            IF EXISTS (SELECT 1 FROM PAGOS WHERE ID_VENTA = NEW.ID_VENTA AND ESTADO = 'ACTIVO') THEN
                 SIGNAL SQLSTATE '45000'
                 SET MESSAGE_TEXT = 'ERROR: LA VENTA TIENE PAGOS; ANULELOS ANTES DE CANCELAR.';
             END IF;
