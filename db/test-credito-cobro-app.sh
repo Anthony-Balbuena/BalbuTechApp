@@ -54,6 +54,10 @@ APP_ABS="$(pwd)/${APP#./}"
 
 M() { MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --default-character-set=utf8mb4 --database="$DB_NAME" "$@" 2>&1; }
 N() { M -N -B -e "$1"; }
+# Foto determinista del contenido completo de los pagos de un turno.
+foto_turno() {
+    N "SELECT CONCAT(COUNT(*), '|', IFNULL(SHA2(GROUP_CONCAT(SHA2(CONCAT_WS(CHAR(31), ID_PAGO, ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, MONTO_RECIBIDO, COALESCE(CLAVE_IDEMPOTENCIA,'<NULL>'), ESTADO, COALESCE(SALDO_RESTANTE,'<NULL>'), COALESCE(CONTRATO_ESTADO_COBRO,'<NULL>'), COALESCE(ID_TURNO,'<NULL>'), COALESCE(DATE_FORMAT(FECHA_ANULACION,'%Y-%m-%d %H:%i:%s'),'<NULL>'), COALESCE(ID_EMPLEADO_ANULA,'<NULL>'), COALESCE(MOTIVO_ANULACION,'<NULL>')), 256) ORDER BY ID_PAGO SEPARATOR ''), 256), 'EMPTY')) FROM PAGOS WHERE ID_TURNO = $1;"
+}
 
 # Reusa un unico turno preexistente sin tocarlo; con varios la app pediria elegir.
 # Sin turnos, el test crea y elimina su propio turno ZZ COBRO CAJA.
@@ -66,7 +70,7 @@ TURNO_PREEXISTENTE=""
 SALDO_TURNO_PREVIO=""
 if [ "$TURNOS_PREVIOS" = "1" ]; then
     TURNO_PREEXISTENTE="$(N "SELECT ID_TURNO FROM TURNO_CAJA WHERE ESTADO = 'ABIERTO';")"
-    SALDO_TURNO_PREVIO="$(N "SELECT CONCAT(COUNT(*), '|', COALESCE(SUM(MONTO),0)) FROM PAGOS WHERE ID_TURNO = $TURNO_PREEXISTENTE;")"
+    SALDO_TURNO_PREVIO="$(foto_turno "$TURNO_PREEXISTENTE")"
 fi
 
 limpiar_db() {
@@ -129,7 +133,7 @@ limpiar() {
         echo "AVISO: quedaron fixtures ZZ COBRO en $DB_NAME (limpieza incompleta)." >&2
     fi
     if [ -n "$TURNO_PREEXISTENTE" ]; then
-        saldo_actual="$(N "SELECT CONCAT(COUNT(*), '|', COALESCE(SUM(MONTO),0)) FROM PAGOS WHERE ID_TURNO = $TURNO_PREEXISTENTE;")"
+        saldo_actual="$(foto_turno "$TURNO_PREEXISTENTE")"
         if [ "$saldo_actual" != "$SALDO_TURNO_PREVIO" ]; then
             echo "FALLO limpieza: el turno preexistente #$TURNO_PREEXISTENTE cambió ($SALDO_TURNO_PREVIO -> $saldo_actual)." >&2
             fail=1
@@ -476,8 +480,8 @@ igual "$(N "SELECT COUNT(*) FROM CLIENTES WHERE NOMBRE LIKE 'ZZ COBRO%';")" "0" 
 igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE FACTURA LIKE 'ZZCOBRO%';")" "0" "limpieza: sin ventas de prueba"
 igual "$(N "SELECT COUNT(*) FROM TURNO_CAJA WHERE CAJA = 'ZZ COBRO CAJA';")" "0" "limpieza: sin turno de prueba"
 if [ -n "$TURNO_PREEXISTENTE" ]; then
-    igual "$(N "SELECT CONCAT(COUNT(*), '|', COALESCE(SUM(MONTO),0)) FROM PAGOS WHERE ID_TURNO = $TURNO_PREEXISTENTE;")" \
-          "$SALDO_TURNO_PREVIO" "limpieza: turno preexistente conserva sus pagos y total"
+    igual "$(foto_turno "$TURNO_PREEXISTENTE")" \
+          "$SALDO_TURNO_PREVIO" "limpieza: los pagos preexistentes del turno no cambian"
 fi
 
 echo
