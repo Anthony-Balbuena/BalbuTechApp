@@ -7,21 +7,43 @@
 -- SE NIEGA si hay pagos ANULADO, pagos ligados a un turno o aplicaciones de
 -- abono (borrarlas seria perder historia). Para revertir con datos: respaldar
 -- y decidir a mano.
+-- (T4f) Se puede re-ejecutar: el preflight mira information_schema antes de cada
+-- columna o tabla; sin la migracion, o ya revertida, es un no-op sin error.
 --
 --   mariadb -h 127.0.0.1 -u balbu_admin -p --database=BALBU_TECH \
 --     --default-character-set=utf8mb4 \
 --     < db/migraciones/2026-12-20-credito-abonos-rollback.sql
 -- ============================================================
 
+-- (T4f) Preflight re-ejecutable: cada columna o tabla se mira en information_schema
+-- antes de usarla. En una base sin la migracion, o ya revertida, todo da 0 y la vuelta
+-- atras es un no-op sin error. Con datos de abonos se niega igual que antes.
+SET @has_pago_estado := (SELECT COUNT(*) FROM information_schema.COLUMNS
+                          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'PAGOS' AND COLUMN_NAME = 'ESTADO');
+SET @has_pago_turno := (SELECT COUNT(*) FROM information_schema.COLUMNS
+                         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'PAGOS' AND COLUMN_NAME = 'ID_TURNO');
+SET @has_aplicacion := (SELECT COUNT(*) FROM information_schema.TABLES
+                         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'APLICACIONES_PAGO');
+SET @has_mora := (SELECT COUNT(*) FROM information_schema.COLUMNS
+                   WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'FINANCIAMIENTOS' AND COLUMN_NAME = 'MORA_PCT');
+SET @sql_pagos := CONCAT('SELECT ',
+    IF(@has_pago_estado, '(SELECT COUNT(*) FROM PAGOS WHERE ESTADO = ''ANULADO'')', '0'), ' + ',
+    IF(@has_pago_turno, '(SELECT COUNT(*) FROM PAGOS WHERE ID_TURNO IS NOT NULL)', '0'), ' + ',
+    IF(@has_aplicacion, '(SELECT COUNT(*) FROM APLICACIONES_PAGO)', '0'),
+    ' INTO @n_pagos_abono');
+SET @sql_mora := CONCAT('SELECT ',
+    IF(@has_mora, '(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE MORA_PCT IS NOT NULL)', '0'),
+    ' INTO @n_contratos_mora');
+PREPARE r_pagos FROM @sql_pagos; EXECUTE r_pagos; DEALLOCATE PREPARE r_pagos;
+PREPARE r_mora FROM @sql_mora; EXECUTE r_mora; DEALLOCATE PREPARE r_mora;
+
 DELIMITER //
 BEGIN NOT ATOMIC
-    IF EXISTS (SELECT 1 FROM PAGOS WHERE ESTADO = 'ANULADO')
-       OR EXISTS (SELECT 1 FROM PAGOS WHERE ID_TURNO IS NOT NULL)
-       OR EXISTS (SELECT 1 FROM APLICACIONES_PAGO) THEN
+    IF @n_pagos_abono > 0 THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'ROLLBACK CANCELADO: HAY ABONOS, REVERSOS O PAGOS CON TURNO REGISTRADOS.';
     END IF;
-    IF EXISTS (SELECT 1 FROM FINANCIAMIENTOS WHERE MORA_PCT IS NOT NULL) THEN
+    IF @n_contratos_mora > 0 THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'ROLLBACK CANCELADO: HAY CONTRATOS CON COPIA DE MORA (T4A).';
     END IF;
