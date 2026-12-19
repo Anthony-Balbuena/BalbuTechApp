@@ -123,7 +123,7 @@ y `MONTO_GANANCIA_REEMBOLSADA = ROUND(ganancia_línea × cantidad / cantidad_lí
 
 ### `26_SP_RECHAZAR_DEVOLUCION` (módulo 25)
 
-Documentado en **`25- GARANTIAS.md`**: rechaza con motivo, libera la cuota y deja
+Documentado en **`25-GARANTIAS.md`**: rechaza con motivo, libera la cuota y deja
 borrar la fila.
 
 ## Triggers
@@ -199,7 +199,7 @@ Agrupa por producto, motivo y condición: `PRODUCTO`, `TOTAL_DEVOLUCIONES`,
 ### `VISTA_DEVOLUCIONES_PENDIENTES`
 
 `ID_DEVOLUCION`, `FECHA`, `ID_VENTA`, `PRODUCTO`, `CANTIDAD` y `MOTIVO` de las
-`PENDIENTE`. Es la vista que el viejo `25- GARANTIAS.sql` dejó acá.
+`PENDIENTE`. Es la vista que el viejo `25-GARANTIAS.sql` dejó acá.
 
 **La app no usa ninguna de las dos.**
 

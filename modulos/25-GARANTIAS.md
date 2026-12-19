@@ -21,7 +21,7 @@ venta**, con fecha final siempre posterior a la inicial.
 > los `DROP` están más abajo, en la sección del flujo, y las dos versiones quedan
 > a la vista para que se lea el cambio de firma.
 
-Fuente: `modulos/25- GARANTIAS.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
+Fuente: `modulos/25-GARANTIAS.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
 
 ## Tablas
 
@@ -134,7 +134,7 @@ quedó. Es la **puerta de entrada** al uso de una garantía (arriba, en este mó
 **Depende de:** `GARANTIAS` (arriba) y `AUDITORIA_SISTEMA` (6).
 **Es usado por:** `ventas.cpp` (alta y cierre del reclamo).
 
-Fuente: `modulos/25- GARANTIAS.sql`, sección RECLAMOS_GARANTIAS · Revisado: 14/11/2026.
+Fuente: `modulos/25-GARANTIAS.sql`, sección RECLAMOS_GARANTIAS · Revisado: 14/11/2026.
 
 ### Tablas
 
@@ -277,7 +277,7 @@ del tiempo; el avance del trabajo vive **acá**, no en el reclamo.
 **Es usado por:** **nadie**. La app **no** llama a ninguno de los dos `SP`; cierra
 reclamos con el cierre (hoy `SP_FINALIZAR_RECLAMO`), que **no toca esta tabla**.
 
-Fuente: `modulos/25- GARANTIAS.sql`, sección ASIGNACIONES_RECLAMOS · Revisado: 14/11/2026.
+Fuente: `modulos/25-GARANTIAS.sql`, sección ASIGNACIONES_RECLAMOS · Revisado: 14/11/2026.
 
 ### Tablas
 
@@ -391,7 +391,7 @@ evidencia.
 > **La app no usa este módulo**: ni la tabla ni el SP aparecen en el código C++.
 > Está en la base, sin flujo que lo alimente.
 
-Fuente: `modulos/25- GARANTIAS.sql`, sección DETALLE_REPARACIONES · Revisado: 14/11/2026.
+Fuente: `modulos/25-GARANTIAS.sql`, sección DETALLE_REPARACIONES · Revisado: 14/11/2026.
 
 ### Tablas
 
@@ -498,7 +498,7 @@ Objetos que agrega o reemplaza:
 ### Como aplicarlo
 
 Ya no hay nada que aplicar aparte: esta sección va dentro de
-`25- GARANTIAS.sql` y corre con el import normal del módulo.
+`25-GARANTIAS.sql` y corre con el import normal del módulo.
 
 Es idempotente: los SPs y el trigger se recrean con `DROP IF EXISTS` + `CREATE`.
 Las columnas y restricciones **ya no se agregan con `ALTER`**: están declaradas

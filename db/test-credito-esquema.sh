@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test del esquema de credito (16/12/2026, credito C2-B; modulos/45- CREDITO.sql).
+# Test del esquema de credito (16/12/2026, credito C2-B; modulos/45-CREDITO.sql).
 #
 # Cubre (odd credito-cuotas, S6, S7, S15, S16, S17):
 #   1. Las seis tablas existen y la politica base se siembra UNA vez con los

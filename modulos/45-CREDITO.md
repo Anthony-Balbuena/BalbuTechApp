@@ -7,7 +7,7 @@ mensuales, con interés opcional.
 - **Fase C3:** cotizar, autorizar y crear la venta fiada. La pantalla de caja pregunta `f = fiado` cuando el usuario tiene `CREDITO_VENDER`; muestra cotización y simulación de cuotas; la inicial, el contrato y las cuotas se guardan en la misma transacción que la venta.
 - **Fase C4:** los abonos (todavía no está).
 
-- **Archivo:** `modulos/45- CREDITO.sql`. Es idempotente: se puede reimportar.
+- **Archivo:** `modulos/45-CREDITO.sql`. Es idempotente: se puede reimportar.
 - **Bases existentes:** `db/migraciones/2026-12-16-credito-esquema.sql`.
   - Es una copia exacta del módulo, más el mapeo de permisos de sus SP.
   - Se aplica a mano, con respaldo previo.

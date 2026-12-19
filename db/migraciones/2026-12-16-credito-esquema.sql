@@ -1,7 +1,7 @@
 -- ============================================================
 -- 2026-12-16 - CREDITO: esquema de ventas fiadas, cuotas y abonos (C2-B)
 -- ============================================================
--- Crea en una base que ya existe lo mismo que modulos/45- CREDITO.sql:
+-- Crea en una base que ya existe lo mismo que modulos/45-CREDITO.sql:
 -- POLITICAS_CREDITO, PROMOCIONES_CREDITO, TASAS_CREDITO, FINANCIAMIENTOS,
 -- FINANCIAMIENTO_LINEAS, AUTORIZACIONES_CREDITO, CUOTAS y APLICACIONES_PAGO,
 -- sus triggers, la politica base y los permisos CREDITO_* con su matriz de
@@ -31,7 +31,7 @@
 -- BALBU_TECH_TEST. Vuelta atras: 2026-12-16-credito-esquema-rollback.sql.
 -- ============================================================
 
--- ---- Contenido de modulos/45- CREDITO.sql (copia exacta) ----
+-- ---- Contenido de modulos/45-CREDITO.sql (copia exacta) ----
 -- ============================================================
 -- MODULO 45 - CREDITO (ventas fiadas, cuotas y abonos)
 -- ============================================================

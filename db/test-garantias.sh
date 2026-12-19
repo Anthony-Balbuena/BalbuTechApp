@@ -23,12 +23,12 @@ cd "$(dirname "$0")/.." || exit 1
 M() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --database="$DB_NAME" "$@" 2>&1; }
 
 # (14/11/2026) El flujo de garantias ya no es un modulo aparte: es la seccion
-# final de "25- GARANTIAS.sql" (absorbe el ex modulo 63).
+# final de "25-GARANTIAS.sql" (absorbe el ex modulo 63).
 # Reimportar sobre una base existente es lo normal: los 1050 (tabla existe) y
 # 1061 (indice o columna duplicada) son el resultado esperado, no un fallo.
 # Cualquier otro ERROR si lo es. Mismo criterio que db/import.sh: mysql --force
 # sale 0 aunque haya errores de sentencia, asi que se cuentan las lineas ERROR.
-MOD_GARANTIAS="modulos/25- GARANTIAS.sql"
+MOD_GARANTIAS="modulos/25-GARANTIAS.sql"
 log_garantias=$(mktemp)
 mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
     --default-character-set=utf8mb4 --database="$DB_NAME" --force \

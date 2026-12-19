@@ -458,7 +458,7 @@ GROUP BY P.ID_PRODUCTO, D.MOTIVO, D.CONDICION_PRODUCTO;
 -----------------------------------------[FUNTION}---------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------------
 
--- Vista VISTA_DEVOLUCIONES_PENDIENTES movida (25- GARANTIAS.sql).
+-- Vista VISTA_DEVOLUCIONES_PENDIENTES movida (25-GARANTIAS.sql).
 CREATE OR REPLACE VIEW VISTA_DEVOLUCIONES_PENDIENTES AS
 SELECT 
     D.ID_DEVOLUCION,
