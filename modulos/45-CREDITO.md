@@ -113,6 +113,10 @@ El calendario del contrato: `UNIQUE(ID_FINANCIAMIENTO, NUMERO)`, capital > 0 e
 interés ≥ 0. Los estados guardados son `PENDIENTE`, `PARCIAL` y `PAGADA`.
 "Vencida" se calcula con la fecha del día; no se guarda.
 
+(T4a) `MORA_CARGADA` (mora fijada por los abonos ACTIVO, una vez por cuota) e
+`INTERES_CONDONADO` (interés no devengado que una cuota `PAGADA` deja sin cobrar).
+`45_SP_RECALCULAR_CUOTAS` los deja al día tras cada abono y cada reverso.
+
 ### APLICACIONES_PAGO
 
 Qué parte de cada `PAGOS` fue a cada cuota, con el capital y el interés por
@@ -121,9 +125,64 @@ separado.
 | Regla | Dónde |
 |---|---|
 | Un pago se aplica una vez por cuota | `UQ_APLICACION_PAGO_CUOTA` |
-| Montos ≥ 0 y su suma > 0 | `CK_APLICACION_NO_NEGATIVA`, `CK_APLICACION_MONTO` |
+| Montos ≥ 0 y su suma (capital + interés + mora) > 0 | `CK_APLICACION_NO_NEGATIVA`, `CK_APLICACION_MONTO` |
 | El pago es de la misma venta que el contrato de la cuota | `TR_APLICACION_VALIDAR` → `ERROR: EL PAGO NO CORRESPONDE A LA VENTA DE ESTA CUOTA.` |
 | Lo aplicado no supera el capital ni el interés de la cuota (bloquea la cuota) | `TR_APLICACION_VALIDAR` → `ERROR: LA APLICACION SUPERA LO QUE DEBE LA CUOTA.` |
+
+(T4a) `MORA_APLICADA` es la mora cobrada en ese abono y `MORA_GENERADA` la mora que ese abono
+fijó en la cuota. El cupo del trigger cuenta solo pagos `ACTIVO`: un reverso libera la cuota.
+
+## Abonos, mora, pago anticipado y reversos (C4-A, T4a)
+
+**Copia de mora del contrato (S6).** `FINANCIAMIENTOS.MORA_PCT` y `DIAS_GRACIA` se copian de la
+política al crear el contrato. Cambiar la política después no mueve la mora de ese contrato. Un contrato
+anterior a la migración (copia `NULL`) usa la política vigente.
+
+**Recibo (S22).** `PAGOS.SALDO_RESTANTE` y `CONTRATO_ESTADO_COBRO` guardan la foto del momento del cobro;
+un replay idempotente devuelve esa foto, no el saldo de hoy.
+
+Un abono (S12) **reutiliza `PAGOS`**: el pago queda ligado al turno de caja (`PAGOS.ID_TURNO`) y
+las aplicaciones van a las cuotas en orden FIFO. Dentro de cada cuota el orden es
+**mora → interés devengado → capital** (S20, S21).
+
+| Regla | Cómo |
+|---|---|
+| Saldo de hoy (fuente única) | `VW_CUOTA_SALDO`: pendientes de mora, interés y capital por cuota, con pagos `ACTIVO` y `CURDATE()`. |
+| Interés devengado (S21) | Completo si la cuota ya venció; cero si su periodo no empezó (periodo = vencimiento anterior, o `FECHA_INICIO` en la cuota 1); proporcional a los días transcurridos si está en curso, half-up. |
+| Mora (S20) | `MORA_PCT` de la política vigente (5 % por defecto) sobre capital + interés de la cuota; una sola vez por cuota, cuando hoy supera el vencimiento + `DIAS_GRACIA`. |
+| Cuota cerrada | Al quedar `PAGADA`, el interés no devengado se **condona** y se registra en `INTERES_CONDONADO`. |
+| Excedente | Se rechaza **antes de escribir**: `ERROR: EL ABONO SUPERA LO QUE DEBE EL CONTRATO.` |
+| Idempotencia | Misma `CLAVE_IDEMPOTENCIA` y mismos datos → el pago original (un pago, un recibo); otros datos → `ERROR: LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO.` |
+| Turno | Abierto y validado en la base: `ERROR: NO HAY UN TURNO DE CAJA ABIERTO PARA COBRAR EL ABONO.` |
+| Liquidación | Todas las cuotas `PAGADA` → contrato `LIQUIDADO`, venta `REALIZADA` y bono del 1 % (una vez). |
+
+### `45_SP_REGISTRAR_ABONO(P_ID_FINANCIAMIENTO, P_ID_METODO_PAGO, P_MONTO, P_ID_EMPLEADO, P_ID_TURNO, P_CLAVE_IDEMPOTENCIA)`
+
+Permiso `CREDITO_COBRAR` (del empleado, en la base). Bloquea el contrato, la venta y las cuotas
+(`ORDER BY NUMERO FOR UPDATE`) en ese orden. Devuelve una fila (`MENSAJE`, `ID_PAGO`, `SALDO_RESTANTE`,
+`ESTADO_CONTRATO`) y una fila por cuota (`NUMERO`, `MORA_APLICADA`, `INTERES_APLICADO`, `CAPITAL_APLICADO`)
+para el recibo. En un replay, `SALDO_RESTANTE` es el saldo de hoy.
+
+### `45_SP_COTIZAR_CANCELACION(P_ID_FINANCIAMIENTO)`
+
+Solo lectura. Cancelación de hoy = mora pendiente + interés devengado pendiente + capital pendiente.
+Pagar exactamente ese total liquida el contrato. Devuelve `MORA_PENDIENTE`, `INTERES_DEVENGADO_PENDIENTE`,
+`CAPITAL_PENDIENTE`, `TOTAL_CANCELACION`.
+
+### `45_SP_REVERSAR_ABONO(P_ID_PAGO, P_MOTIVO, P_ID_EMPLEADO)`
+
+Permiso `CREDITO_REVERSAR`. Motivo obligatorio. Solo si sigue `ABIERTO` el turno en que se cobró.
+No borra nada: el pago queda `ANULADO` (quién, cuándo, motivo); sus aplicaciones quedan como historia
+y dejan de contar; las cuotas vuelven a `PARCIAL`/`PENDIENTE` con su interés condonado restaurado;
+un contrato `LIQUIDADO` vuelve a `ACTIVO`, la venta a `EN_PROCESO` y se retira el bono `PENDIENTE`.
+
+Reglas de la venta fiada: `24_SP_REGISTRAR_PAGO` rechaza el contado (`ERROR: LA VENTA ES FIADA; LOS COBROS SE
+REGISTRAN COMO ABONO A LA CUOTA.`). Con contrato vivo el tope de `TR_VALIDAR_MONTO_PAGO` no aplica (lo pone
+el calendario), y `TR_AUTO_FINALIZAR_VENTA` y los `TR_RECALCULAR_*` no mueven el estado de la venta: la venta
+queda `EN_PROCESO` hasta liquidar.
+
+Permisos nuevos (`PERMISO_POR_RUTINA`, migración): `45_SP_REGISTRAR_ABONO` y `45_SP_COTIZAR_CANCELACION` →
+`CREDITO_COBRAR`; `45_SP_REVERSAR_ABONO` → `CREDITO_REVERSAR`; `45_SP_RECALCULAR_CUOTAS` (interno) → `CREDITO_COBRAR`.
 
 ## Alta de la venta fiada (C3)
 
@@ -196,6 +255,8 @@ reimportar no devuelve un permiso que se quitó a mano.
 | `CREDITO_REVERSAR` | GERENTE, ADMIN |
 | `CREDITO_POLITICAS` | GERENTE, ADMIN (política, promociones y tasas) |
 | `CREDITO_VER` | CONTABILIDAD, VENDEDOR, SUBGERENTE, GERENTE, ADMIN |
+
+El abono y la cotización se abren con `CREDITO_COBRAR`; el reverso, solo con `CREDITO_REVERSAR`.
 
 ## Pruebas
 

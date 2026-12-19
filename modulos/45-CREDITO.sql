@@ -20,6 +20,10 @@
 -- DECIMAL(9,6) nominales anuales; porcentajes DECIMAL(5,2), que son los
 -- puntos basicos de calculadora_credito.h.
 --
+-- (20/12/2026, T4a) Abonos, mora, pago anticipado y reversos: ver la seccion
+-- "C4" al final (VW_CUOTA_SALDO, 45_SP_REGISTRAR_ABONO, 45_SP_REVERSAR_ABONO,
+-- 45_SP_COTIZAR_CANCELACION). Los pagos ANULADO no cuentan en ningun saldo.
+
 -- Todo es idempotente (IF NOT EXISTS / DROP TRIGGER IF EXISTS / altas
 -- condicionadas): db/migraciones/2026-12-16-credito-esquema.sql es este mismo
 -- contenido para bases que ya existen.
@@ -42,6 +46,8 @@ CREATE TABLE IF NOT EXISTS POLITICAS_CREDITO (
     REQUIERE_APROBACION TINYINT(1) NOT NULL DEFAULT 1,
     MONTO_APROBACION DECIMAL(12, 2) NOT NULL DEFAULT 70000.00,
     BLOQUEAR_SI_VENCIDO TINYINT(1) NOT NULL DEFAULT 1,
+    -- (T4a, S20) Mora por cuota: % sobre (capital + interes), cobrada una vez.
+    MORA_PCT DECIMAL(5, 2) NOT NULL DEFAULT 5.00,
     VIGENTE TINYINT(1) NULL DEFAULT NULL,
     ID_EMPLEADO_CREA INT NULL,
     FECHA_CREACION TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -52,6 +58,7 @@ CREATE TABLE IF NOT EXISTS POLITICAS_CREDITO (
     CONSTRAINT CK_POLITICA_PLAZO CHECK (PLAZO_MAXIMO_MESES BETWEEN 1 AND 600),
     CONSTRAINT CK_POLITICA_LIMITE CHECK (LIMITE_CLIENTE > 0),
     CONSTRAINT CK_POLITICA_GRACIA CHECK (DIAS_GRACIA >= 0),
+    CONSTRAINT CK_POLITICA_MORA CHECK (MORA_PCT >= 0 AND MORA_PCT <= 100),
     CONSTRAINT CK_POLITICA_VIGENTE CHECK (VIGENTE IS NULL OR VIGENTE = 1),
     CONSTRAINT UQ_POLITICA_VIGENTE UNIQUE (VIGENTE),
     CONSTRAINT FK_POLITICA_EMPLEADO FOREIGN KEY (ID_EMPLEADO_CREA) REFERENCES EMPLEADOS (ID_EMPLEADO)
@@ -145,6 +152,10 @@ CREATE TABLE IF NOT EXISTS FINANCIAMIENTOS (
     ID_EMPLEADO_APRUEBA INT NULL,
     FECHA_CREACION TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FECHA_APROBACION DATETIME NULL,
+    -- (T4a, S6) Copia de la mora de la politica al crear el contrato. NULL = contrato
+    -- anterior a la migracion 2026-12-20: la mora cae a la politica vigente.
+    MORA_PCT DECIMAL(5, 2) NULL,
+    DIAS_GRACIA INT NULL,
     PRIMARY KEY (ID_FINANCIAMIENTO),
     CONSTRAINT UQ_FINANCIAMIENTO_VENTA UNIQUE (ID_VENTA),
     CONSTRAINT CK_FINANCIAMIENTO_MONTOS CHECK (PRECIO_TOTAL > 0 AND INICIAL >= 0 AND CAPITAL > 0),
@@ -152,6 +163,8 @@ CREATE TABLE IF NOT EXISTS FINANCIAMIENTOS (
     CONSTRAINT CK_FINANCIAMIENTO_TASA CHECK (TASA_ANUAL >= 0 AND TASA_ANUAL <= 1000),
     CONSTRAINT CK_FINANCIAMIENTO_PLAZO CHECK (PLAZO_MESES BETWEEN 1 AND 600),
     CONSTRAINT CK_FINANCIAMIENTO_CONDICIONES CHECK (JSON_VALID(CONDICIONES)),
+    CONSTRAINT CK_FINANCIAMIENTO_MORA CHECK ((MORA_PCT IS NULL OR (MORA_PCT >= 0 AND MORA_PCT <= 100))
+        AND (DIAS_GRACIA IS NULL OR DIAS_GRACIA >= 0)),
     CONSTRAINT FK_FINANCIAMIENTO_VENTA FOREIGN KEY (ID_VENTA) REFERENCES VENTAS (ID_VENTA),
     CONSTRAINT FK_FINANCIAMIENTO_CLIENTE FOREIGN KEY (ID_CLIENTE) REFERENCES CLIENTES (ID_CLIENTE),
     CONSTRAINT FK_FINANCIAMIENTO_POLITICA FOREIGN KEY (ID_POLITICA) REFERENCES POLITICAS_CREDITO (ID_POLITICA),
@@ -223,10 +236,14 @@ CREATE TABLE IF NOT EXISTS CUOTAS (
     CAPITAL DECIMAL(12, 2) NOT NULL,
     INTERES DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
     ESTADO ENUM('PENDIENTE', 'PARCIAL', 'PAGADA') NOT NULL DEFAULT 'PENDIENTE',
+    -- (T4a) Mora generada por los pagos ACTIVO y interes condonado (solo PAGADA).
+    MORA_CARGADA DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    INTERES_CONDONADO DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
     PRIMARY KEY (ID_CUOTA),
     CONSTRAINT UQ_CUOTA_NUMERO UNIQUE (ID_FINANCIAMIENTO, NUMERO),
     CONSTRAINT CK_CUOTA_NUMERO CHECK (NUMERO >= 1),
     CONSTRAINT CK_CUOTA_MONTOS CHECK (CAPITAL > 0 AND INTERES >= 0),
+    CONSTRAINT CK_CUOTA_MORA_CONDONADO CHECK (MORA_CARGADA >= 0 AND INTERES_CONDONADO >= 0),
     CONSTRAINT FK_CUOTA_FINANCIAMIENTO FOREIGN KEY (ID_FINANCIAMIENTO) REFERENCES FINANCIAMIENTOS (ID_FINANCIAMIENTO),
     -- Cobranza: cuotas abiertas por vencimiento.
     INDEX IX_CUOTA_ESTADO_VENCIMIENTO (ESTADO, VENCIMIENTO)
@@ -243,11 +260,16 @@ CREATE TABLE IF NOT EXISTS APLICACIONES_PAGO (
     ID_CUOTA INT NOT NULL,
     CAPITAL_APLICADO DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
     INTERES_APLICADO DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    -- (T4a, S20) MORA_APLICADA: mora cobrada en este abono; MORA_GENERADA: la mora
+    -- que este abono fijo en la cuota (una vez por cuota).
+    MORA_APLICADA DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+    MORA_GENERADA DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
     FECHA TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (ID_APLICACION),
     CONSTRAINT UQ_APLICACION_PAGO_CUOTA UNIQUE (ID_PAGO, ID_CUOTA),
-    CONSTRAINT CK_APLICACION_NO_NEGATIVA CHECK (CAPITAL_APLICADO >= 0 AND INTERES_APLICADO >= 0),
-    CONSTRAINT CK_APLICACION_MONTO CHECK (CAPITAL_APLICADO + INTERES_APLICADO > 0),
+    CONSTRAINT CK_APLICACION_NO_NEGATIVA CHECK (CAPITAL_APLICADO >= 0 AND INTERES_APLICADO >= 0
+        AND MORA_APLICADA >= 0 AND MORA_GENERADA >= 0),
+    CONSTRAINT CK_APLICACION_MONTO CHECK (CAPITAL_APLICADO + INTERES_APLICADO + MORA_APLICADA > 0),
     CONSTRAINT FK_APLICACION_PAGO FOREIGN KEY (ID_PAGO) REFERENCES PAGOS (ID_PAGO) ON DELETE RESTRICT,
     CONSTRAINT FK_APLICACION_CUOTA FOREIGN KEY (ID_CUOTA) REFERENCES CUOTAS (ID_CUOTA),
     INDEX IX_APLICACION_CUOTA (ID_CUOTA)
@@ -349,10 +371,12 @@ BEGIN
             SET MESSAGE_TEXT = 'ERROR: EL PAGO NO CORRESPONDE A LA VENTA DE ESTA CUOTA.';
     END IF;
 
-    SELECT COALESCE(SUM(CAPITAL_APLICADO), 0), COALESCE(SUM(INTERES_APLICADO), 0)
+    -- (T4a) Un abono ANULADO ya no cuenta: su cuota vuelve a estar disponible.
+    SELECT COALESCE(SUM(A.CAPITAL_APLICADO), 0), COALESCE(SUM(A.INTERES_APLICADO), 0)
       INTO v_capital_aplicado, v_interes_aplicado
-      FROM APLICACIONES_PAGO
-     WHERE ID_CUOTA = NEW.ID_CUOTA;
+      FROM APLICACIONES_PAGO A
+      JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
+     WHERE A.ID_CUOTA = NEW.ID_CUOTA;
 
     IF v_capital_aplicado + NEW.CAPITAL_APLICADO > v_capital
        OR v_interes_aplicado + NEW.INTERES_APLICADO > v_interes THEN
@@ -549,6 +573,7 @@ proc_label: BEGIN
     SELECT IFNULL(SUM(C.CAPITAL), 0)
            - IFNULL((SELECT SUM(A.CAPITAL_APLICADO)
                        FROM APLICACIONES_PAGO A
+                       JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
                        JOIN CUOTAS C2 ON C2.ID_CUOTA = A.ID_CUOTA
                        JOIN FINANCIAMIENTOS F2 ON F2.ID_FINANCIAMIENTO = C2.ID_FINANCIAMIENTO
                       WHERE F2.ID_CLIENTE = P_ID_CLIENTE AND F2.ESTADO = 'ACTIVO'), 0)
@@ -1033,7 +1058,7 @@ BEGIN
     INSERT INTO FINANCIAMIENTOS
         (ID_VENTA, ID_CLIENTE, ID_POLITICA, PRECIO_TOTAL, INICIAL, CAPITAL, TASA_ANUAL,
          FRECUENCIA, PLAZO_MESES, FECHA_INICIO, ESTADO, CONDICIONES,
-         ID_EMPLEADO_CREA, ID_EMPLEADO_APRUEBA, FECHA_APROBACION)
+         ID_EMPLEADO_CREA, ID_EMPLEADO_APRUEBA, FECHA_APROBACION, MORA_PCT, DIAS_GRACIA)
     SELECT P_ID_VENTA, v_cliente, v_pol, v_precio, P_INICIAL, v_precio - P_INICIAL, v_tasa,
            P_FRECUENCIA, P_PLAZO, CURDATE(), 'ACTIVO',
            JSON_OBJECT(
@@ -1055,7 +1080,7 @@ BEGIN
                               'inicial_minima_pct', L.INICIAL_PCT,
                               'plazo_maximo_meses', L.PLAZO_MAX))
                             FROM TMP_CREDITO_LINEAS L)),
-           P_ID_EMPLEADO, v_aprueba, IF(v_aprueba IS NULL, NULL, NOW())
+           P_ID_EMPLEADO, v_aprueba, IF(v_aprueba IS NULL, NULL, NOW()), PC.MORA_PCT, PC.DIAS_GRACIA
       FROM POLITICAS_CREDITO PC WHERE PC.ID_POLITICA = v_pol;
     SET v_id = LAST_INSERT_ID();
 
@@ -1082,6 +1107,604 @@ BEGIN
 
     SELECT CONCAT('EXITO: CONTRATO ', v_id, ' CREADO PARA LA VENTA ', P_ID_VENTA, '.') AS MENSAJE,
            v_id AS ID_FINANCIAMIENTO;
+END //
+
+DELIMITER ;
+
+-- ============================================================
+-- C4 - Abonos, mora, pago anticipado y reversos (T4a; S12, S13, S20, S21)
+-- (20/12/2026) Un abono cobra por cuota en este orden: mora -> interes
+-- devengado -> capital, FIFO por numero de cuota. El saldo no se guarda: se
+-- calcula en VW_CUOTA_SALDO con los pagos ACTIVO. Un pago anulado es historia:
+-- queda ESTADO = ANULADO con quien, cuando y por que; nunca se borra.
+-- ============================================================
+
+/*
+VW_CUOTA_SALDO
+Lo que falta de cada cuota HOY (CURDATE), con los pagos ACTIVO. Es la unica
+regla de saldo: el abono, la cotizacion de cancelacion y el recibo leen esta
+vista; no hay dos copias de la mora ni del interes devengado.
+- Interes devengado (S21): completo si la cuota ya vencio; cero si su periodo
+  no empezo (el periodo va desde el vencimiento de la cuota anterior, o desde
+  FECHA_INICIO en la cuota 1); proporcional a los dias transcurridos si esta
+  en curso, half-up al centavo.
+- Mora (S20): MORA_PCT de la politica vigente sobre (capital + interes) de la
+  cuota, una sola vez por cuota, cuando hoy supera el vencimiento + DIAS_GRACIA.
+  Una vez generada queda fija (MORA_GENERADA de los pagos ACTIVO).
+- Pendientes solo en cuotas abiertas (capital pendiente > 0): una cuota
+  cerrada no cobra interes ni mora.
+*/
+CREATE OR REPLACE VIEW VW_CUOTA_SALDO AS
+SELECT
+    K.ID_FINANCIAMIENTO,
+    K.ID_CUOTA,
+    K.NUMERO,
+    K.VENCIMIENTO,
+    K.CAPITAL,
+    K.INTERES,
+    K.CAPITAL_PAGADO,
+    K.INTERES_PAGADO,
+    K.MORA_PAGADA,
+    K.MORA_GENERADA,
+    K.MORA_TOTAL,
+    K.INTERES_DEVENGADO,
+    K.PENDIENTE_CAPITAL,
+    IF(K.PENDIENTE_CAPITAL > 0, GREATEST(K.MORA_TOTAL - K.MORA_PAGADA, 0), 0) AS PENDIENTE_MORA,
+    IF(K.PENDIENTE_CAPITAL > 0, GREATEST(K.INTERES_DEVENGADO - K.INTERES_PAGADO, 0), 0) AS PENDIENTE_INTERES,
+    IF(K.PENDIENTE_CAPITAL > 0,
+       GREATEST(K.MORA_TOTAL - K.MORA_PAGADA, 0)
+       + GREATEST(K.INTERES_DEVENGADO - K.INTERES_PAGADO, 0)
+       + K.PENDIENTE_CAPITAL, 0) AS PENDIENTE_TOTAL
+FROM (
+    SELECT
+        B.ID_FINANCIAMIENTO,
+        B.ID_CUOTA,
+        B.NUMERO,
+        B.VENCIMIENTO,
+        B.CAPITAL,
+        B.INTERES,
+        B.CAPITAL_PAGADO,
+        B.INTERES_PAGADO,
+        B.MORA_PAGADA,
+        B.MORA_GENERADA,
+        CASE
+            WHEN B.MORA_GENERADA > 0 THEN B.MORA_GENERADA
+            WHEN B.CAPITAL - B.CAPITAL_PAGADO > 0
+                 AND CURDATE() > B.VENCIMIENTO + INTERVAL B.DIAS_GRACIA_C DAY
+                THEN IFNULL(ROUND((B.CAPITAL + B.INTERES) * B.MORA_PCT_C / 100, 2), 0)
+            ELSE 0
+        END AS MORA_TOTAL,
+        CASE
+            WHEN CURDATE() >= B.VENCIMIENTO THEN B.INTERES
+            WHEN CURDATE() <= B.INICIO THEN 0
+            ELSE ROUND(B.INTERES * DATEDIFF(CURDATE(), B.INICIO) / DATEDIFF(B.VENCIMIENTO, B.INICIO), 2)
+        END AS INTERES_DEVENGADO,
+        GREATEST(B.CAPITAL - B.CAPITAL_PAGADO, 0) AS PENDIENTE_CAPITAL
+    FROM (
+        SELECT
+            C.ID_FINANCIAMIENTO,
+            C.ID_CUOTA,
+            C.NUMERO,
+            C.VENCIMIENTO,
+            C.CAPITAL,
+            C.INTERES,
+            -- (T4a, S6) Mora y gracia del contrato; la politica vigente solo si el contrato no tiene copia.
+            IFNULL(F.MORA_PCT, (SELECT MORA_PCT FROM POLITICAS_CREDITO WHERE VIGENTE = 1)) AS MORA_PCT_C,
+            IFNULL(F.DIAS_GRACIA, (SELECT DIAS_GRACIA FROM POLITICAS_CREDITO WHERE VIGENTE = 1)) AS DIAS_GRACIA_C,
+            IFNULL(PG.CAPITAL_PAGADO, 0) AS CAPITAL_PAGADO,
+            IFNULL(PG.INTERES_PAGADO, 0) AS INTERES_PAGADO,
+            IFNULL(PG.MORA_PAGADA, 0) AS MORA_PAGADA,
+            IFNULL(PG.MORA_GENERADA, 0) AS MORA_GENERADA,
+            IFNULL(PREV.VENCIMIENTO, F.FECHA_INICIO) AS INICIO
+        FROM CUOTAS C
+        JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+        LEFT JOIN CUOTAS PREV
+               ON PREV.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO AND PREV.NUMERO = C.NUMERO - 1
+        LEFT JOIN (
+            SELECT A.ID_CUOTA,
+                   SUM(A.CAPITAL_APLICADO) AS CAPITAL_PAGADO,
+                   SUM(A.INTERES_APLICADO) AS INTERES_PAGADO,
+                   SUM(A.MORA_APLICADA) AS MORA_PAGADA,
+                   SUM(A.MORA_GENERADA) AS MORA_GENERADA
+              FROM APLICACIONES_PAGO A
+              JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
+             GROUP BY A.ID_CUOTA
+        ) PG ON PG.ID_CUOTA = C.ID_CUOTA
+    ) B
+) K;
+
+DELIMITER //
+
+/*
+45_SP_RECALCULAR_CUOTAS (interno)
+Deja CUOTAS.MORA_CARGADA, ESTADO e INTERES_CONDONADO iguales a lo que dicen
+los pagos ACTIVO del contrato. Lo llaman el abono y el reverso: el reverso
+"revierte" asi solo, porque el pago anulado deja de contar.
+PAGADA = el capital de la cuota esta cubierto (su mora y su interes devengado
+se cobraron antes, en el mismo orden). INTERES_CONDONADO = interes de la cuota
+que no se devengo ni se cobro; solo existe en una cuota PAGADA.
+*/
+DROP PROCEDURE IF EXISTS 45_SP_RECALCULAR_CUOTAS //
+CREATE PROCEDURE 45_SP_RECALCULAR_CUOTAS(IN P_ID_FINANCIAMIENTO INT)
+BEGIN
+    UPDATE CUOTAS C
+       SET C.MORA_CARGADA = IFNULL((
+               SELECT SUM(A.MORA_GENERADA)
+                 FROM APLICACIONES_PAGO A
+                 JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
+                WHERE A.ID_CUOTA = C.ID_CUOTA), 0)
+     WHERE C.ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO;
+
+    UPDATE CUOTAS C
+       SET C.ESTADO = CASE
+               WHEN IFNULL((
+                       SELECT SUM(A.CAPITAL_APLICADO)
+                         FROM APLICACIONES_PAGO A
+                         JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
+                        WHERE A.ID_CUOTA = C.ID_CUOTA), 0) >= C.CAPITAL THEN 'PAGADA'
+               WHEN IFNULL((
+                       SELECT SUM(A.CAPITAL_APLICADO + A.INTERES_APLICADO + A.MORA_APLICADA)
+                         FROM APLICACIONES_PAGO A
+                         JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
+                        WHERE A.ID_CUOTA = C.ID_CUOTA), 0) > 0 THEN 'PARCIAL'
+               ELSE 'PENDIENTE'
+           END
+     WHERE C.ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO;
+
+    UPDATE CUOTAS C
+       SET C.INTERES_CONDONADO = IF(C.ESTADO = 'PAGADA',
+               GREATEST(C.INTERES - IFNULL((
+                   SELECT SUM(A.INTERES_APLICADO)
+                     FROM APLICACIONES_PAGO A
+                     JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
+                    WHERE A.ID_CUOTA = C.ID_CUOTA), 0), 0), 0)
+     WHERE C.ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO;
+END //
+
+/*
+45_SP_COTIZAR_CANCELACION
+Cuanto cuesta cancelar hoy el contrato (S21): mora pendiente + interes
+devengado pendiente + capital pendiente. Solo lee. Es el mismo calculo que
+usa 45_SP_REGISTRAR_ABONO, asi que pagar exactamente TOTAL_CANCELACION
+liquida el contrato.
+*/
+DROP PROCEDURE IF EXISTS 45_SP_COTIZAR_CANCELACION //
+CREATE PROCEDURE 45_SP_COTIZAR_CANCELACION(IN P_ID_FINANCIAMIENTO INT)
+proc_label: BEGIN
+    DECLARE v_estado VARCHAR(20);
+
+    SELECT ESTADO INTO v_estado FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO;
+    IF v_estado IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL CONTRATO NO EXISTE.';
+        LEAVE proc_label;
+    END IF;
+    IF v_estado <> 'ACTIVO' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL CONTRATO NO ESTA ACTIVO.';
+        LEAVE proc_label;
+    END IF;
+
+    SELECT IFNULL(SUM(PENDIENTE_MORA), 0) AS MORA_PENDIENTE,
+           IFNULL(SUM(PENDIENTE_INTERES), 0) AS INTERES_DEVENGADO_PENDIENTE,
+           IFNULL(SUM(PENDIENTE_CAPITAL), 0) AS CAPITAL_PENDIENTE,
+           IFNULL(SUM(PENDIENTE_TOTAL), 0) AS TOTAL_CANCELACION
+      FROM VW_CUOTA_SALDO
+     WHERE ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO;
+END //
+
+/*
+45_SP_REGISTRAR_ABONO (S12, S20, S21)
+Cobra un abono a un contrato ACTIVO. P_CLAVE_IDEMPOTENCIA es el UUID del
+intento: la misma clave con los mismos datos devuelve el pago original (un
+solo pago y un solo recibo); con datos distintos se rechaza.
+Orden (lo que cuenta para la concurrencia):
+  1. bloquea el contrato (FOR UPDATE) y luego la venta y las cuotas
+     (ORDER BY NUMERO FOR UPDATE); dos cajas no pueden aplicar sobre las mismas
+     cuotas a la vez;
+  2. permiso CREDITO_COBRAR del empleado (BD, no la pantalla) y replay de la clave;
+  3. turno de caja ABIERTO validado en la base; el pago queda ligado a el;
+  4. se calcula el plan de cobro (VW_CUOTA_SALDO) y el excedente se rechaza
+     ANTES de escribir: un SIGNAL no deshace lo escrito por quien llama;
+  5. escribe: PAGOS (ACTIVO), APLICACIONES_PAGO por cuota (mora, interes,
+     capital) y recalcula las cuotas; si quedan todas PAGADA, el contrato pasa
+     a LIQUIDADO y la venta a REALIZADA con el bono del 1 % (igual que
+     TR_AUTO_FINALIZAR_VENTA).
+Interes y mora no rompen los triggers de PAGOS porque con contrato vivo el tope
+lo pone el calendario (TR_VALIDAR_MONTO_PAGO y TR_AUTO_FINALIZAR_VENTA no
+finalizan la venta antes de liquidar).
+Devuelve: una fila con MENSAJE, ID_PAGO, ID_FINANCIAMIENTO, ID_VENTA, MONTO,
+SALDO_RESTANTE y ESTADO_CONTRATO; y una fila por cuota aplicada (NUMERO,
+MORA_APLICADA, INTERES_APLICADO, CAPITAL_APLICADO) para el recibo. SALDO_RESTANTE
+y ESTADO_CONTRATO son la foto del momento del cobro (PAGOS.SALDO_RESTANTE): un
+replay devuelve la misma foto aunque despues se hayan cobrado mas abonos.
+*/
+DROP PROCEDURE IF EXISTS 45_SP_REGISTRAR_ABONO //
+CREATE PROCEDURE 45_SP_REGISTRAR_ABONO(
+    IN P_ID_FINANCIAMIENTO INT,
+    IN P_ID_METODO_PAGO INT,
+    IN P_MONTO DECIMAL(10, 2),
+    IN P_ID_EMPLEADO INT,
+    IN P_ID_TURNO INT,
+    IN P_CLAVE_IDEMPOTENCIA VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin
+)
+proc_label: BEGIN
+    DECLARE v_propia TINYINT DEFAULT 0;
+    DECLARE v_fin_estado VARCHAR(20);
+    DECLARE v_venta INT;
+    DECLARE v_venta_estado VARCHAR(20);
+    DECLARE v_emp_venta INT;
+    DECLARE v_subtotal DECIMAL(12, 2);
+    DECLARE v_clave_existe INT DEFAULT 0;
+    DECLARE v_replay TINYINT DEFAULT 0;
+    DECLARE v_pago INT DEFAULT NULL;
+    DECLARE v_pago_venta INT;
+    DECLARE v_pago_metodo INT;
+    DECLARE v_pago_monto DECIMAL(10, 2);
+    DECLARE v_pago_empleado INT;
+    DECLARE v_pago_turno INT;
+    DECLARE v_pago_estado VARCHAR(10);
+    DECLARE v_pago_saldo DECIMAL(12, 2);
+    DECLARE v_pago_contrato VARCHAR(20);
+    DECLARE v_estado_contrato VARCHAR(20);
+    DECLARE v_turno_estado VARCHAR(10);
+    DECLARE v_existe INT DEFAULT 0;
+    DECLARE v_lock_cuota INT;
+    DECLARE v_fin_cursor INT DEFAULT 0;
+    DECLARE v_due DECIMAL(12, 2) DEFAULT 0;
+    DECLARE v_rem DECIMAL(12, 2);
+    DECLARE v_saldo DECIMAL(12, 2) DEFAULT 0;
+    DECLARE v_n INT DEFAULT 0;
+    DECLARE v_i INT DEFAULT 1;
+    DECLARE v_cuota INT;
+    DECLARE v_pm DECIMAL(12, 2);
+    DECLARE v_pi DECIMAL(12, 2);
+    DECLARE v_pc DECIMAL(12, 2);
+    DECLARE v_mt DECIMAL(12, 2);
+    DECLARE v_mg DECIMAL(12, 2);
+    DECLARE v_a_m DECIMAL(12, 2);
+    DECLARE v_a_i DECIMAL(12, 2);
+    DECLARE v_a_c DECIMAL(12, 2);
+    DECLARE v_liquidado TINYINT DEFAULT 0;
+    DECLARE cur_lock CURSOR FOR SELECT ID_CUOTA FROM CUOTAS WHERE ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO ORDER BY NUMERO FOR UPDATE;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_fin_cursor = 1;
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        IF v_propia = 1 THEN ROLLBACK; END IF;
+        RESIGNAL;
+    END;
+
+    IF @@in_transaction = 0 THEN
+        START TRANSACTION;
+        SET v_propia = 1;
+    END IF;
+
+    -- 1. Clave de idempotencia (mismas reglas que 24_SP_REGISTRAR_PAGO)
+    IF P_CLAVE_IDEMPOTENCIA IS NULL OR CHAR_LENGTH(TRIM(P_CLAVE_IDEMPOTENCIA)) <> 36 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA CLAVE DE IDEMPOTENCIA DEBE TENER 36 CARACTERES.';
+    END IF;
+    IF P_CLAVE_IDEMPOTENCIA NOT REGEXP '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[1-8][0-9A-Fa-f]{3}-[89ABab][0-9A-Fa-f]{3}-[0-9A-Fa-f]{12}$' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA CLAVE DE IDEMPOTENCIA DEBE SER UN UUID VALIDO.';
+    END IF;
+    IF IFNULL(P_MONTO, 0) <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL MONTO DEBE SER MAYOR A CERO.';
+    END IF;
+
+    -- 2. Bloqueos: contrato, venta y cuotas (en ese orden, siempre igual)
+    SELECT ESTADO, ID_VENTA INTO v_fin_estado, v_venta
+      FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO FOR UPDATE;
+    IF v_venta IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL CONTRATO NO EXISTE.';
+    END IF;
+    SELECT ESTADO INTO v_venta_estado FROM VENTAS WHERE ID_VENTA = v_venta FOR UPDATE;
+
+    SET v_fin_cursor = 0;
+    OPEN cur_lock;
+    lock_loop: REPEAT
+        FETCH cur_lock INTO v_lock_cuota;
+    UNTIL v_fin_cursor = 1 END REPEAT;
+    CLOSE cur_lock;
+
+    -- 3. Contrato activo y empleado con CREDITO_COBRAR
+    IF NOT EXISTS (SELECT 1 FROM EMPLEADOS WHERE ID_EMPLEADO = P_ID_EMPLEADO) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL EMPLEADO NO EXISTE.';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM USUARIOS U
+          JOIN ROLES R ON R.ID_ROL = U.ID_ROL
+          JOIN ROL_PERMISO RP ON RP.ROL_NOMBRE = R.NOMBRE_ROL
+          JOIN PERMISOS PE ON PE.ID_PERMISO = RP.ID_PERMISO
+         WHERE U.ID_EMPLEADO = P_ID_EMPLEADO AND U.ESTADO = 'ACTIVO'
+           AND PE.NOMBRE_PERMISO = 'CREDITO_COBRAR'
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO TIENE PERMISO CREDITO_COBRAR PARA REGISTRAR ABONOS.';
+    END IF;
+
+    -- 4. Replay de la clave: mismos datos -> el pago original; otros -> error
+    SELECT COUNT(*) INTO v_clave_existe FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = P_CLAVE_IDEMPOTENCIA;
+    IF v_clave_existe > 0 THEN
+        SELECT ID_PAGO, ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, ID_TURNO, ESTADO,
+               SALDO_RESTANTE, CONTRATO_ESTADO_COBRO
+          INTO v_pago, v_pago_venta, v_pago_metodo, v_pago_monto, v_pago_empleado, v_pago_turno, v_pago_estado,
+               v_pago_saldo, v_pago_contrato
+          FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = P_CLAVE_IDEMPOTENCIA LIMIT 1;
+        IF v_pago_venta <> v_venta
+           OR NOT (v_pago_metodo <=> P_ID_METODO_PAGO)
+           OR NOT (v_pago_monto <=> P_MONTO)
+           OR NOT (v_pago_empleado <=> P_ID_EMPLEADO)
+           OR NOT (v_pago_turno <=> P_ID_TURNO) THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'ERROR: LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO.';
+        END IF;
+        IF v_pago_estado = 'ANULADO' THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: ESE PAGO YA FUE ANULADO.';
+        END IF;
+        SET v_replay = 1;
+    END IF;
+
+    IF v_replay = 0 THEN
+        IF v_fin_estado <> 'ACTIVO' THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL CONTRATO NO ESTA ACTIVO.';
+        END IF;
+        -- 5. Turno de caja abierto (validado en la base)
+        SELECT ESTADO INTO v_turno_estado FROM TURNO_CAJA WHERE ID_TURNO = P_ID_TURNO;
+        IF v_turno_estado IS NULL OR v_turno_estado <> 'ABIERTO' THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'ERROR: NO HAY UN TURNO DE CAJA ABIERTO PARA COBRAR EL ABONO.';
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM METODOS_PAGO WHERE ID_METODO_PAGO = P_ID_METODO_PAGO) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL METODO DE PAGO NO EXISTE.';
+        END IF;
+
+        -- 6. Plan de cobro: foto del saldo de hoy (antes de escribir nada)
+        DROP TEMPORARY TABLE IF EXISTS TMP_ABONO_PLAN;
+        CREATE TEMPORARY TABLE TMP_ABONO_PLAN (
+            SEQ INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            ID_CUOTA INT NOT NULL,
+            NUMERO INT NOT NULL,
+            PENDIENTE_MORA DECIMAL(12, 2) NOT NULL,
+            PENDIENTE_INTERES DECIMAL(12, 2) NOT NULL,
+            PENDIENTE_CAPITAL DECIMAL(12, 2) NOT NULL,
+            MORA_TOTAL DECIMAL(12, 2) NOT NULL,
+            MORA_GENERADA DECIMAL(12, 2) NOT NULL,
+            PENDIENTE_TOTAL DECIMAL(12, 2) NOT NULL
+        );
+        INSERT INTO TMP_ABONO_PLAN (ID_CUOTA, NUMERO, PENDIENTE_MORA, PENDIENTE_INTERES,
+                                    PENDIENTE_CAPITAL, MORA_TOTAL, MORA_GENERADA, PENDIENTE_TOTAL)
+        SELECT ID_CUOTA, NUMERO, PENDIENTE_MORA, PENDIENTE_INTERES,
+               PENDIENTE_CAPITAL, MORA_TOTAL, MORA_GENERADA, PENDIENTE_TOTAL
+          FROM VW_CUOTA_SALDO
+         WHERE ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO AND PENDIENTE_TOTAL > 0
+         ORDER BY NUMERO;
+        SELECT IFNULL(SUM(PENDIENTE_TOTAL), 0) INTO v_due FROM TMP_ABONO_PLAN;
+        IF P_MONTO > v_due THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL ABONO SUPERA LO QUE DEBE EL CONTRATO.';
+        END IF;
+
+        -- 7. Escritura: pago ACTIVO ligado al turno, luego las aplicaciones
+        INSERT INTO PAGOS (ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, MONTO_RECIBIDO,
+                           CLAVE_IDEMPOTENCIA, ID_TURNO)
+        VALUES (v_venta, P_ID_METODO_PAGO, P_MONTO, P_ID_EMPLEADO, P_MONTO,
+                P_CLAVE_IDEMPOTENCIA, P_ID_TURNO);
+        SET v_pago = LAST_INSERT_ID();
+
+        SET v_rem = P_MONTO;
+        SELECT COUNT(*) INTO v_n FROM TMP_ABONO_PLAN;
+        WHILE v_i <= v_n AND v_rem > 0 DO
+            SELECT ID_CUOTA, PENDIENTE_MORA, PENDIENTE_INTERES, PENDIENTE_CAPITAL, MORA_TOTAL, MORA_GENERADA
+              INTO v_cuota, v_pm, v_pi, v_pc, v_mt, v_mg
+              FROM TMP_ABONO_PLAN WHERE SEQ = v_i;
+            SET v_a_m = LEAST(v_rem, v_pm);
+            SET v_rem = v_rem - v_a_m;
+            SET v_a_i = LEAST(v_rem, v_pi);
+            SET v_rem = v_rem - v_a_i;
+            SET v_a_c = LEAST(v_rem, v_pc);
+            SET v_rem = v_rem - v_a_c;
+            IF v_a_m + v_a_i + v_a_c > 0 THEN
+                INSERT INTO APLICACIONES_PAGO
+                    (ID_PAGO, ID_CUOTA, CAPITAL_APLICADO, INTERES_APLICADO, MORA_APLICADA, MORA_GENERADA)
+                VALUES (v_pago, v_cuota, v_a_c, v_a_i, v_a_m, IF(v_mg = 0, v_mt, 0));
+            END IF;
+            SET v_i = v_i + 1;
+        END WHILE;
+        IF v_rem > 0 THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL ABONO SUPERA LO QUE DEBE EL CONTRATO.';
+        END IF;
+
+        CALL 45_SP_RECALCULAR_CUOTAS(P_ID_FINANCIAMIENTO);
+
+        -- 8. Liquidacion: todas las cuotas PAGADA -> contrato LIQUIDADO, venta REALIZADA y bono
+        IF NOT EXISTS (SELECT 1 FROM CUOTAS
+                        WHERE ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO AND ESTADO <> 'PAGADA') THEN
+            UPDATE FINANCIAMIENTOS SET ESTADO = 'LIQUIDADO' WHERE ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO;
+            IF v_venta_estado = 'EN_PROCESO' THEN
+                SELECT TOTAL, ID_EMPLEADO INTO v_subtotal, v_emp_venta
+                  FROM VENTAS WHERE ID_VENTA = v_venta;
+                UPDATE VENTAS SET ESTADO = 'REALIZADA' WHERE ID_VENTA = v_venta;
+                INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
+                VALUES (v_emp_venta, CURRENT_DATE(), 'BONIFICACION',
+                        ROUND(v_subtotal * 0.01, 2),
+                        CONCAT('Comisión por venta #', v_venta),
+                        'PENDIENTE');
+            END IF;
+            SET v_liquidado = 1;
+        END IF;
+    END IF;
+
+    -- (receipt) El saldo y el estado del contrato son los del momento del cobro:
+    -- se guardan en el pago; un replay devuelve esa foto, no el saldo de hoy.
+    IF v_replay = 1 THEN
+        SET v_saldo = v_pago_saldo;
+        SET v_estado_contrato = v_pago_contrato;
+    ELSE
+        SELECT IFNULL(SUM(PENDIENTE_TOTAL), 0) INTO v_saldo
+          FROM VW_CUOTA_SALDO WHERE ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO;
+        SELECT ESTADO INTO v_estado_contrato FROM FINANCIAMIENTOS
+         WHERE ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO;
+        UPDATE PAGOS SET SALDO_RESTANTE = v_saldo, CONTRATO_ESTADO_COBRO = v_estado_contrato
+         WHERE ID_PAGO = v_pago;
+    END IF;
+    SET v_liquidado = (v_estado_contrato = 'LIQUIDADO');
+
+    IF v_propia = 1 THEN
+        COMMIT;
+    END IF;
+
+    SELECT CONCAT('EXITO: ABONO #', v_pago, ' REGISTRADO. SALDO RESTANTE: ', v_saldo,
+                  IF(v_liquidado = 1, '. CONTRATO LIQUIDADO.', '.')) AS MENSAJE,
+           v_pago AS ID_PAGO,
+           P_ID_FINANCIAMIENTO AS ID_FINANCIAMIENTO,
+           v_venta AS ID_VENTA,
+           (SELECT MONTO FROM PAGOS WHERE ID_PAGO = v_pago) AS MONTO,
+           v_saldo AS SALDO_RESTANTE,
+           v_estado_contrato AS ESTADO_CONTRATO;
+
+    SELECT C.NUMERO, A.MORA_APLICADA, A.INTERES_APLICADO, A.CAPITAL_APLICADO
+      FROM APLICACIONES_PAGO A
+      JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
+     WHERE A.ID_PAGO = v_pago
+     ORDER BY C.NUMERO;
+END //
+
+/*
+45_SP_REVERSAR_ABONO (S13)
+Reverso auditado de un abono. Requiere el permiso CREDITO_REVERSAR del empleado
+(BD), un MOTIVO no vacio y que siga ABIERTO el turno de caja en que se cobro.
+No borra nada: el pago queda ESTADO = ANULADO con quien, cuando y el motivo;
+sus aplicaciones quedan como historia y dejan de contar. Las cuotas vuelven al
+estado que corresponde (PAGADA -> PARCIAL/PENDIENTE, con su interes condonado
+restaurado). Un contrato LIQUIDADO vuelve a ACTIVO y la venta a EN_PROCESO, y
+se retira el bono PENDIENTE de la venta.
+*/
+DROP PROCEDURE IF EXISTS 45_SP_REVERSAR_ABONO //
+CREATE PROCEDURE 45_SP_REVERSAR_ABONO(
+    IN P_ID_PAGO INT,
+    IN P_MOTIVO VARCHAR(255),
+    IN P_ID_EMPLEADO INT
+)
+proc_label: BEGIN
+    DECLARE v_propia TINYINT DEFAULT 0;
+    DECLARE v_existe INT DEFAULT 0;
+    DECLARE v_fin INT;
+    DECLARE v_fin_estado VARCHAR(20);
+    DECLARE v_venta INT;
+    DECLARE v_venta_estado VARCHAR(20);
+    DECLARE v_emp_venta INT;
+    DECLARE v_pago_estado VARCHAR(10);
+    DECLARE v_turno INT;
+    DECLARE v_turno_estado VARCHAR(10);
+    DECLARE v_monto DECIMAL(10, 2);
+    DECLARE v_saldo DECIMAL(12, 2) DEFAULT 0;
+    DECLARE v_lock_cuota INT;
+    DECLARE v_fin_cursor INT DEFAULT 0;
+    DECLARE cur_lock CURSOR FOR SELECT C.ID_CUOTA FROM CUOTAS C WHERE C.ID_FINANCIAMIENTO = v_fin ORDER BY C.NUMERO FOR UPDATE;
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_fin_cursor = 1;
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        IF v_propia = 1 THEN ROLLBACK; END IF;
+        RESIGNAL;
+    END;
+
+    IF @@in_transaction = 0 THEN
+        START TRANSACTION;
+        SET v_propia = 1;
+    END IF;
+
+    -- 1. Motivo obligatorio (antes de bloquear nada)
+    IF P_MOTIVO IS NULL OR TRIM(P_MOTIVO) = '' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL REVERSO NECESITA UN MOTIVO.';
+    END IF;
+
+    -- 2. Bloqueos en el mismo orden que el abono: contrato -> venta -> cuotas
+    -- -> pago. El contrato se resuelve con una lectura sin bloqueo y recien
+    -- despues se bloquea; bloquear el pago primero invertiria el orden del
+    -- abono y abriria un deadlock entre una caja que cobra y otra que reversa.
+    SELECT COUNT(*) INTO v_existe FROM PAGOS WHERE ID_PAGO = P_ID_PAGO;
+    IF v_existe = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL PAGO NO EXISTE.';
+    END IF;
+    SELECT F.ID_FINANCIAMIENTO
+      INTO v_fin
+      FROM PAGOS P
+      JOIN FINANCIAMIENTOS F ON F.ID_VENTA = P.ID_VENTA
+     WHERE P.ID_PAGO = P_ID_PAGO;
+    IF v_fin IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL PAGO NO ES UN ABONO DE CREDITO.';
+    END IF;
+    SELECT ESTADO, ID_VENTA INTO v_fin_estado, v_venta
+      FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = v_fin FOR UPDATE;
+    SELECT ESTADO INTO v_venta_estado FROM VENTAS WHERE ID_VENTA = v_venta FOR UPDATE;
+    SET v_fin_cursor = 0;
+    OPEN cur_lock;
+    lock_loop: REPEAT
+        FETCH cur_lock INTO v_lock_cuota;
+    UNTIL v_fin_cursor = 1 END REPEAT;
+    CLOSE cur_lock;
+
+    SELECT ESTADO, ID_TURNO, MONTO INTO v_pago_estado, v_turno, v_monto
+      FROM PAGOS WHERE ID_PAGO = P_ID_PAGO FOR UPDATE;
+
+    -- 3. Es un abono (tiene aplicaciones), sigue ACTIVO y el empleado tiene el permiso
+    IF NOT EXISTS (SELECT 1 FROM APLICACIONES_PAGO WHERE ID_PAGO = P_ID_PAGO) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL PAGO NO ES UN ABONO DE CREDITO.';
+    END IF;
+    IF v_pago_estado <> 'ACTIVO' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL ABONO YA ESTA ANULADO.';
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM USUARIOS U
+          JOIN ROLES R ON R.ID_ROL = U.ID_ROL
+          JOIN ROL_PERMISO RP ON RP.ROL_NOMBRE = R.NOMBRE_ROL
+          JOIN PERMISOS PE ON PE.ID_PERMISO = RP.ID_PERMISO
+         WHERE U.ID_EMPLEADO = P_ID_EMPLEADO AND U.ESTADO = 'ACTIVO'
+           AND PE.NOMBRE_PERMISO = 'CREDITO_REVERSAR'
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: NO TIENE PERMISO CREDITO_REVERSAR PARA ANULAR ABONOS.';
+    END IF;
+
+    -- 4. Solo mientras siga ABIERTO el turno en que se cobro
+    SELECT ESTADO INTO v_turno_estado FROM TURNO_CAJA WHERE ID_TURNO = v_turno;
+    IF v_turno_estado IS NULL OR v_turno_estado <> 'ABIERTO' THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: EL TURNO DE CAJA DEL ABONO YA ESTA CERRADO; NO SE PUEDE REVERSAR.';
+    END IF;
+
+    -- 5. Escritura: marca ANULADO con su rastro y recalcula las cuotas
+    UPDATE PAGOS
+       SET ESTADO = 'ANULADO',
+           FECHA_ANULACION = NOW(),
+           ID_EMPLEADO_ANULA = P_ID_EMPLEADO,
+           MOTIVO_ANULACION = TRIM(P_MOTIVO)
+     WHERE ID_PAGO = P_ID_PAGO;
+
+    CALL 45_SP_RECALCULAR_CUOTAS(v_fin);
+
+    IF v_fin_estado = 'LIQUIDADO' THEN
+        UPDATE FINANCIAMIENTOS SET ESTADO = 'ACTIVO' WHERE ID_FINANCIAMIENTO = v_fin;
+    END IF;
+    IF v_venta_estado = 'REALIZADA' THEN
+        SELECT ID_EMPLEADO INTO v_emp_venta FROM VENTAS WHERE ID_VENTA = v_venta;
+        UPDATE VENTAS SET ESTADO = 'EN_PROCESO' WHERE ID_VENTA = v_venta;
+        DELETE FROM BONOS_EMPLEADOS
+         WHERE ID_EMPLEADO = v_emp_venta
+           AND DESCRIPCION = CONCAT('Comisión por venta #', v_venta)
+           AND ESTADO = 'PENDIENTE';
+    END IF;
+
+    SELECT IFNULL(SUM(PENDIENTE_TOTAL), 0) INTO v_saldo
+      FROM VW_CUOTA_SALDO WHERE ID_FINANCIAMIENTO = v_fin;
+
+    IF v_propia = 1 THEN
+        COMMIT;
+    END IF;
+
+    SELECT CONCAT('EXITO: ABONO #', P_ID_PAGO, ' ANULADO (', v_monto,
+                  '). SALDO ACTUAL DEL CONTRATO: ', v_saldo) AS MENSAJE,
+           P_ID_PAGO AS ID_PAGO,
+           v_fin AS ID_FINANCIAMIENTO,
+           v_monto AS MONTO_ANULADO,
+           v_saldo AS SALDO_ACTUAL;
 END //
 
 DELIMITER ;
