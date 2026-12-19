@@ -286,6 +286,29 @@ SQL
     chk "(SELECT MORA_TOTAL FROM VW_CUOTA_SALDO WHERE ID_FINANCIAMIENTO = @f5 AND NUMERO = 1) = 289.88" "S6 contrato sin copia: la mora usa la politica vigente (7 % de 4,141.16 = 289.88)"
     printf "UPDATE POLITICAS_CREDITO SET MORA_PCT = 5.00 WHERE VIGENTE = 1//\n"
 
+    # ---------- R3-001: inicial anulada y vuelta a registrar (S11) ----------
+    printf "CALL SP_INSERTAR_CLIENTES('ZZ CAB CLIENTE 6', '8097780027', 'zzcab-cli6@test.local', NULL, '00288800007')//\nSET @c6 = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00288800007')//\n"
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @c6, 0.00, 'ZZCAB-V6', NOW())//\nSET @v6 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v6, @prod, 1, @emp_v, 0.00)//\n"
+    printf "SET @kI6a = UUID()//\nSET @kI6b = UUID()//\nCALL 24_SP_REGISTRAR_PAGO(@v6, @met, 6000.00, @emp_v, 6000.00, @kI6a)//\nSET @pI6 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kI6a)//\nCALL SP_ANULAR_PAGO(@pI6, @emp_v)//\n"
+    try "CALL 24_SP_REGISTRAR_PAGO(@v6, @met, 6000.00, @emp_v, 6000.00, @kI6b)"
+    ok "R3-001 la inicial se vuelve a registrar despues de anular la primera"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v6, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp_v)"
+    ok "R3-001 con la inicial anulada no bloquea el alta del contrato"
+    chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v6 AND ESTADO = 'ACTIVO') = 1" "R3-001 el contrato existe: la inicial cuenta solo los pagos ACTIVO"
+
+    # ---------- R3-002: replay del abono que liquido el contrato (S12, receipt) ----------
+    printf "CALL SP_INSERTAR_CLIENTES('ZZ CAB CLIENTE 7', '8097780028', 'zzcab-cli7@test.local', NULL, '00288800008')//\nSET @c7 = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00288800008')//\n"
+    printf "%s\n" "$(contrato 7)"
+    chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v7) = 1" "R3-002 contrato 7 (base para el liquidado)"
+    printf "SET @kLq = UUID()//\nSET @nLq = (SELECT COUNT(*) FROM PAGOS WHERE ID_VENTA = @v7)//\n"
+    try "CALL 45_SP_REGISTRAR_ABONO(@f7, @met, 24000.00, @emp_v, @t1, @kLq)"
+    ok "R3-002 el abono que liquida el contrato (24,000 = todo lo que debe)"
+    chk "(SELECT CONCAT(ESTADO, '|', (SELECT COUNT(*) FROM CUOTAS WHERE ID_FINANCIAMIENTO = @f7 AND ESTADO <> 'PAGADA')) FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f7) = 'LIQUIDADO|0'" "R3-002 el contrato queda LIQUIDADO"
+    printf "SET @pLq = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kLq)//\n"
+    printf "SELECT '##IDLQ'//\nSELECT @pLq//\nSELECT '##RLQ'//\nCALL 45_SP_REGISTRAR_ABONO(@f7, @met, 24000.00, @emp_v, @t1, @kLq)//\n"
+    chk "(SELECT COUNT(*) FROM PAGOS WHERE ID_VENTA = @v7) = @nLq + 1 AND (SELECT COUNT(*) FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kLq) = 1" "R3-002 el replay no inserta pago ni aplicaciones (un solo pago por clave)"
+    chk "(SELECT CONCAT(SALDO_RESTANTE, '|', CONTRATO_ESTADO_COBRO) FROM PAGOS WHERE ID_PAGO = @pLq) = '0.00|LIQUIDADO'" "S22 la foto del cobro queda guardada: saldo 0.00 y contrato LIQUIDADO"
+
     # ---------- Regresion: contado (S10, S12, SP_ANULAR_PAGO) ----------
     printf "SET @kC1 = UUID()//\nSET @kC2 = UUID()//\n"
     try "CALL 24_SP_REGISTRAR_PAGO(@v0, @met, 10000.00, @emp_v, 10000.00, @kC1)"
@@ -361,6 +384,17 @@ if [ "$(fila Q4)" = "207.06${T}304.84${T}24000.00${T}24511.90" ]; then
     echo "OK: S21 la cotizacion de cancelacion devuelve mora, interes, capital y total"
 else
     echo "FALLO: cotizacion de cancelacion (obtenido: $(fila Q4))" >&2
+    fallos=$((fallos + 1))
+fi
+idlq=$(fila IDLQ)
+rlq=$(fila RLQ)
+rlq_id=$(printf '%s' "$rlq" | awk -F'\t' '{print $2}')
+rlq_saldo=$(printf '%s' "$rlq" | awk -F'\t' '{print $6}')
+rlq_estado=$(printf '%s' "$rlq" | awk -F'\t' '{print $7}')
+if [ -n "$idlq" ] && [ "$rlq_id" = "$idlq" ] && [ "$rlq_saldo" = "0.00" ] && [ "$rlq_estado" = "LIQUIDADO" ]; then
+    echo "OK: R3-002 el replay devuelve el pago original ($idlq), saldo 0.00 y contrato LIQUIDADO"
+else
+    echo "FALLO: R3-002 replay del abono que liquido (id '$rlq_id' vs '$idlq', saldo '$rlq_saldo', estado '$rlq_estado')" >&2
     fallos=$((fallos + 1))
 fi
 rpla=$(fila RPLA | awk -F'\t' '{print $6}')
