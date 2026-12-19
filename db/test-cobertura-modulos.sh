@@ -23,7 +23,7 @@ falla() { echo "FALLA $1"; fallos=$((fallos + 1)); }
 
 mkdir -p "$TMP/modulos" "$TMP/db"
 
-cat > "$TMP/modulos/1- UNO.sql" <<'SQL'
+cat > "$TMP/modulos/1-UNO.sql" <<'SQL'
 CREATE PROCEDURE SP_LLAMADA_APP()
 BEGIN
     SELECT 1;
@@ -40,14 +40,14 @@ BEGIN
 END;
 SQL
 
-cat > "$TMP/modulos/2- DOS.sql" <<'SQL'
+cat > "$TMP/modulos/2-DOS.sql" <<'SQL'
 CREATE OR REPLACE PROCEDURE SP_QUE_LLAMA()
 BEGIN
     CALL SP_LLAMADA_SQL();
 END;
 SQL
 
-cat > "$TMP/modulos/3- TRES.sql" <<'SQL'
+cat > "$TMP/modulos/3-TRES.sql" <<'SQL'
 CREATE PROCEDURE SP_SEMILLA()
 BEGIN
     SELECT 1;
@@ -109,7 +109,7 @@ echo "$salida" | grep -q "de 6 definiciones revisadas" \
     && ok "cuenta 6 definiciones revisadas" \
     || falla "no conto 6 definiciones revisadas"
 
-echo "$salida" | grep -q "SP_LLAMADA_APP -> 1- UNO | 3- TRES" \
+echo "$salida" | grep -q "SP_LLAMADA_APP -> 1-UNO | 3-TRES" \
     && ok "reporta la definicion repetida" \
     || falla "no reporto la definicion repetida"
 

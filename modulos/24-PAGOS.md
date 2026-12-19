@@ -11,7 +11,7 @@ reporte del período) y `caja.cpp` (apertura, estado y cierre de turno).
 
 > **Este archivo también aloja los reportes de ventas** (`SP_REPORTE_VENTAS`,
 > `SP_CIERRE_CAJA`, `SP_REPORTE_PERIODO`), movidos desde el viejo
-> `37- REPORTES_VENTAS.sql` el 12/10/2026: leen `PAGOS`, así que viven en este
+> `37-REPORTES_VENTAS.sql` el 12/10/2026: leen `PAGOS`, así que viven en este
 > flujo. Los nombres de SP y vista **no cambiaron**.
 
 > **Absorbe el `41` (14/11/2026):** la caja por turno (`TURNO_CAJA` y sus tres

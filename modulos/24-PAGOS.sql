@@ -579,7 +579,7 @@ JOIN EMPLEADOS E ON P.ID_EMPLEADO = E.ID_EMPLEADO;
 -----------------------------------------[REPORTES_VENTAS: movido del 37}----------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------------------
 /*
-MOVIDO del archivo 37- REPORTES_VENTAS.sql el 12/10/2026: los reportes leen
+MOVIDO del archivo 37-REPORTES_VENTAS.sql el 12/10/2026: los reportes leen
 PAGOS (cobros por metodo, saldos), asi que viven en este flujo y no en un
 archivo suelto. Nombres de SP/vista intactos: la app no se toca.
 CAMBIO 12/10/2026: SALDO y MONTO_REALIZADO van a BRUTO

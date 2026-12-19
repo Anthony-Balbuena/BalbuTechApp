@@ -485,16 +485,16 @@ repartían los permisos finos en archivos separados (45, 46, 47, 49, 50, 51, 52,
 
 | Sección | Módulo absorbido | Qué agrega |
 |---|---|---|
-| 1 | [45- PERMISO_CONSULTAR_ASISTENCIA.md](#1-45-permiso-consultar-asistencia) | 45 - Permiso CONSULTAR_ASISTENCIA | `CONSULTAR_ASISTENCIA`, `CONSULTAR_REPORTES`, `EMPLEADOS_VER`, `JUSTIFICAR_ASISTENCIA`, `REGISTRAR_ASISTENCIA` |
-| 2 | [46- PERMISOS_PROVEEDORES.md](#2-46-permisos-finos-de-proveedores) | 46 - Permisos finos de Proveedores | `GESTIONAR_PROVEEDORES`, `PROVEEDORES`, `PROVEEDORES_CREAR`, `PROVEEDORES_EDITAR`, `PROVEEDORES_ESTADO`, `PROVEEDORES_VER` |
-| 3 | [47- PERMISO_HISTORIAL_VENTA.md](#3-47-permiso-consultar-historial-venta) | 47 - Permiso CONSULTAR_HISTORIAL_VENTA | `CONSULTAR_HISTORIAL_VENTA`, `CONSULTAR_REPORTES`, `GESTIONAR_VENTAS` |
-| 4 | [49- PERMISOS_CATEGORIAS.md](#4-49-permisos-finos-de-categor-as) | 49 - Permisos finos de Categorías | `CATEGORIAS`, `CATEGORIAS_CREAR`, `CATEGORIAS_EDITAR`, `CATEGORIAS_ESTADO`, `CATEGORIAS_VER`, `GESTIONAR_CATEGORIAS` |
-| 5 | [50- PERMISOS_MARCAS.md](#5-50-permisos-finos-de-marcas) | 50 - Permisos finos de Marcas | `GESTIONAR_MARCAS`, `MARCAS`, `MARCAS_CREAR`, `MARCAS_EDITAR`, `MARCAS_ESTADO`, `MARCAS_VER` |
-| 6 | [51- PERMISOS_METODOS_PAGO.md](#6-51-permisos-finos-de-m-todos-de-pago) | 51 - Permisos finos de Métodos de pago | `DELETE`, `GESTIONAR_METODOS_PAGO`, `METODOS_PAGO`, `METODOS_PAGO_CREAR`, `METODOS_PAGO_EDITAR`, `METODOS_PAGO_ESTADO` |
-| 7 | [52- PERMISOS_COMPRAS.md](#7-52-permisos-finos-de-compras) | 52 - Permisos finos de Compras | `COMPRAS`, `COMPRAS_CANCELAR`, `COMPRAS_DEVOLVER`, `COMPRAS_PAGAR`, `COMPRAS_REGISTRAR`, `COMPRAS_REPORTES` |
-| 8 | [53- PERMISOS_CAJA.md](#8-53-permisos-finos-de-caja) | 53 - Permisos finos de Caja | `ABRIR_CAJA`, `CERRAR_CAJA`, `CONSULTAR_CAJA`, `GESTIONAR_VENTAS`, `TURNO_CAJA` |
-| 9 | [58- PERMISOS_INVENTARIO.md](#9-58-permisos-finos-de-inventario) | 58 - Permisos finos de Inventario | `GESTIONAR_INVENTARIO`, `INVENTARIO_AJUSTAR`, `INVENTARIO_COSTO`, `INVENTARIO_VER` |
-| 10 | [62- PERMISOS_GARANTIAS.md](#10-62-permisos-finos-de-garantias) | 62 - Permisos finos de Garantias | `BALBU_TECH_TEST`, `GARANTIAS_CONSULTAR`, `GARANTIAS_FINALIZAR`, `GARANTIAS_RECLAMAR`, `GARANTIAS_REGISTRAR`, `GESTIONAR_VENTAS` |
+| 1 | [45-PERMISO_CONSULTAR_ASISTENCIA.md](#1-45-permiso-consultar-asistencia) | 45 - Permiso CONSULTAR_ASISTENCIA | `CONSULTAR_ASISTENCIA`, `CONSULTAR_REPORTES`, `EMPLEADOS_VER`, `JUSTIFICAR_ASISTENCIA`, `REGISTRAR_ASISTENCIA` |
+| 2 | [46-PERMISOS_PROVEEDORES.md](#2-46-permisos-finos-de-proveedores) | 46 - Permisos finos de Proveedores | `GESTIONAR_PROVEEDORES`, `PROVEEDORES`, `PROVEEDORES_CREAR`, `PROVEEDORES_EDITAR`, `PROVEEDORES_ESTADO`, `PROVEEDORES_VER` |
+| 3 | [47-PERMISO_HISTORIAL_VENTA.md](#3-47-permiso-consultar-historial-venta) | 47 - Permiso CONSULTAR_HISTORIAL_VENTA | `CONSULTAR_HISTORIAL_VENTA`, `CONSULTAR_REPORTES`, `GESTIONAR_VENTAS` |
+| 4 | [49-PERMISOS_CATEGORIAS.md](#4-49-permisos-finos-de-categor-as) | 49 - Permisos finos de Categorías | `CATEGORIAS`, `CATEGORIAS_CREAR`, `CATEGORIAS_EDITAR`, `CATEGORIAS_ESTADO`, `CATEGORIAS_VER`, `GESTIONAR_CATEGORIAS` |
+| 5 | [50-PERMISOS_MARCAS.md](#5-50-permisos-finos-de-marcas) | 50 - Permisos finos de Marcas | `GESTIONAR_MARCAS`, `MARCAS`, `MARCAS_CREAR`, `MARCAS_EDITAR`, `MARCAS_ESTADO`, `MARCAS_VER` |
+| 6 | [51-PERMISOS_METODOS_PAGO.md](#6-51-permisos-finos-de-m-todos-de-pago) | 51 - Permisos finos de Métodos de pago | `DELETE`, `GESTIONAR_METODOS_PAGO`, `METODOS_PAGO`, `METODOS_PAGO_CREAR`, `METODOS_PAGO_EDITAR`, `METODOS_PAGO_ESTADO` |
+| 7 | [52-PERMISOS_COMPRAS.md](#7-52-permisos-finos-de-compras) | 52 - Permisos finos de Compras | `COMPRAS`, `COMPRAS_CANCELAR`, `COMPRAS_DEVOLVER`, `COMPRAS_PAGAR`, `COMPRAS_REGISTRAR`, `COMPRAS_REPORTES` |
+| 8 | [53-PERMISOS_CAJA.md](#8-53-permisos-finos-de-caja) | 53 - Permisos finos de Caja | `ABRIR_CAJA`, `CERRAR_CAJA`, `CONSULTAR_CAJA`, `GESTIONAR_VENTAS`, `TURNO_CAJA` |
+| 9 | [58-PERMISOS_INVENTARIO.md](#9-58-permisos-finos-de-inventario) | 58 - Permisos finos de Inventario | `GESTIONAR_INVENTARIO`, `INVENTARIO_AJUSTAR`, `INVENTARIO_COSTO`, `INVENTARIO_VER` |
+| 10 | [62-PERMISOS_GARANTIAS.md](#10-62-permisos-finos-de-garantias) | 62 - Permisos finos de Garantias | `BALBU_TECH_TEST`, `GARANTIAS_CONSULTAR`, `GARANTIAS_FINALIZAR`, `GARANTIAS_RECLAMAR`, `GARANTIAS_REGISTRAR`, `GESTIONAR_VENTAS` |
 
 Ninguna sección usa los roles `EMPLEADO` ni `CAJERO`, así que el resultado no
 depende del orden entre estos diez parches y la sección `MIGRACION_ROLES` del
@@ -533,7 +533,7 @@ los reportes de venta.
 ##### Cómo aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH_TEST < "modulos/45- PERMISO_CONSULTAR_ASISTENCIA.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH_TEST < "modulos/45-PERMISO_CONSULTAR_ASISTENCIA.sql"
 ```
 
 Es idempotente: se puede correr dos veces sin duplicar pares.
@@ -593,7 +593,7 @@ binario nuevo. No se pierden datos: solo se oculta el módulo.
 ##### Cómo aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/46- PERMISOS_PROVEEDORES.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/46-PERMISOS_PROVEEDORES.sql"
 ```
 
 Es idempotente: se puede correr dos veces sin duplicar pares.
@@ -656,7 +656,7 @@ binario nuevo. No se pierden datos: solo se oculta una opción.
 ##### Cómo aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/47- PERMISO_HISTORIAL_VENTA.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/47-PERMISO_HISTORIAL_VENTA.sql"
 ```
 
 Es idempotente: se puede correr dos veces sin duplicar pares.
@@ -729,7 +729,7 @@ binario nuevo. No se pierden datos: solo se oculta el módulo.
 ##### Cómo aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/49- PERMISOS_CATEGORIAS.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/49-PERMISOS_CATEGORIAS.sql"
 ```
 
 Es idempotente: se puede correr dos veces sin duplicar pares.
@@ -804,7 +804,7 @@ binario nuevo. No se pierden datos: solo se oculta el módulo.
 ##### Cómo aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/50- PERMISOS_MARCAS.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/50-PERMISOS_MARCAS.sql"
 ```
 
 Es idempotente: se puede correr dos veces sin duplicar pares.
@@ -884,7 +884,7 @@ binario nuevo. No se pierden datos: solo se oculta el módulo.
 ##### Cómo aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/51- PERMISOS_METODOS_PAGO.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/51-PERMISOS_METODOS_PAGO.sql"
 ```
 
 Es idempotente: se puede correr dos veces sin duplicar pares.
@@ -963,7 +963,7 @@ No se pierden datos: solo se oculta el módulo.
 ##### Cómo aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/52- PERMISOS_COMPRAS.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/52-PERMISOS_COMPRAS.sql"
 ```
 
 Es idempotente: se puede correr dos veces sin duplicar pares.
@@ -1047,7 +1047,7 @@ No se pierden datos: solo se oculta el módulo.
 ##### Cómo aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/53- PERMISOS_CAJA.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/53-PERMISOS_CAJA.sql"
 ```
 
 Es idempotente: se puede correr dos veces sin duplicar pares.
@@ -1125,7 +1125,7 @@ nuevo. No se pierden datos: solo se oculta el módulo.
 ##### Cómo aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/58- PERMISOS_INVENTARIO.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/58-PERMISOS_INVENTARIO.sql"
 ```
 
 Es idempotente: se puede correr dos veces sin duplicar pares.
@@ -1210,7 +1210,7 @@ pierden datos: solo se oculta el modulo.
 ##### Como aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/62- PERMISOS_GARANTIAS.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/62-PERMISOS_GARANTIAS.sql"
 ```
 
 Es idempotente: los permisos usan `ON DUPLICATE KEY UPDATE` y los pares

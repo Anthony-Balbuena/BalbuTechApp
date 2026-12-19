@@ -551,7 +551,7 @@ SELECT 'PERMISOS POR ROL CREADOS CORRECTAMENTE.' AS RESULTADO;
 -- desaparece del menu hasta que se actualice. No se pierden datos.
 
 -- ----------------------------------------------------------------
--- SECCION 1/10 · 45- PERMISO_CONSULTAR_ASISTENCIA.sql
+-- SECCION 1/10 · 45-PERMISO_CONSULTAR_ASISTENCIA.sql
 -- ----------------------------------------------------------------
 -- ================================================================
 -- BALBU_TECH - ASISTENCIA CON ITEM PROPIO
@@ -606,7 +606,7 @@ WHERE NOMBRE_PERMISO = 'JUSTIFICAR_ASISTENCIA'
 ON DUPLICATE KEY UPDATE ROL_NOMBRE = ROL_NOMBRE;
 
 -- ----------------------------------------------------------------
--- SECCION 2/10 · 46- PERMISOS_PROVEEDORES.sql
+-- SECCION 2/10 · 46-PERMISOS_PROVEEDORES.sql
 -- ----------------------------------------------------------------
 -- ================================================================
 -- BALBU_TECH - PERMISOS FINOS DE PROVEEDORES
@@ -671,7 +671,7 @@ ON DUPLICATE KEY UPDATE ROL_PERMISO.ROL_NOMBRE = ROL_PERMISO.ROL_NOMBRE;
 DELETE FROM PERMISOS WHERE NOMBRE_PERMISO = 'GESTIONAR_PROVEEDORES';
 
 -- ----------------------------------------------------------------
--- SECCION 3/10 · 47- PERMISO_HISTORIAL_VENTA.sql
+-- SECCION 3/10 · 47-PERMISO_HISTORIAL_VENTA.sql
 -- ----------------------------------------------------------------
 -- ================================================================
 -- BALBU_TECH - PERMISO DE HISTORIAL DE VENTA
@@ -715,7 +715,7 @@ WHERE RP.ROL_NOMBRE = 'VENDEDOR'
 SELECT 'PERMISO DE HISTORIAL DE VENTA APLICADO.' AS RESULTADO;
 
 -- ----------------------------------------------------------------
--- SECCION 4/10 · 49- PERMISOS_CATEGORIAS.sql
+-- SECCION 4/10 · 49-PERMISOS_CATEGORIAS.sql
 -- ----------------------------------------------------------------
 -- ================================================================
 -- BALBU_TECH - PERMISOS FINOS DE CATEGORIAS
@@ -768,7 +768,7 @@ DELETE FROM PERMISOS WHERE NOMBRE_PERMISO = 'GESTIONAR_CATEGORIAS';
 SELECT 'PERMISOS DE CATEGORIAS APLICADOS.' AS RESULTADO;
 
 -- ----------------------------------------------------------------
--- SECCION 5/10 · 50- PERMISOS_MARCAS.sql
+-- SECCION 5/10 · 50-PERMISOS_MARCAS.sql
 -- ----------------------------------------------------------------
 -- ================================================================
 -- BALBU_TECH - PERMISOS FINOS DE MARCAS
@@ -821,7 +821,7 @@ DELETE FROM PERMISOS WHERE NOMBRE_PERMISO = 'GESTIONAR_MARCAS';
 SELECT 'PERMISOS DE MARCAS APLICADOS.' AS RESULTADO;
 
 -- ----------------------------------------------------------------
--- SECCION 6/10 · 51- PERMISOS_METODOS_PAGO.sql
+-- SECCION 6/10 · 51-PERMISOS_METODOS_PAGO.sql
 -- ----------------------------------------------------------------
 -- ================================================================
 -- BALBU_TECH - PERMISOS FINOS DE METODOS DE PAGO
@@ -887,7 +887,7 @@ DELETE FROM PERMISOS WHERE NOMBRE_PERMISO = 'GESTIONAR_METODOS_PAGO';
 SELECT 'PERMISOS DE METODOS DE PAGO APLICADOS.' AS RESULTADO;
 
 -- ----------------------------------------------------------------
--- SECCION 7/10 · 52- PERMISOS_COMPRAS.sql
+-- SECCION 7/10 · 52-PERMISOS_COMPRAS.sql
 -- ----------------------------------------------------------------
 -- ================================================================
 -- BALBU_TECH - PERMISOS FINOS DE COMPRAS
@@ -942,7 +942,7 @@ DELETE FROM PERMISOS WHERE NOMBRE_PERMISO = 'GESTIONAR_COMPRAS';
 SELECT 'PERMISOS DE COMPRAS APLICADOS.' AS RESULTADO;
 
 -- ----------------------------------------------------------------
--- SECCION 8/10 · 53- PERMISOS_CAJA.sql
+-- SECCION 8/10 · 53-PERMISOS_CAJA.sql
 -- ----------------------------------------------------------------
 -- ================================================================
 -- BALBU_TECH - PERMISOS FINOS DE CAJA
@@ -997,7 +997,7 @@ ON DUPLICATE KEY UPDATE ROL_PERMISO.ROL_NOMBRE = ROL_PERMISO.ROL_NOMBRE;
 SELECT 'PERMISOS DE CAJA APLICADOS.' AS RESULTADO;
 
 -- ----------------------------------------------------------------
--- SECCION 9/10 · 58- PERMISOS_INVENTARIO.sql
+-- SECCION 9/10 · 58-PERMISOS_INVENTARIO.sql
 -- ----------------------------------------------------------------
 -- ================================================================
 -- BALBU_TECH - PERMISOS FINOS DE INVENTARIO
@@ -1049,7 +1049,7 @@ DELETE FROM PERMISOS WHERE NOMBRE_PERMISO = 'GESTIONAR_INVENTARIO';
 SELECT 'PERMISOS DE INVENTARIO APLICADOS.' AS RESULTADO;
 
 -- ----------------------------------------------------------------
--- SECCION 10/10 · 62- PERMISOS_GARANTIAS.sql
+-- SECCION 10/10 · 62-PERMISOS_GARANTIAS.sql
 -- ----------------------------------------------------------------
 -- ================================================================
 -- BALBU_TECH - PERMISOS FINOS DE GARANTIAS
@@ -1201,7 +1201,7 @@ SELECT 'PERMISOS DE ASIGNACION, AVANCE Y REPUESTO APLICADOS.' AS RESULTADO;
 SECCION MIGRACION_ROLES (ex modulo 44)
 Cierre del rediseno de roles: deja cualquier base existente en el set final de 7 roles (ADMIN, GERENTE, SUBGERENTE, RRHH, VENDEDOR, ALMACEN, CONTABILIDAD), sin importar de que estado venga. Los modulos que arman la matriz solo AGREGAN: sobre una base vieja EMPLEADO y CAJERO no se borraban nunca, quedaban como roles vacios y sus usuarios seguian entrando a la app con un menu casi vacio. Va al FINAL del archivo a proposito: tiene que correr despues de la matriz de los 7 roles y de los diez parches finos. En una base reconstruida desde cero no hace nada: es idempotente.
 */
--- 44- MIGRACION_ROLES.sql
+-- 44-MIGRACION_ROLES.sql
 -- (22/10/2026) Cierre del rediseño de roles. Deja cualquier base existente en el
 -- set final de 7 roles, sin importar de qué estado venga:
 --   ADMIN, GERENTE, SUBGERENTE, RRHH, VENDEDOR, ALMACEN, CONTABILIDAD

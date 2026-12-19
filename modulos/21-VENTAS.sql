@@ -598,7 +598,7 @@ SECCION DETALLES_VENTA (ex modulo 23)
 Lineas de venta con descuento por linea y los triggers que mueven stock y
 totales. La cabecera VENTAS y el historial de estados estan mas arriba en este
 mismo archivo.
-Todo lo que vivia en 23- DETALLE_VENTA.sql esta aca, en el mismo orden, con sus
+Todo lo que vivia en 23-DETALLE_VENTA.sql esta aca, en el mismo orden, con sus
 FOLLOWS intactos: TR_AUDITORIA_MOVIMIENTO_VENTA -> TR_ACTUALIZAR_TOTAL_VENTA.
 */
  
