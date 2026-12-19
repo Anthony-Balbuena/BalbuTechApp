@@ -20,6 +20,7 @@
 #include "web_export.h"
 #include "credito_pos.h"
 #include "credito_cobro.h"
+#include "credito_cartera.h"
 #include "ventas.h"
 
 using namespace std;
@@ -43,7 +44,7 @@ enum class AccionVenta {
     VentaRapida, VerVentaIVA, CancelarVenta, AnularPago, Devolucion,
     ReporteRango, CierreCaja, Ganancias, CobrarVenta, ReportePeriodo,
     GananciasPeriodo, Garantias, Historial, ExportarWeb, CobrarCuota, ReimprimirRecibo,
-    ReversarAbono, Volver
+    ReversarAbono, CarteraCredito, EstadoCuentaCredito, Volver
 };
 
 struct OpcionVenta {
@@ -87,6 +88,9 @@ static const vector<OpcionVenta>& opcionesVentas() {
         {"Cobrar cuota (credito)",       {"CREDITO_COBRAR"},     AccionVenta::CobrarCuota},
         {"Reimprimir recibo",            {"CREDITO_COBRAR", "CREDITO_VER"}, AccionVenta::ReimprimirRecibo},
         {"Reversar abono",               {"CREDITO_REVERSAR"},   AccionVenta::ReversarAbono},
+        // (T5, S25) Consultas de cartera/estado de cuenta, solo lectura.
+        {"Cartera de credito",            {"CREDITO_VER"},        AccionVenta::CarteraCredito},
+        {"Estado de cuenta",              {"CREDITO_VER"},        AccionVenta::EstadoCuentaCredito},
         {"Volver al Menu Principal",     {},                    AccionVenta::Volver}
     };
     return opciones;
@@ -2490,6 +2494,8 @@ void ejecutarSubmenuVentas() {
             case AccionVenta::CobrarCuota:      cobrarCuotaUI(); break;
             case AccionVenta::ReimprimirRecibo: reimprimirReciboUI(); break;
             case AccionVenta::ReversarAbono:    reversarAbonoUI(); break;
+            case AccionVenta::CarteraCredito:   verCarteraCreditoUI(); break;
+            case AccionVenta::EstadoCuentaCredito: verEstadoCuentaCreditoUI(); break;
             case AccionVenta::Volver:           return;
         }
         pausar();

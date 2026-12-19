@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Test de las pantallas de abonos de credito en la app (odd credito-cuotas, T4b:
-# S12, S13, S22). Maneja la app real por un FIFO, igual que test-credito-pos.sh.
+# Test de credito en la app (T4b/T5: cobranza, cartera y estado de cuenta).
+# Maneja la app real por un FIFO, igual que test-credito-pos.sh.
 #
 # Cubre:
 #   1. Ventas -> "Cobrar cuota (credito)": cliente por cedula, abono parcial de
@@ -290,6 +290,13 @@ out="$TMP/admin.txt"
 abrir_app "$out" "$BALBU_USER" "$BALBU_PASS"
 esperar "$out" "Presione Enter para continuar" && escribir '\n'
 if ir_a_ventas "$out" && elegir_en_ventas "$out" 'Cobrar cuota \(credito\)'; then
+    for label in "Cartera de credito" "Estado de cuenta"; do
+        if sed 's/\x1b\[[0-9;]*m//g' "$out" | grep -Fq "$label"; then
+            ok "T5 menu visible: $label"
+        else
+            fallo "T5 menu" "falta la opcion '$label' con CREDITO_VER"
+        fi
+    done
     esperar "$out" "Cedula (11 digitos) o ID del cliente: "
     base="$(desplazamiento "$out")"
     escribir '9999999999\n'
@@ -444,7 +451,59 @@ else
 fi
 igual "$(N "SELECT ESTADO FROM PAGOS WHERE ID_PAGO = ${id_contado:-0};")" "ANULADO" "PRESERVE el pago de contado queda ANULADO (no se borra)"
 
-escribir '0\n0\n0\n'
+echo "--- 5c. T5 cartera vencida y estado de cuenta ---"
+# Envejece una cuota solo dentro del fixture ZZ COBRO, que se elimina al salir.
+M -e "UPDATE CUOTAS SET VENCIMIENTO = CURDATE() - INTERVAL 10 DAY WHERE ID_FINANCIAMIENTO = $fin AND NUMERO = 1;" >/dev/null
+saldo_t5="$(N "SELECT CAST(SUM(PENDIENTE_TOTAL) AS DECIMAL(12,2)) FROM VW_CUOTA_SALDO WHERE ID_FINANCIAMIENTO = $fin;")"
+foto_t5() {
+    N "SELECT CONCAT((SELECT IFNULL(GROUP_CONCAT(CONCAT(ID_PAGO,':',ESTADO,':',MONTO,':',COALESCE(MOTIVO_ANULACION,'')) ORDER BY ID_PAGO SEPARATOR ';'),'') FROM PAGOS WHERE ID_VENTA = $venta), '|', (SELECT IFNULL(GROUP_CONCAT(CONCAT(C.NUMERO,':',C.ESTADO,':',DATE_FORMAT(C.VENCIMIENTO,'%Y-%m-%d'),':',CAST(S.PENDIENTE_TOTAL AS CHAR)) ORDER BY C.NUMERO SEPARATOR ';'),'') FROM CUOTAS C JOIN VW_CUOTA_SALDO S ON S.ID_CUOTA=C.ID_CUOTA WHERE C.ID_FINANCIAMIENTO=$fin));"
+}
+foto_t5_antes="$(foto_t5)"
+base_t5="$(desplazamiento "$out")"
+if sed 's/\x1b\[[0-9;]*m//g' "$out" | grep -Fq 'Cartera de credito'; then
+    if elegir_en_ventas "$out" 'Cartera de credito'; then
+        esperar_desde "$out" "$base_t5" "CARTERA DE CREDITO" >/dev/null
+        if esperar_desde "$out" "$base_t5" "VENCIDA" >/dev/null; then ok "T5 cartera clasifica la cuota vencida"; else fallo "T5 cartera" "no marco VENCIDA"; fi
+        tramo_t5="$(tail -c +$((base_t5 + 1)) "$out" | sed 's/\x1b\[[0-9;]*m//g')"
+        grep -Fq "$fin" <<<"$tramo_t5" && ok "T5 cartera incluye el contrato" || fallo "T5 cartera" "no incluye el contrato $fin"
+        grep -Fq "RD\$$saldo_t5" <<<"$tramo_t5" && ok "T5 cartera saldo viene de VW_CUOTA_SALDO" || fallo "T5 cartera" "no muestra saldo RD\$$saldo_t5"
+        esperar_desde "$out" "$base_t5" "Presione Enter para volver" >/dev/null && escribir '\n'
+    else
+        fallo "T5 cartera" "no se pudo elegir la opcion"
+    fi
+else
+    fallo "T5 cartera" "no aparece la opcion en Ventas"
+fi
+base_t5="$(desplazamiento "$out")"
+if sed 's/\x1b\[[0-9;]*m//g' "$out" | grep -Fq 'Estado de cuenta'; then
+    if elegir_en_ventas "$out" 'Estado de cuenta'; then
+        esperar_desde "$out" "$base_t5" "Cedula (11 digitos) o ID del cliente: " >/dev/null && escribir '00577700001\n'
+        esperar_desde "$out" "$base_t5" "Contratos del cliente" >/dev/null
+        esperar_desde "$out" "$base_t5" "ID de contrato a consultar: " >/dev/null && escribir "$fin\n"
+        esperar_desde "$out" "$base_t5" "MOVIMIENTOS DE PAGO" >/dev/null
+        tramo_t5="$(tail -c +$((base_t5 + 1)) "$out" | sed 's/\x1b\[[0-9;]*m//g')"
+        reverso_auditoria="$(N "SELECT CONCAT(DATE_FORMAT(P.FECHA_ANULACION,'%Y-%m-%d %H:%i:%s'),'|',E.NOMBRE) FROM PAGOS P JOIN EMPLEADOS E ON E.ID_EMPLEADO=P.ID_EMPLEADO_ANULA WHERE P.ID_PAGO=$id_b;")"
+        reverso_fecha="${reverso_auditoria%%|*}"
+        reverso_actor="${reverso_auditoria#*|}"
+        grep -Fq "PAGO #$id_a ACTIVO" <<<"$tramo_t5" && ok "T5 estado muestra el abono activo" || fallo "T5 estado" "falta el pago activo $id_a"
+        grep -Fq "Cuota 1 |" <<<"$tramo_t5" && ok "T5 estado muestra el calendario de cuotas" || fallo "T5 estado" "falta la cuota 1"
+        grep -Fq "PAGO #$id_a ACTIVO -> cuota" <<<"$tramo_t5" && ok "T5 estado muestra la aplicacion activa" || fallo "T5 estado" "falta la aplicacion activa del pago $id_a"
+        grep -Fq "PAGO #$id_b ANULADO" <<<"$tramo_t5" && ok "T5 estado conserva el reverso" || fallo "T5 estado" "falta el pago anulado $id_b"
+        grep -Fq "PAGO #$id_b ANULADO -> cuota" <<<"$tramo_t5" && ok "T5 estado conserva las aplicaciones anuladas como historia" || fallo "T5 estado" "falta la aplicacion historica del pago $id_b"
+        grep -Fq "revertido; solo historial" <<<"$tramo_t5" && ok "T5 estado marca asignaciones anuladas como solo historicas" || fallo "T5 estado" "no marco la aplicacion anulada como historica"
+        grep -Fq "ANULADO el $reverso_fecha por $reverso_actor. Motivo:" <<<"$tramo_t5" && ok "T5 estado muestra fecha y actor del reverso" || fallo "T5 estado" "falta fecha/actor ($reverso_fecha | $reverso_actor)"
+        grep -Fq "ERROR DE COBRO PRUEBA" <<<"$tramo_t5" && ok "T5 estado muestra el motivo del reverso" || fallo "T5 estado" "falta motivo del reverso"
+        grep -Fq "Saldo pendiente: RD\$$saldo_t5" <<<"$tramo_t5" && ok "T5 estado muestra saldo vigente" || fallo "T5 estado" "no muestra saldo RD\$$saldo_t5"
+        esperar_desde "$out" "$base_t5" "Presione Enter para volver" >/dev/null && escribir '\n'
+    else
+        fallo "T5 estado" "no se pudo elegir la opcion"
+    fi
+else
+    fallo "T5 estado" "no aparece la opcion en Ventas"
+fi
+igual "$(foto_t5)" "$foto_t5_antes" "T5 las pantallas de solo lectura no mutan pagos ni cuotas"
+
+escribir '20\n19\n'
 cerrar_app
 
 # ===========================================================================

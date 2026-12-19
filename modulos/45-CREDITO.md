@@ -251,16 +251,18 @@ Este SP no confía en la pantalla:
 El contrato nace `ACTIVO` con sus líneas, sus cuotas y la copia JSON de las
 condiciones.
 
-## App: cobrar, reimprimir y reversar (T4b)
+## App: abonos, cartera y estado de cuenta (T4b/T5)
 
-Ventas (submenú) tiene tres opciones nuevas, con la misma regla de permisos que el resto del menú
-(`credito_cobro.cpp`; el menú está en `ventas.cpp`):
+Ventas (submenú) ofrece consultas de crédito y acciones de cobro con la misma regla de permisos
+que el resto del menú (`credito_cobro.cpp`, `credito_cartera.cpp`; el menú está en `ventas.cpp`):
 
 | Opción | Permiso | Qué hace |
 |---|---|---|
-| Cobrar cuota (credito) | `CREDITO_COBRAR` | Cliente por cédula o ID → contrato activo → cuotas y cancelación de hoy → monto (Enter = próxima cuota, `t` = cancelación total) → método → confirmar → `45_SP_REGISTRAR_ABONO`. Pide un turno ABIERTO (si hay varios, elige uno). Una clave `UUID` por confirmación; si se corta la conexión, reintenta con la **misma** clave. |
+| Cobrar cuota (credito) | `CREDITO_COBRAR` | Cliente por cédula o ID → contrato activo → cuotas y cancelación de hoy → monto (Enter = próxima cuota, `t` = cancelación total) → método → confirmar → `45_SP_REGISTRAR_ABONO`. Pide un turno ABIERTO (si hay varios, elige uno). Una clave `UUID` por confirmación. Ante resultado incierto por corte de conexión, no reintenta a ciegas: muestra la misma clave y pasos de conciliación. |
 | Reimprimir recibo | `CREDITO_COBRAR` o `CREDITO_VER` | Rearma el recibo desde la base (foto del cobro: `PAGOS.SALDO_RESTANTE` y `APLICACIONES_PAGO`). Un abono anulado sale marcado `ANULADO` con fecha y motivo. |
 | Reversar abono | `CREDITO_REVERSAR` | Lista los abonos de turnos ABIERTOS, pide el ID y el motivo (obligatorio) y llama a `45_SP_REVERSAR_ABONO`. Muestra su mensaje, incluido el `AVISO` si el bono ya fue pagado. |
+| Cartera de credito | `CREDITO_VER` | Lista contratos activos con saldo positivo, separa pendientes y vencidos, y muestra mora/interés/capital/total desde `VW_CUOTA_SALDO`. |
+| Estado de cuenta | `CREDITO_VER` | Por cliente y contrato, muestra condiciones, calendario, pagos y aplicaciones por cuota. Los reversos quedan visibles con fecha, actor y motivo como historia; no cuentan en el saldo vigente. |
 
 **Recibo (S22).** Número `REC-<ID_PAGO>`, fecha, cliente y cédula, contrato y venta, monto cobrado,
 método, desglose por cuota (mora, interés, capital), saldo restante, estado del contrato al cobro y

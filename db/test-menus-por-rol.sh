@@ -1400,9 +1400,9 @@ salida_ven_ven="$TMP/out-ventas-vendedor.txt"
 # CONSULTAR_HISTORIAL_VENTA: ve las 7 acciones de gestion, el historial,
 # Garantias y Volver. Entrada: Enter del "Presione Enter", 7 = Ventas (su menu
 # queda Asistencia, Mis permisos, Mis vacaciones, Clientes, Productos, Metodos
-# de pago, Ventas, Caja (turnos) y Cerrar sesion), 10 = Volver en
+# de pago, Ventas, Caja (turnos) y Cerrar sesion), 14 = Volver en
 # el submenu filtrado.
-printf '\n7\n10\n' | BALBU_USER="prueba_r7_ven" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+printf '\n7\n14\n' | BALBU_USER="prueba_r7_ven" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_ven_ven" 2>&1
 rc_ven_ven=$?
 
@@ -1415,14 +1415,15 @@ elif [ "$rc_ven_ven" -ne 0 ]; then
 else
     submenu_ven_ven=$(awk '/=== MODULO DE VENTAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_ven_ven")
     n_sub_ven_ven=$(printf '%s\n' "$submenu_ven_ven" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_ven_ven" -ne 12 ]; then
-        echo "FALLO VENDEDOR/Ventas: $n_sub_ven_ven opciones, se esperaban 12"
+    if [ "$n_sub_ven_ven" -ne 14 ]; then
+        echo "FALLO VENDEDOR/Ventas: $n_sub_ven_ven opciones, se esperaban 14"
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Venta rapida (carrito)" "Ver venta con IVA" "Cancelar venta" \
                  "Anular pago" "Devolucion de venta" "Cierre de caja" \
                  "Cobrar venta" "Historial de venta" "Garantias" \
                  "Cobrar cuota (credito)" "Reimprimir recibo" \
+                 "Cartera de credito" "Estado de cuenta" \
                  "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_ven_ven" | grep -Fq "$label"; then
             echo "FALLO VENDEDOR/Ventas: falta la opcion '$label'"
@@ -1439,7 +1440,7 @@ else
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK VENDEDOR/Ventas (12 opciones, sin reportes ni reverso)"
+        echo "OK VENDEDOR/Ventas (14 opciones, sin reportes ni reverso)"
     fi
 fi
 
