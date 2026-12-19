@@ -231,7 +231,7 @@ R --database="$DB" <"$TMP/header.sql"
 # permission hook as each deployed routine.
 python3 - <<'PY' >"$TMP/detail.sql"
 import re
-source = open('modulos/19- COMPRAS.sql').read()
+source = open('modulos/19-COMPRAS.sql').read()
 for name in ('22_SP_AGREGAR_DETALLE_COMPRA', 'SP_CANCELAR_COMPRA',
              'SP_QUITAR_DETALLE_COMPRA', 'SP_MODIFICAR_LINEA_COMPRA'):
     match = re.search(r'CREATE PROCEDURE ' + name + r'\([\s\S]*?END\s*//', source)
@@ -800,7 +800,7 @@ ddl = ddl.replace(hook, hook + "    CALL SP_EXIGIR_PERMISO('SP_CANCELAR_VENTA');
 print('DROP PROCEDURE SP_CANCELAR_VENTA;\nDELIMITER //\n' + ddl + '\nDELIMITER ;')
 for path, name, after in (('modulos/26- DEVOLUCIONES.sql', 'TR_BLOQUEAR_CAMBIO_DEVOLUCION', sys.argv[3]),
                           ('modulos/26- DEVOLUCIONES.sql', 'TR_REINTEGRAR_STOCK_DEVOLUCION', sys.argv[1]),
-                          ('modulos/19- COMPRAS.sql', 'TR_PROCESAR_DEVOLUCION_COMPRA', sys.argv[2])):
+                          ('modulos/19-COMPRAS.sql', 'TR_PROCESAR_DEVOLUCION_COMPRA', sys.argv[2])):
     ddl = block(path, 'TRIGGER', name)
     if name != 'TR_REINTEGRAR_STOCK_DEVOLUCION':
         locks_product(name, ddl)

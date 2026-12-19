@@ -174,7 +174,7 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 
 | Módulo | Objetos | Qué guarda | App |
 |---|---|---|---|
-| [COMPRAS](<19- COMPRAS.md>) | 5T · 13SP · 26TR · 4V · 2FN | Agregado completo: cabecera, pagos y notas de crédito, detalle, devoluciones al proveedor e historial de estados (absorbe el 19.5, el 19.6, el 19.1 y el 22). | ✅ |
+| [COMPRAS](<19-COMPRAS.md>) | 5T · 13SP · 26TR · 4V · 2FN | Agregado completo: cabecera, pagos y notas de crédito, detalle, devoluciones al proveedor e historial de estados (absorbe el 19.5, el 19.6, el 19.1 y el 22). | ✅ |
 
 ### Ventas y postventa
 

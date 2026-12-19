@@ -24,7 +24,7 @@ pendientes, devoluciones) y `caja.cpp` (cierre).
 > única razón de existir: el orden de import. Ahora está todo en un archivo, en
 > el orden correcto.
 
-Fuente: `modulos/19- COMPRAS.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
+Fuente: `modulos/19-COMPRAS.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
 
 ## Tablas
 
@@ -284,7 +284,7 @@ la suma cubre el total, **la compra pasa sola a `RECIBIDA`**.
 **Es usado por:** `caja.cpp`/`compras.cpp` (registro de pago, compras
 pendientes) y el cierre de caja.
 
-Fuente: `modulos/19- COMPRAS.sql`, seccion PAGOS_COMPRA · Revisado: 12/11/2026.
+Fuente: `modulos/19-COMPRAS.sql`, seccion PAGOS_COMPRA · Revisado: 12/11/2026.
 
 ### El concepto que manda: se paga el BRUTO
 
@@ -513,7 +513,7 @@ creada.
 
 **Orden de carga:** dentro de este módulo, después del detalle, y antes de `20`.
 
-Fuente: `modulos/19- COMPRAS.sql`, seccion DEVOLUCION_COMPRA · Revisado: 12/11/2026.
+Fuente: `modulos/19-COMPRAS.sql`, seccion DEVOLUCION_COMPRA · Revisado: 12/11/2026.
 
 ### Procedimientos almacenados
 
@@ -616,7 +616,7 @@ porque necesitan `DETALLE_COMPRA` ya creada.
 **Es usado por:** los `SP` de compras y devoluciones (más arriba), movimientos
 de inventario (20) y el mapa compra-recibida (40).
 
-Fuente: `modulos/19- COMPRAS.sql`, seccion DETALLE_COMPRA · Revisado: 14/11/2026.
+Fuente: `modulos/19-COMPRAS.sql`, seccion DETALLE_COMPRA · Revisado: 14/11/2026.
 
 ### El ITBIS de la línea
 

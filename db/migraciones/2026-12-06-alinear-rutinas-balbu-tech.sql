@@ -31,7 +31,7 @@
 --   python3 db/injectar-guardas.py BALBU_TECH --aplicar
 -- ============================================================
 
--- ---- SP_PAGOS_POR_COMPRA (19- COMPRAS.sql, lineas 1382-1390) ----
+-- ---- SP_PAGOS_POR_COMPRA (19-COMPRAS.sql, lineas 1382-1390) ----
 DELIMITER //
 DROP PROCEDURE IF EXISTS SP_PAGOS_POR_COMPRA //
 CREATE PROCEDURE SP_PAGOS_POR_COMPRA(IN P_ID_COMPRA INT)
