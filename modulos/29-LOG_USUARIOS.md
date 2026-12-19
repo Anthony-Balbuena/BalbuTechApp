@@ -8,7 +8,7 @@ sobre `USUARIOS`.
 **Es usado por:** **la app no la consulta**. `SP_OBTENER_LOG_USUARIOS` y la vista
 no aparecen en el código C++.
 
-Fuente: `modulos/29- LOG_USUARIOS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/29-LOG_USUARIOS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 

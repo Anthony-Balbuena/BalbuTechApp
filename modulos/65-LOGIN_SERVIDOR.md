@@ -86,7 +86,7 @@ deja al usuario a medio migrar.
 ## Como aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/65- LOGIN_SERVIDOR.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/65-LOGIN_SERVIDOR.sql"
 ```
 
 Idempotente: `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS` y

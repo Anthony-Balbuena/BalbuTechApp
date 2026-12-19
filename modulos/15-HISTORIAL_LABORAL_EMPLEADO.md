@@ -16,7 +16,7 @@ borra el empleado, se borra su historial (`ON DELETE CASCADE`).
 > vive ahora **en este mismo archivo**, al final, en la sección «HISTORIAL_CARGO_ANCHO
 > (ex módulo 68)».
 
-Fuente: `modulos/15- HISTORIAL_LABORAL_EMPLEADO.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
+Fuente: `modulos/15-HISTORIAL_LABORAL_EMPLEADO.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
 
 ## Tablas
 
@@ -98,7 +98,7 @@ Ensancha `CARGO_ANTERIOR` y `CARGO_NUEVO` de `HISTORIAL_LABORAL_EMPLEADO` de
 `EMPLEADOS` (8).
 **Es usado por:** nadie. Es una migración de esquema sin objetos nuevos.
 
-Fuente: `modulos/15- HISTORIAL_LABORAL_EMPLEADO.sql`, sección del ex módulo `68`
+Fuente: `modulos/15-HISTORIAL_LABORAL_EMPLEADO.sql`, sección del ex módulo `68`
 · Base: `BALBU_TECH` · Revisado: 12/11/2026 · Fusionado: 14/11/2026.
 
 ### El bug
@@ -139,7 +139,7 @@ lo pone por escrito y lo aplica donde falte.
 # TEST
 DB_HOST=127.0.0.1 bash -c 'mariadb -h 127.0.0.1 -u "$DB_ADMIN_USER" \
   -p"$DB_ADMIN_PASSWORD" --database=BALBU_TECH_TEST' \
-  < "modulos/15- HISTORIAL_LABORAL_EMPLEADO.sql"
+  < "modulos/15-HISTORIAL_LABORAL_EMPLEADO.sql"
 
 # Verificación
 DB_HOST=127.0.0.1 DB_NAME=BALBU_TECH_TEST bash db/test-historial-laboral.sh

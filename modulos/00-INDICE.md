@@ -197,8 +197,8 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 | [VACACIONES_EMPLEADOS](<12-VACACIONES_EMPLEADOS.md>) | 1T · 8SP · 2TR | Solicitudes y cupo de vacaciones. | ✅ |
 | [PERMISOS_EMPLEADOS](<13-PERMISOS_EMPLEADOS.md>) | 2T · 6SP · 3TR · 2V | Permisos y ausencias del empleado, y su bitácora de auditoría (absorbe el 30 y el 69). | ✅ |
 | [BONOS_EMPLEADOS](<14-BONOS_EMPLEADOS.md>) | 1T · 7SP · 2TR · 1V | Bonos y descuentos de nómina; pantalla de gestión con permiso propio y pagador auditado. | ✅ |
-| [HISTORIAL_LABORAL_EMPLEADO](<15- HISTORIAL_LABORAL_EMPLEADO.md>) | 1T · 1TR · 2 ALTER | Cambios de cargo y salario. | — |
-| [LIQUIDACIONES](<16- LIQUIDACIONES.md>) | 1T · 1SP · 3TR · 2V | Liquidación al despedir. | — |
+| [HISTORIAL_LABORAL_EMPLEADO](<15-HISTORIAL_LABORAL_EMPLEADO.md>) | 1T · 1TR · 2 ALTER | Cambios de cargo y salario. | — |
+| [LIQUIDACIONES](<16-LIQUIDACIONES.md>) | 1T · 1SP · 3TR · 2V | Liquidación al despedir. | — |
 
 ### Seguridad, logs y configuración
 
@@ -206,18 +206,18 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 |---|---|---|---|
 | [ROLES](<3-ROLES.md>) | 1T · 4SP | Roles del sistema. | ✅ |
 | [PERMISOS_ROLES](<36-PERMISOS_ROLES.md>) | 2T · 3SP · 1FN | Permisos y qué rol los tiene. Único dueño de la matriz: absorbe los permisos finos de asistencia, proveedores, historial de venta, categorías, marcas, métodos de pago, compras, caja, inventario y garantías (antes 45, 46, 47, 49, 50, 51, 52, 53, 58 y 62) y la migración de roles (antes 44). | ✅ |
-| [LOGIN_SERVIDOR](<65- LOGIN_SERVIDOR.md>) | 1T · 2SP | Verificación de la clave en el servidor con pepper; migración automática del formato viejo, y el cambio de clave en ese formato (absorbe el 67). | ✅ |
-| [SESIONES_GUARDAS](<66- SESIONES_GUARDAS.md>) | 3T · 3SP · 1FN · 1IDX | Token de sesión de 12 h y guarda de permiso dentro de cada `SP` (`PERMISO_POR_RUTINA`, `LOG_PERMISO_SP`). | ✅ |
-| [CONFIGURACION](<33- CONFIGURACION.md>) | 1T · 1FN | Ajustes: ITBIS, datos de la empresa. | ✅ |
+| [LOGIN_SERVIDOR](<65-LOGIN_SERVIDOR.md>) | 1T · 2SP | Verificación de la clave en el servidor con pepper; migración automática del formato viejo, y el cambio de clave en ese formato (absorbe el 67). | ✅ |
+| [SESIONES_GUARDAS](<66-SESIONES_GUARDAS.md>) | 3T · 3SP · 1FN · 1IDX | Token de sesión de 12 h y guarda de permiso dentro de cada `SP` (`PERMISO_POR_RUTINA`, `LOG_PERMISO_SP`). | ✅ |
+| [CONFIGURACION](<33-CONFIGURACION.md>) | 1T · 1FN | Ajustes: ITBIS, datos de la empresa. | ✅ |
 | [AUDITORIA_SISTEMA](<6-AUDITORIA_SISTEMA.md>) | 1T · 3SP · 3TR | Bitácora genérica por tabla y registro (absorbe el 57). | — |
 | [LOG_ACCESOS](<28-LOG_ACCESOS.md>) | 1T · 4SP · 1IDX | Intentos de login y el bloqueo por fuerza bruta (absorbe el 64). | ✅ |
-| [LOG_USUARIOS](<29- LOG_USUARIOS.md>) | 1T · 1SP · 1TR · 1V | Cambios de rol, estado y nombre de usuario, con el actor (absorbe el 56). | — |
+| [LOG_USUARIOS](<29-LOG_USUARIOS.md>) | 1T · 1SP · 1TR · 1V | Cambios de rol, estado y nombre de usuario, con el actor (absorbe el 56). | — |
 
 ### Reportes
 
 | Módulo | Objetos | Qué guarda | App |
 |---|---|---|---|
-| [VISTAS_REPORTES](<43- VISTAS_REPORTES.md>) | 7V | Las vistas del "total con IVA" y los saldos pendientes. | — |
+| [VISTAS_REPORTES](<43-VISTAS_REPORTES.md>) | 7V | Las vistas del "total con IVA" y los saldos pendientes. | — |
 
 > El 43 se importa **al final**: MariaDB valida las tablas al crear una vista y
 > estas leen tablas del 19 y el 26.

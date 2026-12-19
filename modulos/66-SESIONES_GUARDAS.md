@@ -119,7 +119,7 @@ SELECT RUTINA, PERMISO, USUARIO, RESULTADO, FECHA
 ## Como aplicarlo
 
 ```bash
-mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/66- SESIONES_GUARDAS.sql"
+mysql -h127.0.0.1 -uroot -p BALBU_TECH < "modulos/66-SESIONES_GUARDAS.sql"
 mysql -h127.0.0.1 -uroot -p BALBU_TECH < db/mapear-permisos.sql
 python3 db/injectar-guardas.py BALBU_TECH --aplicar
 bash db/check-app-sps.sh

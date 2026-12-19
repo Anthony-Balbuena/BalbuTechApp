@@ -146,7 +146,7 @@ activar/desactivar cuentas.
 ### `SP_CAMBIAR_CLAVE_USUARIO` — dueño: módulo 65
 
 **Usada por la app** (`usuarios.cpp:cambiarClaveUsuario`), pero **no se define
-en este módulo**. Vive en `65- LOGIN_SERVIDOR.sql`, que la reescribió para el
+en este módulo**. Vive en `65-LOGIN_SERVIDOR.sql`, que la reescribió para el
 formato del servidor: recibe el derivado `pbkdf2$iter$sal$hash`, escribe
 `CLAVE_SERVIDOR` con pepper, deja `CONTRASENA` en `NULL` y cierra las sesiones
 del usuario. Si el ID no existe devuelve `ERROR: EL USUARIO NO EXISTE.`; si

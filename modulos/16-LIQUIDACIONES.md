@@ -12,7 +12,7 @@ transacción.
 
 > **La app no consume este módulo todavía** (no hay `CALL` en el C++).
 
-Fuente: `modulos/16- LIQUIDACIONES.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/16-LIQUIDACIONES.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 

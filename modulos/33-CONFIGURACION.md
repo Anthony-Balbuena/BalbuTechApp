@@ -7,7 +7,7 @@ cambiar ajustes **sin tocar código**.
 **Es usado por:** `contrato.cpp` (lee la tabla entera) y `ventas.cpp`,
 `compras.cpp`, `productos.cpp` (tasa de ITBIS con `FN_TASA_ITBIS`).
 
-Fuente: `modulos/33- CONFIGURACION.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/33-CONFIGURACION.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 

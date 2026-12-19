@@ -1,7 +1,7 @@
 
 
 
--- 43- VISTAS_REPORTES.sql
+-- 43-VISTAS_REPORTES.sql
 -- (20/10/2026) Vistas que cruzan tablas creadas en modulos posteriores.
 --
 -- Por que viven aca y no en su modulo original:
