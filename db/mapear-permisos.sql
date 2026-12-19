@@ -462,6 +462,15 @@ SELECT R.ROUTINE_NAME, 'CREDITO_VENDER', 0
                           '45_SP_CREAR_FINANCIAMIENTO', '45_SP_CONDICIONES_CREDITO')
 ON DUPLICATE KEY UPDATE PERMISO = VALUES(PERMISO);
 
+-- (19/12/2026, T6a1) El perfil laboral/ingreso es sensible: sus puertas
+-- requieren CREDITO_VENDER en la guarda de la base, no solo en el menu.
+INSERT INTO PERMISO_POR_RUTINA (RUTINA, PERMISO, EXIGIR)
+SELECT R.ROUTINE_NAME, 'CREDITO_VENDER', 1
+  FROM information_schema.ROUTINES R
+ WHERE R.ROUTINE_SCHEMA = DATABASE() AND R.ROUTINE_TYPE = 'PROCEDURE'
+   AND R.ROUTINE_NAME IN ('45_SP_GUARDAR_PERFIL_CREDITO', '45_SP_OBTENER_PERFIL_CREDITO')
+ON DUPLICATE KEY UPDATE PERMISO = VALUES(PERMISO), EXIGIR = VALUES(EXIGIR);
+
 -- (20/12/2026) Credito C4 (modulo 45): cobrar abonos, cotizar la cancelacion
 -- y recalcular cuotas se abren con CREDITO_COBRAR; reversar un abono pide
 -- CREDITO_REVERSAR. Mismas filas que db/migraciones/2026-12-20-credito-abonos.sql.

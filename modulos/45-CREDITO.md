@@ -3,17 +3,15 @@
 Ventas fiadas: la venta se cobra en una inicial más cuotas quincenales o
 mensuales, con interés opcional.
 
-- **Fase C2:** el esquema, las reglas que viven en la base y los permisos.
-- **Fase C3:** cotizar, autorizar y crear la venta fiada. La pantalla de caja pregunta `f = fiado` cuando el usuario tiene `CREDITO_VENDER`; muestra cotización y simulación de cuotas; la inicial, el contrato y las cuotas se guardan en la misma transacción que la venta.
-- **Fase C4:** los abonos (todavía no está).
+- **Fase C2/C3:** esquema, políticas, cotización, autorización y alta de la venta fiada.
+- **Fase C4/T5:** abonos, reversos auditados, cartera y estado de cuenta.
+- **T6a1:** perfil laboral/ingreso persistente, con acceso limitado a `CREDITO_VENDER`; la cotización y su elegibilidad se completan en T6a2/T6b.
 
 - **Archivo:** `modulos/45-CREDITO.sql`. Es idempotente: se puede reimportar.
-- **Bases existentes:** `db/migraciones/2026-12-16-credito-esquema.sql`.
-  - Es una copia exacta del módulo, más el mapeo de permisos de sus SP.
-  - Se aplica a mano, con respaldo previo.
-  - Después hay que reinyectar las guardas y reponer los grants.
-- **Vuelta atrás:** `2026-12-16-credito-esquema-rollback.sql`, que se niega si
-  ya hay datos de crédito.
+- **Bases existentes:** `db/migraciones/2026-12-16-credito-esquema.sql` instala C2/C3; `db/migraciones/2026-12-20-credito-abonos.sql` instala C4.
+- **Incremental T6a1:** `db/migraciones/2026-12-19-credito-perfil.sql`; su rollback es `db/migraciones/2026-12-19-credito-perfil-rollback.sql` y se niega si hay perfiles guardados.
+- Las migraciones se aplican a mano, con respaldo previo; después hay que reinyectar las guardas y reponer los grants.
+- El módulo base es idempotente y contiene los objetos de la versión actual.
 - **Cálculo:** las cuotas y la búsqueda de tasa están en
   `calculadora_credito.{h,cpp}` (C1). Esta base guarda lo que esa calculadora
   produce.
@@ -106,6 +104,14 @@ Cada línea de venta entra en un solo contrato (`UQ_FINANCIAMIENTO_LINEA_DETALLE
 Aprobaciones de supervisor de un solo uso (S18):
 - un token de 64 caracteres que vence a los 10 minutos;
 - se consume al crear el contrato (`ID_FINANCIAMIENTO`, `UNIQUE`).
+
+### PERFIL_CREDITO_CLIENTE (T6a1)
+
+Una fila por cliente con `INGRESO_NETO_MENSUAL`, `FECHA_INICIO_EMPLEO`, el empleado que
+actualizó y `FECHA_ACTUALIZACION`. El ingreso debe ser positivo y la fecha laboral no puede
+ser futura. Las puertas de consulta/actualización llaman `SP_EXIGIR_PERMISO` con
+`PERMISO_POR_RUTINA.EXIGIR = 1` para `CREDITO_VENDER`; `CREDITO_VER` no recibe sueldo ni
+antigüedad. No se consulta un buró externo.
 
 ### CUOTAS
 
@@ -225,6 +231,8 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
 | SP | Qué hace |
 |---|---|
 | `45_SP_COTIZAR_FINANCIAMIENTO(lineas JSON, cliente, inicial, plazo)` | Solo lee. `lineas` = `[{"producto": id, "monto": "total con ITBIS"}]`. Devuelve `ESTADO` (`OK`/`NO_FINANCIABLE`), `MOTIVO`, `PRECIO_TOTAL`, `INICIAL_MINIMA`, `CAPITAL`, `TASA_ANUAL`, `PLAZO_MAXIMO` y `REQUIERE_APROBACION`. |
+| `45_SP_GUARDAR_PERFIL_CREDITO(cliente, ingreso, fecha_inicio_empleo)` | Guarda/actualiza el perfil; exige sesión `CREDITO_VENDER`, ingreso > 0 y fecha laboral no futura; el actor se toma de la sesión y queda auditado. |
+| `45_SP_OBTENER_PERFIL_CREDITO(cliente)` | Devuelve los datos sensibles solo con `CREDITO_VENDER`; sin perfil devuelve cero filas. `CREDITO_VER` se rechaza por la guarda de base. |
 | `45_SP_AUTORIZAR_CREDITO(usuario, credencial)` | Clave del supervisor: el derivado PBKDF2 de la app, igual que en el login, con su bloqueo de 5 fallos en 15 minutos. Bloquea la fila del usuario mientras cuenta y registra el intento, así los intentos en paralelo no se saltean el bloqueo. Exige `CREDITO_APROBAR`. Devuelve `RESULTADO` (`OK`, `CLAVE`, `BLOQUEADO`, `INACTIVO`, `SIN_PERMISO`), `MINUTOS` y `TOKEN`. |
 | `45_SP_CREAR_FINANCIAMIENTO(venta, inicial, plazo, frecuencia, tasa_cotizada, cuotas JSON, autorizacion, empleado)` | Corre dentro de la transacción del cierre (ver abajo). |
 
