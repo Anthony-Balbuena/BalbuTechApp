@@ -274,6 +274,7 @@ SQL
     chk "(SELECT COUNT(*) FROM APLICACIONES_PAGO WHERE ID_PAGO = @pL) = 6" "S13 el historial de aplicaciones queda intacto"
     chk "(SELECT ESTADO FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f5) = 'ACTIVO'" "S13 LIQUIDADO vuelve a ACTIVO"
     chk "(SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v5) = 'EN_PROCESO'" "S13 la venta vuelve a EN_PROCESO"
+    chk "CONCAT((SELECT ESTADO FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f5), '|', (SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v5)) = 'ACTIVO|EN_PROCESO'" "T4f-9e reverso de un abono con capital en contrato LIQUIDADO: ACTIVO y EN_PROCESO"
     chk "(SELECT COUNT(*) FROM CUOTAS WHERE ID_FINANCIAMIENTO = @f5 AND ESTADO = 'PENDIENTE' AND INTERES_CONDONADO = 0) = 6" "S13 las cuotas vuelven a PENDIENTE sin interes condonado"
     chk "(SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE ID_EMPLEADO = @emp_v AND DESCRIPCION = CONCAT('Comisión por venta #', @v5) AND ESTADO = 'PENDIENTE') = 0" "S13 se retira el bono PENDIENTE de la venta reabierta"
     try "CALL 45_SP_REVERSAR_ABONO(@pL, 'OTRA VEZ', @emp_g)"
@@ -290,6 +291,7 @@ SQL
     printf "CALL SP_INSERTAR_CLIENTES('ZZ CAB CLIENTE 6', '8097780027', 'zzcab-cli6@test.local', NULL, '00288800007')//\nSET @c6 = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00288800007')//\n"
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @c6, 0.00, 'ZZCAB-V6', NOW())//\nSET @v6 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v6, @prod, 1, @emp_v, 0.00)//\n"
     printf "SET @kI6a = UUID()//\nSET @kI6b = UUID()//\nCALL 24_SP_REGISTRAR_PAGO(@v6, @met, 6000.00, @emp_v, 6000.00, @kI6a)//\nSET @pI6 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kI6a)//\nCALL SP_ANULAR_PAGO(@pI6, @emp_v)//\n"
+    chk "(SELECT ESTADO FROM PAGOS WHERE ID_PAGO = @pI6) = 'ANULADO'" "R3-001 la inicial anulada queda ANULADO antes de volver a registrarla"
     try "CALL 24_SP_REGISTRAR_PAGO(@v6, @met, 6000.00, @emp_v, 6000.00, @kI6b)"
     ok "R3-001 la inicial se vuelve a registrar despues de anular la primera"
     try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v6, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp_v)"
@@ -319,7 +321,8 @@ SQL
     printf "UPDATE FINANCIAMIENTOS SET FECHA_INICIO = CURDATE() - INTERVAL 40 DAY WHERE ID_FINANCIAMIENTO = @f8//\n"
     printf "UPDATE CUOTAS SET VENCIMIENTO = CURDATE() - INTERVAL 10 DAY WHERE ID_FINANCIAMIENTO = @f8 AND NUMERO = 1//\n"
     printf "SET @kE8 = UUID()//\nSET @kL8 = UUID()//\n"
-    try "CALL 45_SP_REGISTRAR_ABONO(@f8, @met, 447.06, @emp_v, @t1, @kE8)"
+    printf "SET @mi8 = (SELECT PENDIENTE_MORA + PENDIENTE_INTERES FROM VW_CUOTA_SALDO WHERE ID_FINANCIAMIENTO = @f8 AND NUMERO = 1)//\n"
+    try "CALL 45_SP_REGISTRAR_ABONO(@f8, @met, @mi8, @emp_v, @t1, @kE8)"
     ok "R3-001 abono temprano: mora 207.06 + interes 240.00 de la cuota 1"
     printf "SET @pE8 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kE8)//\n"
     chk "(SELECT CONCAT(MORA_APLICADA, '|', INTERES_APLICADO, '|', CAPITAL_APLICADO) FROM APLICACIONES_PAGO A JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA WHERE A.ID_PAGO = @pE8 AND C.NUMERO = 1) = '207.06|240.00|0.00'" "R3-001 el abono temprano solo cubrio mora e interes (capital 0)"
@@ -396,6 +399,74 @@ SQL
     err "ERROR: LA VENTA ES FIADA; EL PAGO SE REVIERTE CON EL REVERSO DE ABONO." "S13 SP_ANULAR_PAGO no anula la inicial de una venta fiada"
     chk "(SELECT ESTADO FROM PAGOS WHERE ID_PAGO = @pIni1) = 'ACTIVO'" "S13 la inicial de la venta fiada sigue ACTIVA"
 
+    # ---------- T4f: endurecimiento y avisos de la revision de T4a (S12, S13, L22) ----------
+    # 9a: abono nuevo sobre contrato LIQUIDADO (no es replay): se rechaza y no escribe.
+    printf "SET @kF9a = UUID()//\nSET @s4f = %s//\n" "$(snap @v4 @f4)"
+    try "CALL 45_SP_REGISTRAR_ABONO(@f4, @met, 100.00, @emp_v, @t1, @kF9a)"
+    err "ERROR: EL CONTRATO NO ESTA ACTIVO." "T4f-9a abono nuevo sobre contrato LIQUIDADO se rechaza"
+    chk "$(snap @v4 @f4) = @s4f AND (SELECT COUNT(*) FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kF9a) = 0" "T4f-9a el rechazo por contrato LIQUIDADO no escribe pagos, aplicaciones ni cuotas"
+
+    # 9c: la inicial existe pero esta toda ANULADA: el alta del contrato no la acepta.
+    printf "CALL SP_INSERTAR_CLIENTES('ZZ CAB CLIENTE 9', '8097780030', 'zzcab-cli9@test.local', NULL, '00288800010')//\nSET @c9 = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00288800010')//\n"
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @c9, 0.00, 'ZZCAB-V9', NOW())//\nSET @v9 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v9, @prod, 1, @emp_v, 0.00)//\n"
+    printf "SET @kI9 = UUID()//\nCALL 24_SP_REGISTRAR_PAGO(@v9, @met, 6000.00, @emp_v, 6000.00, @kI9)//\nSET @pI9 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kI9)//\nCALL SP_ANULAR_PAGO(@pI9, @emp_v)//\n"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v9, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp_v)"
+    err "ERROR: EL PAGO INICIAL REGISTRADO NO COINCIDE CON LA INICIAL." "T4f-9c inicial solo anulada: el alta del contrato se rechaza"
+    chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v9) = 0" "T4f-9c no queda contrato con una inicial anulada"
+
+    # 3: UPDATE directo de PAGOS a ANULADO (cobro de contado que cubrio la venta).
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @c0, 0.00, 'ZZCAB-VD', NOW())//\nSET @vd = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@vd, @prod, 1, @emp_v, 0.00)//\n"
+    printf "SET @kD1 = UUID()//\nCALL 24_SP_REGISTRAR_PAGO(@vd, @met, 30000.00, @emp_v, 30000.00, @kD1)//\nSET @pD1 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kD1)//\n"
+    chk "(SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @vd) = 'REALIZADA' AND (SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @vd) AND ESTADO = 'PENDIENTE') = 1" "T4f-3 contado que cubre la venta: REALIZADA con su bono PENDIENTE"
+    try "UPDATE PAGOS SET ESTADO = 'ANULADO', FECHA_ANULACION = NOW(), ID_EMPLEADO_ANULA = @emp_v WHERE ID_PAGO = @pD1"
+    ok "T4f-3 UPDATE directo de PAGOS a ANULADO se acepta"
+    chk "(SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @vd) = 'EN_PROCESO' AND (SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @vd) AND ESTADO = 'PENDIENTE') = 0 AND (SELECT ESTADO FROM PAGOS WHERE ID_PAGO = @pD1) = 'ANULADO'" "T4f-3 el UPDATE directo a ANULADO reabre la venta y retira su bono PENDIENTE"
+    try "CALL 24_SP_REGISTRAR_PAGO(@vd, @met, 30000.00, @emp_v, 30000.00, UUID())"
+    ok "T4f-10 se vuelve a cubrir la venta reabierta"
+    chk "(SELECT CONCAT(ESTADO, '|', (SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @vd))) FROM VENTAS WHERE ID_VENTA = @vd) = 'REALIZADA|1'" "T4f-10 al volver a cubrir la venta se crea un solo bono"
+
+    # 10 (contado): el bono ya fue pagado; anular el cobro avisa y no crea un segundo bono.
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @c0, 0.00, 'ZZCAB-VB', NOW())//\nSET @vb = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@vb, @prod, 1, @emp_v, 0.00)//\n"
+    printf "SET @kB1 = UUID()//\nCALL 24_SP_REGISTRAR_PAGO(@vb, @met, 30000.00, @emp_v, 30000.00, @kB1)//\nSET @pB1 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kB1)//\nSET @bB1 = (SELECT ID_BONO FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @vb) AND ESTADO = 'PENDIENTE')//\nCALL SP_PAGAR_BONO(@bB1)//\n"
+    printf "SELECT '##MSGB1'//\nCALL SP_ANULAR_PAGO(@pB1, @emp_v)//\n"
+    chk "(SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @vb) = 'EN_PROCESO'" "T4f-10 anular el cobro de contado con bono ya pagado reabre la venta"
+    printf "SET @kB2 = UUID()//\n"
+    try "CALL 24_SP_REGISTRAR_PAGO(@vb, @met, 30000.00, @emp_v, 30000.00, @kB2)"
+    ok "T4f-10 se vuelve a cubrir la venta con bono ya pagado"
+    chk "(SELECT CONCAT(ESTADO, '|', (SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @vb)), '|', (SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @vb) AND ESTADO = 'PAGADO')) FROM VENTAS WHERE ID_VENTA = @vb) = 'REALIZADA|1|1'" "T4f-10 la re-liquidacion no crea un segundo bono de una venta con bono ya pagado"
+
+    # 10 (fiado): reverso de la liquidacion con el bono ya pagado; re-liquidar no crea otro bono.
+    printf "SET @bF7 = (SELECT ID_BONO FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @v7) AND ESTADO = 'PENDIENTE')//\nCALL SP_PAGAR_BONO(@bF7)//\n"
+    printf "SELECT '##MSGF7'//\nCALL 45_SP_REVERSAR_ABONO(@pLq, 'REVERSO T4F-10', @emp_g)//\n"
+    chk "CONCAT((SELECT ESTADO FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f7), '|', (SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v7)) = 'ACTIVO|EN_PROCESO'" "T4f-10 el reverso de la liquidacion deja el contrato ACTIVO y la venta EN_PROCESO"
+    printf "SET @sF7 = (SELECT SUM(PENDIENTE_TOTAL) FROM VW_CUOTA_SALDO WHERE ID_FINANCIAMIENTO = @f7)//\n"
+    try "CALL 45_SP_REGISTRAR_ABONO(@f7, @met, @sF7, @emp_v, @t1, UUID())"
+    ok "T4f-10 se vuelve a liquidar el contrato tras el reverso"
+    chk "CONCAT((SELECT ESTADO FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f7), '|', (SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v7), '|', (SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @v7)), '|', (SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @v7) AND ESTADO = 'PAGADO')) = 'LIQUIDADO|REALIZADA|1|1'" "T4f-10 la re-liquidacion no inserta un segundo bono para el contrato"
+
+    # 6: identidad del empleado por sesion (FN_USUARIO_SESION, modulo 66). Sin sesion no cambia nada.
+    printf "INSERT INTO SESIONES (TOKEN, ID_USUARIO, EXPIRA) VALUES ('ZZCAB-TOKEN-VEND', (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO = 'zzcab_vend'), NOW() + INTERVAL 1 HOUR)//\nINSERT INTO SESIONES (TOKEN, ID_USUARIO, EXPIRA) VALUES ('ZZCAB-TOKEN-GER', (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO = 'zzcab_ger'), NOW() + INTERVAL 1 HOUR)//\nSET @TOKEN_SESION = 'ZZCAB-TOKEN-VEND'//\nSET @kS1 = UUID()//\nSET @kS1b = UUID()//\nSET @sS1 = %s//\n" "$(snap @v1 @f1)"
+    try "CALL 45_SP_REGISTRAR_ABONO(@f1, @met, 100.00, @emp_g, @t1, @kS1)"
+    err "ERROR: EL EMPLEADO NO COINCIDE CON LA SESION." "T4f-6 abono con un empleado distinto al de la sesion se rechaza"
+    chk "$(snap @v1 @f1) = @sS1 AND (SELECT COUNT(*) FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kS1) = 0" "T4f-6 el rechazo por sesion no escribe pagos ni cuotas"
+    try "CALL 45_SP_REGISTRAR_ABONO(@f1, @met, 100.00, @emp_v, @t1, @kS1b)"
+    ok "T4f-6 abono con el empleado de la sesion"
+    printf "SET @pS2 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kS1b)//\nSET @TOKEN_SESION = 'ZZCAB-TOKEN-GER'//\n"
+    try "CALL 45_SP_REVERSAR_ABONO(@pS2, 'REVERSO SESION', @emp_v)"
+    err "ERROR: EL EMPLEADO NO COINCIDE CON LA SESION." "T4f-6 reverso con un empleado distinto al de la sesion se rechaza"
+    chk "(SELECT ESTADO FROM PAGOS WHERE ID_PAGO = @pS2) = 'ACTIVO'" "T4f-6 el reverso rechazado no anula el abono"
+    try "CALL 45_SP_REVERSAR_ABONO(@pS2, 'REVERSO SESION', @emp_g)"
+    ok "T4f-6 reverso con el empleado de la sesion"
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @c0, 0.00, 'ZZCAB-VC', NOW())//\nSET @vc = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@vc, @prod, 1, @emp_v, 0.00)//\nSET @kC3 = UUID()//\n"
+    try "CALL 24_SP_REGISTRAR_PAGO(@vc, @met, 1000.00, @emp_v, 1000.00, @kC3)"
+    printf "SET @pC3 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kC3)//\nSET @TOKEN_SESION = 'ZZCAB-TOKEN-VEND'//\n"
+    try "CALL SP_ANULAR_PAGO(@pC3, @emp_g)"
+    err "ERROR: EL EMPLEADO NO COINCIDE CON LA SESION." "T4f-6 anular un cobro con un empleado distinto al de la sesion se rechaza"
+    chk "(SELECT ESTADO FROM PAGOS WHERE ID_PAGO = @pC3) = 'ACTIVO'" "T4f-6 la anulacion rechazada no toca el cobro"
+    try "CALL SP_ANULAR_PAGO(@pC3, @emp_v)"
+    ok "T4f-6 anular un cobro con el empleado de la sesion"
+    printf "SET @TOKEN_SESION = NULL//\n"
+
     printf "SELECT '##FIN'//\nROLLBACK//\n"
 } > /tmp/test-credito-abonos.$$.sql
 
@@ -440,6 +511,17 @@ else
     echo "FALLO: cierre de caja COBRADO (SP: '$cierre_sp', SQL activo: '$cierre_sql')" >&2
     fallos=$((fallos + 1))
 fi
+
+msg_b1=$(fila MSGB1)
+msg_f7=$(fila MSGF7)
+case "$msg_b1" in
+    *'AVISO: EL BONO DE LA VENTA YA FUE PAGADO.'*) echo 'OK: T4f-10 anular el cobro de contado avisa que el bono ya fue pagado' ;;
+    *) echo "FALLO: T4f-10 mensaje de anular el cobro de contado sin aviso del bono pagado (obtenido: $msg_b1)" >&2; fallos=$((fallos + 1)) ;;
+esac
+case "$msg_f7" in
+    *'AVISO: EL BONO DE LA VENTA YA FUE PAGADO.'*) echo 'OK: T4f-10 el reverso de la liquidacion avisa que el bono ya fue pagado' ;;
+    *) echo "FALLO: T4f-10 mensaje del reverso sin aviso del bono pagado (obtenido: $msg_f7)" >&2; fallos=$((fallos + 1)) ;;
+esac
 
 printf '%s\n' "$OUT" | grep -E '^OK: ' || true
 n_fallo=$(printf '%s\n' "$OUT" | grep -c '^FALLO: ' || true)

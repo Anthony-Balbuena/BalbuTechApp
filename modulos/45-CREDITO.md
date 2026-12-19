@@ -24,9 +24,9 @@ mensuales, con interés opcional.
    ventas nuevas ni descuentan inventario otra vez.
 2. **El saldo no se guarda.** Saldo = cuotas − aplicaciones de pagos. No hay
    una columna `SALDO` que se pueda desincronizar.
-3. **No se borran pagos de crédito.** `SP_ANULAR_PAGO` borra el pago;
-   `APLICACIONES_PAGO → PAGOS` es `RESTRICT`, así que un abono aplicado a
-   cuotas no puede desaparecer por ese camino. El reverso auditado llega en C4.
+3. **No se borran pagos de crédito.** `APLICACIONES_PAGO → PAGOS` es `RESTRICT`: un pago
+   con aplicaciones no se borra. El reverso auditado (C4) lo marca `ANULADO`; `SP_ANULAR_PAGO`
+   también marca `ANULADO` (T4a).
 
 ## Tablas
 
@@ -149,7 +149,7 @@ las aplicaciones van a las cuotas en orden FIFO. Dentro de cada cuota el orden e
 |---|---|
 | Saldo de hoy (fuente única) | `VW_CUOTA_SALDO`: pendientes de mora, interés y capital por cuota, con pagos `ACTIVO` y `CURDATE()`. |
 | Interés devengado (S21) | Completo si la cuota ya venció; cero si su periodo no empezó (periodo = vencimiento anterior, o `FECHA_INICIO` en la cuota 1); proporcional a los días transcurridos si está en curso, half-up. |
-| Mora (S20) | `MORA_PCT` de la política vigente (5 % por defecto) sobre capital + interés de la cuota; una sola vez por cuota, cuando hoy supera el vencimiento + `DIAS_GRACIA`. |
+| Mora (S20) | `MORA_PCT` y `DIAS_GRACIA` **del contrato** (su copia, S6) sobre capital + interés de la cuota; una sola vez por cuota, cuando hoy supera el vencimiento + `DIAS_GRACIA`. La política vigente (5 % por defecto) solo se usa si el contrato no tiene copia (anterior a la migración). |
 | Cuota cerrada | Al quedar `PAGADA`, el interés no devengado se **condona** y se registra en `INTERES_CONDONADO`. |
 | Excedente | Se rechaza **antes de escribir**: `ERROR: EL ABONO SUPERA LO QUE DEBE EL CONTRATO.` |
 | Idempotencia | Misma `CLAVE_IDEMPOTENCIA` y mismos datos → el pago original (un pago, un recibo); otros datos → `ERROR: LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO.` |
@@ -161,7 +161,10 @@ las aplicaciones van a las cuotas en orden FIFO. Dentro de cada cuota el orden e
 Permiso `CREDITO_COBRAR` (del empleado, en la base). Bloquea el contrato, la venta y las cuotas
 (`ORDER BY NUMERO FOR UPDATE`) en ese orden. Devuelve una fila (`MENSAJE`, `ID_PAGO`, `SALDO_RESTANTE`,
 `ESTADO_CONTRATO`) y una fila por cuota (`NUMERO`, `MORA_APLICADA`, `INTERES_APLICADO`, `CAPITAL_APLICADO`)
-para el recibo. En un replay, `SALDO_RESTANTE` es el saldo de hoy.
+para el recibo. En un replay devuelve la foto del cobro original (`SALDO_RESTANTE` y `ESTADO_CONTRATO`
+guardados en el pago), no el saldo de hoy. (T4f) Con sesión iniciada, `P_ID_EMPLEADO` debe ser el empleado
+de la sesión (`ERROR: EL EMPLEADO NO COINCIDE CON LA SESION.`). Si dos conexiones insertan la misma clave a la
+vez, el duplicado se resuelve como replay, sin pagos ni filas parciales.
 
 ### `45_SP_COTIZAR_CANCELACION(P_ID_FINANCIAMIENTO)`
 
@@ -173,9 +176,11 @@ Pagar exactamente ese total liquida el contrato. Devuelve `MORA_PENDIENTE`, `INT
 
 Permiso `CREDITO_REVERSAR`. Motivo obligatorio. Solo si sigue `ABIERTO` el turno en que se cobró.
 No borra nada: el pago queda `ANULADO` (quién, cuándo, motivo); sus aplicaciones quedan como historia
-y dejan de contar; las cuotas vuelven a `PARCIAL`/`PENDIENTE` con su interés condonado restaurado;
-un contrato `LIQUIDADO` vuelve a `ACTIVO`, la venta a `EN_PROCESO` y se retira el bono `PENDIENTE`,
-**solo si el reverso dejó alguna cuota sin `PAGADA`** (R3-001). Si todas las cuotas siguen `PAGADA`
+y dejan de contar; las cuotas que queden sin pagar vuelven a `PARCIAL`/`PENDIENTE` con su interés condonado
+restaurado; un contrato `LIQUIDADO` vuelve a `ACTIVO`, la venta a `EN_PROCESO` y se retira el bono `PENDIENTE`,
+**solo si queda deuda** (saldo > 0 o alguna cuota sin `PAGADA`; T4f, L22) (R3-001). (T4f) Con sesión iniciada,
+`P_ID_EMPLEADO` debe ser el de la sesión. Si el bono ya fue `PAGADO` no se toca y el mensaje lo avisa
+(`AVISO: EL BONO DE LA VENTA YA FUE PAGADO.`); una nueva liquidación no crea un segundo bono. Si todas las cuotas siguen `PAGADA`
 (el abono reversado solo cubría mora o interés de cuotas que otros abonos cerraron), el contrato y la
 venta quedan como están y el bono no se toca: no hay nada que cobrar, y reabrir dejaría un contrato
 `ACTIVO` sin saldo que nunca volvería a liquidar.

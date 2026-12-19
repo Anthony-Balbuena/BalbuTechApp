@@ -198,6 +198,9 @@ borra la fila: la marca ANULADO con quien y cuando (rastro), y todos los
 totales (SUM sobre PAGOS) cuentan solo los ACTIVO. Si con eso la venta deja
 de estar cobrada al 100%, la venta vuelve a EN_PROCESO y se quita el bono del
 1% PENDIENTE (si ya fue aprobado se deja para que lo resuelva nomina).
+(T4f) La reapertura y el retiro del bono los hace TR_RECALCULAR_ESTADO_PAGO_UPDATE
+(igual que un UPDATE directo a ANULADO). Si el bono ya fue PAGADO, el mensaje lo
+avisa y no se toca. Con sesion iniciada, el empleado que anula es el de la sesion.
 No se puede anular un pago de una venta CANCELADA ni DEVUELTA, ni un pago de
 una venta fiada (ahi el camino es el reverso de abono, 45_SP_REVERSAR_ABONO).
 Patron de TRANSACCION PROPIA: si nadie abrio una (@@in_transaction = 0)
@@ -219,6 +222,10 @@ proc_label: BEGIN
     DECLARE V_TOTAL_PAGADO DECIMAL(12, 2);
     DECLARE V_ID_EMPLEADO_VENTA INT;
     DECLARE V_BONOS_BORRADOS INT DEFAULT 0;
+    DECLARE V_BONOS_PAGADOS INT DEFAULT 0;
+    DECLARE V_REABRE TINYINT DEFAULT 0;
+    DECLARE V_SESION_USUARIO INT DEFAULT NULL;
+    DECLARE V_SESION_EMPLEADO INT DEFAULT NULL;
     -- (11/10/2026) Cobro por BRUTO: SUBTOTAL + ITBIS - ITBIS devuelto.
     DECLARE V_BRUTO DECIMAL(12, 2);
     -- Transaccion propia: si nadie la abrio antes, la abre y la cierra este
@@ -241,6 +248,16 @@ proc_label: BEGIN
     IF NOT EXISTS (SELECT 1 FROM EMPLEADOS WHERE ID_EMPLEADO = P_ID_EMPLEADO) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL EMPLEADO NO EXISTE.';
         LEAVE proc_label;
+    END IF;
+
+    -- 1b. (T4f) Con sesion iniciada, el empleado que anula es el de la sesion
+    --     (FN_USUARIO_SESION, modulo 66). Sin sesion (llamada directa) no cambia.
+    SET V_SESION_USUARIO = FN_USUARIO_SESION();
+    IF V_SESION_USUARIO IS NOT NULL THEN
+        SELECT ID_EMPLEADO INTO V_SESION_EMPLEADO FROM USUARIOS WHERE ID_USUARIO = V_SESION_USUARIO;
+        IF NOT (V_SESION_EMPLEADO <=> P_ID_EMPLEADO) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL EMPLEADO NO COINCIDE CON LA SESION.';
+        END IF;
     END IF;
 
     -- 2. El pago debe existir y seguir ACTIVO
@@ -279,7 +296,19 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- 4. Marca el pago ANULADO con su rastro (no se borra nada)
+    -- 4. Antes de escribir: cuantos bonos PENDIENTE tiene la venta (el trigger
+    --    TR_RECALCULAR_ESTADO_PAGO_UPDATE los quita si la venta se reabre) y si ya
+    --    hay un bono PAGADO (se avisa, no se toca).
+    SELECT COUNT(*) INTO V_BONOS_BORRADOS FROM BONOS_EMPLEADOS
+     WHERE ID_EMPLEADO = V_ID_EMPLEADO_VENTA
+       AND DESCRIPCION = CONCAT('Comisión por venta #', V_ID_VENTA)
+       AND ESTADO = 'PENDIENTE';
+    SELECT COUNT(*) INTO V_BONOS_PAGADOS FROM BONOS_EMPLEADOS
+     WHERE DESCRIPCION = CONCAT('Comisión por venta #', V_ID_VENTA)
+       AND ESTADO = 'PAGADO';
+
+    -- 4b. Marca el pago ANULADO con su rastro (no se borra nada). La reapertura de
+    --     la venta y el retiro del bono PENDIENTE los hace el trigger.
     UPDATE PAGOS
        SET ESTADO = 'ANULADO',
            FECHA_ANULACION = NOW(),
@@ -290,15 +319,10 @@ proc_label: BEGIN
     SELECT IFNULL(SUM(MONTO), 0) INTO V_TOTAL_PAGADO
     FROM PAGOS WHERE ID_VENTA = V_ID_VENTA AND ESTADO = 'ACTIVO';
 
-    -- 6. Si dejo de estar cobrada al 100% del BRUTO, se reabre y se quita el bono del 1%
-    IF V_ESTADO = 'REALIZADA' AND V_TOTAL_PAGADO < V_BRUTO THEN
-        UPDATE VENTAS SET ESTADO = 'EN_PROCESO' WHERE ID_VENTA = V_ID_VENTA;
-
-        DELETE FROM BONOS_EMPLEADOS
-        WHERE ID_EMPLEADO = V_ID_EMPLEADO_VENTA
-          AND DESCRIPCION = CONCAT('Comisión por venta #', V_ID_VENTA)
-          AND ESTADO = 'PENDIENTE';
-        SET V_BONOS_BORRADOS = ROW_COUNT();
+    -- 6. Se reabrio si dejo de estar cobrada al 100% del BRUTO. Solo para el mensaje.
+    SET V_REABRE = (V_ESTADO = 'REALIZADA' AND V_TOTAL_PAGADO < V_BRUTO);
+    IF V_REABRE = 0 THEN
+        SET V_BONOS_BORRADOS = 0;
     END IF;
 
     -- 7. Mensaje
@@ -309,7 +333,8 @@ proc_label: BEGIN
 
     SELECT CONCAT('EXITO: PAGO #', P_ID_PAGO, ' ANULADO (', V_MONTO,
                   '). COBRADO DE LA VENTA #', V_ID_VENTA, ': ', V_TOTAL_PAGADO,
-                  IF(V_BONOS_BORRADOS > 0, ' - SE RETIRO EL BONO DEL 1%', '')
+                  IF(V_BONOS_BORRADOS > 0, ' - SE RETIRO EL BONO DEL 1%', ''),
+                  IF(V_REABRE = 1 AND V_BONOS_PAGADOS > 0, ' AVISO: EL BONO DE LA VENTA YA FUE PAGADO.', '')
                  ) AS MENSAJE;
 END //
 DELIMITER ;
@@ -439,11 +464,15 @@ BEGIN
     IF V_ESTADO = 'EN_PROCESO' AND V_FINANCIADA = 0 AND V_TOTAL_PAGADO >= V_TOTAL_VENTA THEN
         UPDATE VENTAS SET ESTADO = 'REALIZADA' WHERE ID_VENTA = NEW.ID_VENTA;
 
-        INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
-        VALUES (V_ID_EMPLEADO, CURRENT_DATE(), 'BONIFICACION',
-                ROUND(V_SUBTOTAL * 0.01, 2),
-                CONCAT('Comisión por venta #', NEW.ID_VENTA),
-                'PENDIENTE');
+        -- (T4f) Un solo bono por venta: si ya existe (pendiente o pagado), no se crea otro.
+        IF NOT EXISTS (SELECT 1 FROM BONOS_EMPLEADOS
+                        WHERE DESCRIPCION = CONCAT('Comisión por venta #', NEW.ID_VENTA)) THEN
+            INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
+            VALUES (V_ID_EMPLEADO, CURRENT_DATE(), 'BONIFICACION',
+                    ROUND(V_SUBTOTAL * 0.01, 2),
+                    CONCAT('Comisión por venta #', NEW.ID_VENTA),
+                    'PENDIENTE');
+        END IF;
     END IF;
 END //
 DELIMITER ;
@@ -518,6 +547,8 @@ estado (con su bono del 1% y su reapertura) igual que al insertar o al
 anular, para que un UPDATE directo no deje la venta mintiendo.
 NOTA (T4a, 20/12/2026): solo pagos ACTIVO suman; con contrato vivo el estado
 lo mueve el credito (liquidacion y reverso), no este trigger.
+NOTA (T4f, 21/12/2026): reacciona tambien a un cambio de ESTADO (un UPDATE directo
+a ANULADO reabre la venta y retira su bono PENDIENTE, igual que el DELETE de abajo).
 */
 CREATE TRIGGER TR_RECALCULAR_ESTADO_PAGO_UPDATE
 AFTER UPDATE ON PAGOS
@@ -531,7 +562,7 @@ BEGIN
     -- (11/10/2026) SUBTOTAL para el bono; comparaciones por BRUTO.
     DECLARE V_SUBTOTAL DECIMAL(12, 2);
 
-    IF NEW.MONTO <> OLD.MONTO THEN
+    IF NEW.MONTO <> OLD.MONTO OR NEW.ESTADO <> OLD.ESTADO THEN
         SELECT TOTAL, ESTADO, ID_EMPLEADO INTO V_TOTAL_VENTA, V_ESTADO, V_ID_EMPLEADO
           FROM VENTAS WHERE ID_VENTA = NEW.ID_VENTA;
 
@@ -550,11 +581,15 @@ BEGIN
            AND V_TOTAL_PAGADO >= V_TOTAL_VENTA THEN
             UPDATE VENTAS SET ESTADO = 'REALIZADA' WHERE ID_VENTA = NEW.ID_VENTA;
 
-            INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
-            VALUES (V_ID_EMPLEADO, CURRENT_DATE(), 'BONIFICACION',
-                    ROUND(V_SUBTOTAL * 0.01, 2),
-                    CONCAT('Comisión por venta #', NEW.ID_VENTA),
-                    'PENDIENTE');
+            -- (T4f) Un solo bono por venta (pendiente o pagado).
+            IF NOT EXISTS (SELECT 1 FROM BONOS_EMPLEADOS
+                            WHERE DESCRIPCION = CONCAT('Comisión por venta #', NEW.ID_VENTA)) THEN
+                INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
+                VALUES (V_ID_EMPLEADO, CURRENT_DATE(), 'BONIFICACION',
+                        ROUND(V_SUBTOTAL * 0.01, 2),
+                        CONCAT('Comisión por venta #', NEW.ID_VENTA),
+                        'PENDIENTE');
+            END IF;
         END IF;
 
         -- Dejo de estar cobrada: se reabre y se va el bono pendiente
@@ -618,11 +653,15 @@ BEGIN
     IF V_FINANCIADA = 0 AND V_ESTADO = 'EN_PROCESO' AND V_TOTAL_VENTA > 0 AND V_TOTAL_PAGADO >= V_TOTAL_VENTA THEN
         UPDATE VENTAS SET ESTADO = 'REALIZADA' WHERE ID_VENTA = OLD.ID_VENTA;
 
-        INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
-        VALUES (V_ID_EMPLEADO, CURRENT_DATE(), 'BONIFICACION',
-                ROUND(V_SUBTOTAL * 0.01, 2),
-                CONCAT('Comisión por venta #', OLD.ID_VENTA),
-                'PENDIENTE');
+        -- (T4f) Un solo bono por venta (pendiente o pagado).
+        IF NOT EXISTS (SELECT 1 FROM BONOS_EMPLEADOS
+                        WHERE DESCRIPCION = CONCAT('Comisión por venta #', OLD.ID_VENTA)) THEN
+            INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
+            VALUES (V_ID_EMPLEADO, CURRENT_DATE(), 'BONIFICACION',
+                    ROUND(V_SUBTOTAL * 0.01, 2),
+                    CONCAT('Comisión por venta #', OLD.ID_VENTA),
+                    'PENDIENTE');
+        END IF;
     END IF;
 END //
 DELIMITER ;
@@ -708,8 +747,8 @@ Cierre de caja de un dia: primero el resumen general (ventas, monto en
 REALIZADAS a BRUTO y cobro real), despues las ventas agrupadas por estado
 (montos a BRUTO) y por ultimo lo cobrado desglosado por metodo de pago.
 Son 3 result sets seguidos. Solo lectura.
-(T4a, 20/12/2026) Lo cobrado cuenta solo pagos ACTIVO: un abono o un pago
-anulado no entra en el cierre.
+(T4a, 20/12/2026) Lo cobrado cuenta solo pagos ACTIVO: un abono ACTIVO SI entra
+(es efectivo cobrado en el turno); un pago ANULADO no entra.
 */
 CREATE PROCEDURE SP_CIERRE_CAJA(IN P_FECHA DATE)
 proc_label: BEGIN
@@ -924,8 +963,8 @@ Cierra el turno con su cuadre: calcula el saldo ESPERADO (monto inicial
 SALDO_REAL que cuenta el empleado y guarda la DIFERENCIA (real - esperado).
 0 = cuadra; negativo = falta plata; positivo = sobra.
 Devuelve el resumen del cierre como result set.
-(T4a) El esperado cuenta solo pagos ACTIVO: un abono o un pago anulado no
-mueve el cuadre.
+(T4a) El esperado cuenta solo pagos ACTIVO: un abono ACTIVO SI mueve el cuadre
+(es efectivo cobrado); un pago anulado no.
 */
 CREATE PROCEDURE SP_CERRAR_TURNO(
     IN P_ID_TURNO INT,

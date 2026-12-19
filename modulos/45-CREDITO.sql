@@ -12,9 +12,8 @@
 --   - Una venta tiene a lo sumo un contrato; capital = precio - inicial.
 --   - El SALDO NO SE GUARDA: es cuotas - aplicaciones de pagos. Asi no hay
 --     dos fuentes que se desincronicen.
---   - APLICACIONES_PAGO -> PAGOS es RESTRICT: SP_ANULAR_PAGO borra el pago,
---     y un abono aplicado a cuotas no puede desaparecer asi. El reverso
---     auditado llega en C4.
+--   - APLICACIONES_PAGO -> PAGOS es RESTRICT: un pago con aplicaciones no se
+--     borra; el reverso auditado (C4) lo marca ANULADO.
 --
 -- Montos DECIMAL(12,2) (centavos exactos en C++: dinero.h); tasas
 -- DECIMAL(9,6) nominales anuales; porcentajes DECIMAL(5,2), que son los
@@ -1311,6 +1310,10 @@ Orden (lo que cuenta para la concurrencia):
 Interes y mora no rompen los triggers de PAGOS porque con contrato vivo el tope
 lo pone el calendario (TR_VALIDAR_MONTO_PAGO y TR_AUTO_FINALIZAR_VENTA no
 finalizan la venta antes de liquidar).
+(T4f) Con sesion iniciada (FN_USUARIO_SESION) el empleado debe ser el de la sesion.
+Si otra conexion inserta la misma clave justo antes del INSERT, el duplicado (1062)
+se resuelve como replay con el mismo criterio de arriba (mismos datos -> pago original;
+otros -> error); sin dos pagos ni filas parciales.
 Devuelve: una fila con MENSAJE, ID_PAGO, ID_FINANCIAMIENTO, ID_VENTA, MONTO,
 SALDO_RESTANTE y ESTADO_CONTRATO; y una fila por cuota aplicada (NUMERO,
 MORA_APLICADA, INTERES_APLICADO, CAPITAL_APLICADO) para el recibo. SALDO_RESTANTE
@@ -1335,6 +1338,9 @@ proc_label: BEGIN
     DECLARE v_subtotal DECIMAL(12, 2);
     DECLARE v_clave_existe INT DEFAULT 0;
     DECLARE v_replay TINYINT DEFAULT 0;
+    DECLARE v_dup TINYINT DEFAULT 0;
+    DECLARE v_sesion_usr INT DEFAULT NULL;
+    DECLARE v_sesion_emp INT DEFAULT NULL;
     DECLARE v_pago INT DEFAULT NULL;
     DECLARE v_pago_venta INT;
     DECLARE v_pago_metodo INT;
@@ -1389,6 +1395,16 @@ proc_label: BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL MONTO DEBE SER MAYOR A CERO.';
     END IF;
 
+    -- 1b. (T4f) Con sesion iniciada, el empleado del cobro es el de la sesion
+    --     (FN_USUARIO_SESION, modulo 66). Sin sesion (llamada directa) no cambia.
+    SET v_sesion_usr = FN_USUARIO_SESION();
+    IF v_sesion_usr IS NOT NULL THEN
+        SELECT ID_EMPLEADO INTO v_sesion_emp FROM USUARIOS WHERE ID_USUARIO = v_sesion_usr;
+        IF NOT (v_sesion_emp <=> P_ID_EMPLEADO) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL EMPLEADO NO COINCIDE CON LA SESION.';
+        END IF;
+    END IF;
+
     -- 2. Bloqueos: contrato, venta y cuotas (en ese orden, siempre igual)
     SELECT ESTADO, ID_VENTA INTO v_fin_estado, v_venta
       FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = P_ID_FINANCIAMIENTO FOR UPDATE;
@@ -1419,25 +1435,10 @@ proc_label: BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO TIENE PERMISO CREDITO_COBRAR PARA REGISTRAR ABONOS.';
     END IF;
 
-    -- 4. Replay de la clave: mismos datos -> el pago original; otros -> error
+    -- 4. Replay de la clave: si ya existe, el pago original (la comparacion va abajo,
+    --    donde tambien cae el duplicado de una insercion concurrente)
     SELECT COUNT(*) INTO v_clave_existe FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = P_CLAVE_IDEMPOTENCIA;
     IF v_clave_existe > 0 THEN
-        SELECT ID_PAGO, ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, ID_TURNO, ESTADO,
-               SALDO_RESTANTE, CONTRATO_ESTADO_COBRO
-          INTO v_pago, v_pago_venta, v_pago_metodo, v_pago_monto, v_pago_empleado, v_pago_turno, v_pago_estado,
-               v_pago_saldo, v_pago_contrato
-          FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = P_CLAVE_IDEMPOTENCIA LIMIT 1;
-        IF v_pago_venta <> v_venta
-           OR NOT (v_pago_metodo <=> P_ID_METODO_PAGO)
-           OR NOT (v_pago_monto <=> P_MONTO)
-           OR NOT (v_pago_empleado <=> P_ID_EMPLEADO)
-           OR NOT (v_pago_turno <=> P_ID_TURNO) THEN
-            SIGNAL SQLSTATE '45000'
-                SET MESSAGE_TEXT = 'ERROR: LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO.';
-        END IF;
-        IF v_pago_estado = 'ANULADO' THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: ESE PAGO YA FUE ANULADO.';
-        END IF;
         SET v_replay = 1;
     END IF;
 
@@ -1480,13 +1481,18 @@ proc_label: BEGIN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL ABONO SUPERA LO QUE DEBE EL CONTRATO.';
         END IF;
 
-        -- 7. Escritura: pago ACTIVO ligado al turno, luego las aplicaciones
-        INSERT INTO PAGOS (ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, MONTO_RECIBIDO,
-                           CLAVE_IDEMPOTENCIA, ID_TURNO)
-        VALUES (v_venta, P_ID_METODO_PAGO, P_MONTO, P_ID_EMPLEADO, P_MONTO,
-                P_CLAVE_IDEMPOTENCIA, P_ID_TURNO);
-        SET v_pago = LAST_INSERT_ID();
+        -- 7. Escritura: pago ACTIVO ligado al turno. (T4f) Si otra conexion inserto la
+        --    misma clave justo antes, el INSERT da 1062: queda marcado como replay abajo.
+        BEGIN
+            DECLARE CONTINUE HANDLER FOR 1062 SET v_dup = 1;
+            INSERT INTO PAGOS (ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, MONTO_RECIBIDO,
+                               CLAVE_IDEMPOTENCIA, ID_TURNO)
+            VALUES (v_venta, P_ID_METODO_PAGO, P_MONTO, P_ID_EMPLEADO, P_MONTO,
+                    P_CLAVE_IDEMPOTENCIA, P_ID_TURNO);
+            SET v_pago = LAST_INSERT_ID();
+        END;
 
+        IF v_dup = 0 THEN
         SET v_rem = P_MONTO;
         SELECT COUNT(*) INTO v_n FROM TMP_ABONO_PLAN;
         WHILE v_i <= v_n AND v_rem > 0 DO
@@ -1520,13 +1526,40 @@ proc_label: BEGIN
                 SELECT TOTAL, ID_EMPLEADO INTO v_subtotal, v_emp_venta
                   FROM VENTAS WHERE ID_VENTA = v_venta;
                 UPDATE VENTAS SET ESTADO = 'REALIZADA' WHERE ID_VENTA = v_venta;
-                INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
-                VALUES (v_emp_venta, CURRENT_DATE(), 'BONIFICACION',
-                        ROUND(v_subtotal * 0.01, 2),
-                        CONCAT('Comisión por venta #', v_venta),
-                        'PENDIENTE');
+                -- (T4f) Un solo bono por venta: si ya existe (pendiente o pagado), no se crea otro.
+                IF NOT EXISTS (SELECT 1 FROM BONOS_EMPLEADOS
+                                WHERE DESCRIPCION = CONCAT('Comisión por venta #', v_venta)) THEN
+                    INSERT INTO BONOS_EMPLEADOS (ID_EMPLEADO, FECHA, TIPO_BONO, MONTO, DESCRIPCION, ESTADO)
+                    VALUES (v_emp_venta, CURRENT_DATE(), 'BONIFICACION',
+                            ROUND(v_subtotal * 0.01, 2),
+                            CONCAT('Comisión por venta #', v_venta),
+                            'PENDIENTE');
+                END IF;
             END IF;
             SET v_liquidado = 1;
+        END IF;
+        END IF;
+    END IF;
+
+    -- (T4f) Replay: la clave ya existia, o la acaba de insertar otra conexion (1062).
+    -- Mismos datos -> el pago original; otros -> error; ANULADO -> error.
+    IF v_replay = 1 OR v_dup = 1 THEN
+        SET v_replay = 1;
+        SELECT ID_PAGO, ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, ID_TURNO, ESTADO,
+               SALDO_RESTANTE, CONTRATO_ESTADO_COBRO
+          INTO v_pago, v_pago_venta, v_pago_metodo, v_pago_monto, v_pago_empleado, v_pago_turno, v_pago_estado,
+               v_pago_saldo, v_pago_contrato
+          FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = P_CLAVE_IDEMPOTENCIA LIMIT 1 FOR UPDATE;
+        IF v_pago_venta <> v_venta
+           OR NOT (v_pago_metodo <=> P_ID_METODO_PAGO)
+           OR NOT (v_pago_monto <=> P_MONTO)
+           OR NOT (v_pago_empleado <=> P_ID_EMPLEADO)
+           OR NOT (v_pago_turno <=> P_ID_TURNO) THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'ERROR: LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO.';
+        END IF;
+        IF v_pago_estado = 'ANULADO' THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: ESE PAGO YA FUE ANULADO.';
         END IF;
     END IF;
 
@@ -1574,6 +1607,10 @@ sus aplicaciones quedan como historia y dejan de contar. Las cuotas vuelven al
 estado que corresponde (PAGADA -> PARCIAL/PENDIENTE, con su interes condonado
 restaurado). Un contrato LIQUIDADO vuelve a ACTIVO y la venta a EN_PROCESO, y
 se retira el bono PENDIENTE de la venta.
+(T4f) Solo reabre si queda deuda (saldo > 0 o alguna cuota sin PAGADA): un reverso
+tardio de mora o interes de cuotas ya pagadas no recrea esa deuda (L22). Con sesion
+iniciada, el empleado que reversa es el de la sesion. Si el bono ya fue PAGADO no se
+toca y el mensaje lo avisa (AVISO); una nueva liquidacion no crea un segundo bono.
 */
 DROP PROCEDURE IF EXISTS 45_SP_REVERSAR_ABONO //
 CREATE PROCEDURE 45_SP_REVERSAR_ABONO(
@@ -1594,6 +1631,10 @@ proc_label: BEGIN
     DECLARE v_turno_estado VARCHAR(10);
     DECLARE v_monto DECIMAL(10, 2);
     DECLARE v_saldo DECIMAL(12, 2) DEFAULT 0;
+    DECLARE v_sesion_usr INT DEFAULT NULL;
+    DECLARE v_sesion_emp INT DEFAULT NULL;
+    DECLARE v_reabre TINYINT DEFAULT 0;
+    DECLARE v_bono_pagado INT DEFAULT 0;
     DECLARE v_lock_cuota INT;
     DECLARE v_fin_cursor INT DEFAULT 0;
     DECLARE cur_lock CURSOR FOR SELECT C.ID_CUOTA FROM CUOTAS C WHERE C.ID_FINANCIAMIENTO = v_fin ORDER BY C.NUMERO FOR UPDATE;
@@ -1613,6 +1654,16 @@ proc_label: BEGIN
     -- 1. Motivo obligatorio (antes de bloquear nada)
     IF P_MOTIVO IS NULL OR TRIM(P_MOTIVO) = '' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL REVERSO NECESITA UN MOTIVO.';
+    END IF;
+
+    -- 1b. (T4f) Con sesion iniciada, el empleado que reversa es el de la sesion
+    --     (FN_USUARIO_SESION, modulo 66). Sin sesion (llamada directa) no cambia.
+    SET v_sesion_usr = FN_USUARIO_SESION();
+    IF v_sesion_usr IS NOT NULL THEN
+        SELECT ID_EMPLEADO INTO v_sesion_emp FROM USUARIOS WHERE ID_USUARIO = v_sesion_usr;
+        IF NOT (v_sesion_emp <=> P_ID_EMPLEADO) THEN
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL EMPLEADO NO COINCIDE CON LA SESION.';
+        END IF;
     END IF;
 
     -- 2. Bloqueos en el mismo orden que el abono: contrato -> venta -> cuotas
@@ -1680,30 +1731,38 @@ proc_label: BEGIN
 
     CALL 45_SP_RECALCULAR_CUOTAS(v_fin);
 
-    -- Reabrir contrato y venta solo si el reverso dejo cuotas sin pagar.
-    IF EXISTS (SELECT 1 FROM CUOTAS WHERE ID_FINANCIAMIENTO = v_fin AND ESTADO <> 'PAGADA') THEN
-    IF v_fin_estado = 'LIQUIDADO' THEN
-        UPDATE FINANCIAMIENTOS SET ESTADO = 'ACTIVO' WHERE ID_FINANCIAMIENTO = v_fin;
-    END IF;
-    IF v_venta_estado = 'REALIZADA' THEN
-        SELECT ID_EMPLEADO INTO v_emp_venta FROM VENTAS WHERE ID_VENTA = v_venta;
-        UPDATE VENTAS SET ESTADO = 'EN_PROCESO' WHERE ID_VENTA = v_venta;
-        DELETE FROM BONOS_EMPLEADOS
-         WHERE ID_EMPLEADO = v_emp_venta
-           AND DESCRIPCION = CONCAT('Comisión por venta #', v_venta)
-           AND ESTADO = 'PENDIENTE';
-    END IF;
-    END IF;
-
+    -- Saldo despues del reverso: lo que aun se debe (mora e interes incluidos).
     SELECT IFNULL(SUM(PENDIENTE_TOTAL), 0) INTO v_saldo
       FROM VW_CUOTA_SALDO WHERE ID_FINANCIAMIENTO = v_fin;
+
+    -- (T4f, L22) Reabrir solo si queda deuda: saldo > 0 o alguna cuota sin PAGADA.
+    -- Mora o interes de cuotas que siguen PAGADA no reabren nada (un reverso tardio no
+    -- recrea esa deuda).
+    IF v_saldo > 0 OR EXISTS (SELECT 1 FROM CUOTAS WHERE ID_FINANCIAMIENTO = v_fin AND ESTADO <> 'PAGADA') THEN
+        SET v_reabre = 1;
+        IF v_fin_estado = 'LIQUIDADO' THEN
+            UPDATE FINANCIAMIENTOS SET ESTADO = 'ACTIVO' WHERE ID_FINANCIAMIENTO = v_fin;
+        END IF;
+        IF v_venta_estado = 'REALIZADA' THEN
+            SELECT ID_EMPLEADO INTO v_emp_venta FROM VENTAS WHERE ID_VENTA = v_venta;
+            -- (T4f) Un bono ya PAGADO no se toca: se avisa en el mensaje.
+            SELECT COUNT(*) INTO v_bono_pagado FROM BONOS_EMPLEADOS
+             WHERE DESCRIPCION = CONCAT('Comisión por venta #', v_venta) AND ESTADO = 'PAGADO';
+            UPDATE VENTAS SET ESTADO = 'EN_PROCESO' WHERE ID_VENTA = v_venta;
+            DELETE FROM BONOS_EMPLEADOS
+             WHERE ID_EMPLEADO = v_emp_venta
+               AND DESCRIPCION = CONCAT('Comisión por venta #', v_venta)
+               AND ESTADO = 'PENDIENTE';
+        END IF;
+    END IF;
 
     IF v_propia = 1 THEN
         COMMIT;
     END IF;
 
     SELECT CONCAT('EXITO: ABONO #', P_ID_PAGO, ' ANULADO (', v_monto,
-                  '). SALDO ACTUAL DEL CONTRATO: ', v_saldo) AS MENSAJE,
+                  '). SALDO ACTUAL DEL CONTRATO: ', v_saldo,
+                  IF(v_reabre = 1 AND v_bono_pagado > 0, ' AVISO: EL BONO DE LA VENTA YA FUE PAGADO.', '')) AS MENSAJE,
            P_ID_PAGO AS ID_PAGO,
            v_fin AS ID_FINANCIAMIENTO,
            v_monto AS MONTO_ANULADO,

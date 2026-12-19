@@ -62,7 +62,6 @@ bruto de `VISTA_VENTA_CON_IVA` (43) y de `SP_REPORTE_PERIODO`.
 | `FECHA_ANULACION` | `DATETIME` | NULL | (T4a) Cuándo se anuló. |
 | `ID_EMPLEADO_ANULA` | `INT` | NULL, FK → `EMPLEADOS` | (T4a) Quién anuló. |
 | `MOTIVO_ANULACION` | `VARCHAR(255)` | NULL | (T4a) Motivo (obligatorio en el reverso de un abono). |
-
 | `SALDO_RESTANTE` | `DECIMAL(12,2)` | NULL | (T4a, recibo) Saldo del contrato **al momento del cobro** (solo abonos). Un replay devuelve esta foto. |
 | `CONTRATO_ESTADO_COBRO` | `VARCHAR(20)` | NULL | (T4a, recibo) Estado del contrato al cobrar (solo abonos). |
 
@@ -125,26 +124,29 @@ pago. Una clave nueva inserta con `MONTO_RECIBIDO = IFNULL(param, MONTO)` y devu
 cobro.
 
 1. empleado inexistente → `ERROR: EL EMPLEADO NO EXISTE.`
+   (T4f) Con sesión iniciada (`FN_USUARIO_SESION`), el empleado debe ser el de la sesión → `ERROR: EL EMPLEADO NO COINCIDE CON LA SESION.`
 2. pago inexistente → `ERROR: EL PAGO NO EXISTE.`
    (T4a) pago ya `ANULADO` → `ERROR: EL PAGO YA ESTA ANULADO.`; venta fiada (contrato `ACTIVO`/`LIQUIDADO`) → `ERROR: LA VENTA ES FIADA; EL PAGO SE REVIERTE CON EL REVERSO DE ABONO.`
 3. venta `CANCELADA`/`DEVUELTA` (o inexistente) →
    `ERROR: LA VENTA NO ADMITE CAMBIOS DE PAGO (ESTA CANCELADA O DEVUELTA).`
-4. **Borra** el pago y recalcula lo cobrado.
-5. Si estaba `REALIZADA` y dejó de estarlo: la vuelve a `EN_PROCESO` y borra el
-   bono `PENDIENTE` de esa venta
-   (`DESCRIPCION = 'Comisión por venta #<id>'`).
+4. **Marca `ANULADO`** el pago (quién y cuándo; nunca se borra) y recalcula lo cobrado
+   (solo `ACTIVO`).
+5. Si estaba `REALIZADA` y dejó de estarlo: la vuelve a `EN_PROCESO` y quita el
+   bono `PENDIENTE` de esa venta (`DESCRIPCION = 'Comisión por venta #<id>'`). Lo hace
+   `TR_RECALCULAR_ESTADO_PAGO_UPDATE` (T4f), igual que un `UPDATE` directo a `ANULADO`.
 6. Devuelve `EXITO: PAGO #<id> ANULADO (<monto>). COBRADO DE LA VENTA #<id>: <pagado>`
-   (+ ` - SE RETIRO EL BONO DEL 1%` si lo quitó).
+   (+ ` - SE RETIRO EL BONO DEL 1%` si lo quitó; + ` AVISO: EL BONO DE LA VENTA YA FUE PAGADO.`
+   si la venta se reabrió y su bono ya estaba `PAGADO`: ese bono no se toca).
 
 > **Transacción propia:** abre una solo si `@@in_transaction = 0`; anidada no la
 > cierra y deja decidir al de arriba. El `EXIT HANDLER` hace `ROLLBACK` solo en
 > el caso propio, con `RESIGNAL`.
 >
-> **Bono ya aprobado no se toca:** solo borra el `PENDIENTE`; si nómina ya lo
-> pagó, se deja y lo resuelve nómina.
+> **Bono ya pagado no se toca:** solo quita el `PENDIENTE`; si nómina ya lo
+> pagó, se deja, se avisa en el mensaje y lo resuelve nómina.
 >
-> **Borrado físico**, no anulación lógica: el rastro queda en
-> `HISTORIAL_ESTADOS_VENTA`, no del pago.
+> **Anulación lógica, no borrado:** el pago queda `ANULADO` con quién y cuándo;
+> el rastro del cambio de estado de la venta queda en `HISTORIAL_ESTADOS_VENTA`.
 >
 > Con la venta reabierta y sin pagos, ya califica para `SP_CANCELAR_VENTA`
 > (ese era el bloqueo del paso 3 de allá).
@@ -203,9 +205,10 @@ venta `CANCELADA`/`DEVUELTA` y no permite que la suma con el cambio aplicado
 
 ### `TR_RECALCULAR_ESTADO_PAGO_UPDATE` (`AFTER UPDATE`)
 
-Solo si cambió `MONTO`. Cierra con bono cuando la venta queda cubierta y reabre
-(borrando el bono pendiente) cuando deja de estarlo, para que un `UPDATE` directo
-no deje la venta mintiendo.
+Si cambió `MONTO` **o `ESTADO`** (T4f). Cierra con bono cuando la venta queda cubierta y
+reabre (quitando el bono pendiente) cuando deja de estarlo, para que un `UPDATE` directo
+(incluido un `UPDATE` a `ANULADO`) no deje la venta mintiendo. Un bono ya existente de la
+venta (pendiente o pagado) impide crear otro al volver a cubrirla.
 
 ## Vistas
 
@@ -239,8 +242,8 @@ viejo. Rango invertido → `ERROR: LA FECHA INICIAL NO PUEDE SER MAYOR A LA FINA
 
 - `P_FECHA` nula → `ERROR: INGRESE LA FECHA DEL CIERRE.`
 
-> **No cuadra una caja física:** `COBRADO` suma **todos** los pagos de la
-> ventana de tiempo, sin filtrar por turno ni por caja. El turno real vive en
+> **No cuadra una caja física:** `COBRADO` suma los pagos `ACTIVO` de la
+> ventana de tiempo (un abono `ACTIVO` entra; un pago `ANULADO`, no), sin filtrar por turno ni por caja. El turno real vive en
 > `TURNO_CAJA` (41), que tiene su propio cuadre.
 >
 > `MONTO_REALIZADO` y `COBRADO` pueden no coincidir aunque todo cuadre: una
@@ -263,13 +266,14 @@ ITBIS devuelto) y `BRUTO`.
 - **Se cobra el BRUTO** (base + ITBIS − ITBIS devuelto).
 - **`REALIZADA` es automática** al cubrir el bruto, y se revierte sola si deja de
   estarlo.
-- **El bono del 1 % nace con la venta cerrada**, sobre el subtotal, y se borra si
-  la venta se reabre y el bono sigue `PENDIENTE`.
+- **El bono del 1 % nace con la venta cerrada**, sobre el subtotal, y se quita si
+  la venta se reabre y el bono sigue `PENDIENTE`. Si ya está `PAGADO` no se toca, y
+  volver a cubrir la venta no crea un segundo bono (T4f).
 - **`MONTO` es lo aplicado; `MONTO_RECIBIDO` lo entregado**; el vuelto sale de la
   diferencia.
 - **Solo una venta `EN_PROCESO` recibe pagos.**
-- **Un pago se anula borrándolo**, y solo pasa por `SP_ANULAR_PAGO` o un `DELETE`
-  con la venta viva.
+- **Un pago se anula, no se borra**: `ESTADO = ANULADO` por `SP_ANULAR_PAGO` (o un
+  `UPDATE` directo, que el trigger reconcilia). El `DELETE` solo con la venta viva.
 - **Sin `USE` hardcodeado:** la base la define el `--database` del import.
 
 ## TURNO_CAJA (ex módulo 41)
