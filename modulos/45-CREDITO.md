@@ -174,7 +174,11 @@ Pagar exactamente ese total liquida el contrato. Devuelve `MORA_PENDIENTE`, `INT
 Permiso `CREDITO_REVERSAR`. Motivo obligatorio. Solo si sigue `ABIERTO` el turno en que se cobró.
 No borra nada: el pago queda `ANULADO` (quién, cuándo, motivo); sus aplicaciones quedan como historia
 y dejan de contar; las cuotas vuelven a `PARCIAL`/`PENDIENTE` con su interés condonado restaurado;
-un contrato `LIQUIDADO` vuelve a `ACTIVO`, la venta a `EN_PROCESO` y se retira el bono `PENDIENTE`.
+un contrato `LIQUIDADO` vuelve a `ACTIVO`, la venta a `EN_PROCESO` y se retira el bono `PENDIENTE`,
+**solo si el reverso dejó alguna cuota sin `PAGADA`** (R3-001). Si todas las cuotas siguen `PAGADA`
+(el abono reversado solo cubría mora o interés de cuotas que otros abonos cerraron), el contrato y la
+venta quedan como están y el bono no se toca: no hay nada que cobrar, y reabrir dejaría un contrato
+`ACTIVO` sin saldo que nunca volvería a liquidar.
 
 Reglas de la venta fiada: `24_SP_REGISTRAR_PAGO` rechaza el contado (`ERROR: LA VENTA ES FIADA; LOS COBROS SE
 REGISTRAN COMO ABONO A LA CUOTA.`). Con contrato vivo el tope de `TR_VALIDAR_MONTO_PAGO` no aplica (lo pone

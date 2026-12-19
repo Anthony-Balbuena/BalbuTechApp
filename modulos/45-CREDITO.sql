@@ -1680,6 +1680,8 @@ proc_label: BEGIN
 
     CALL 45_SP_RECALCULAR_CUOTAS(v_fin);
 
+    -- Reabrir contrato y venta solo si el reverso dejo cuotas sin pagar.
+    IF EXISTS (SELECT 1 FROM CUOTAS WHERE ID_FINANCIAMIENTO = v_fin AND ESTADO <> 'PAGADA') THEN
     IF v_fin_estado = 'LIQUIDADO' THEN
         UPDATE FINANCIAMIENTOS SET ESTADO = 'ACTIVO' WHERE ID_FINANCIAMIENTO = v_fin;
     END IF;
@@ -1690,6 +1692,7 @@ proc_label: BEGIN
          WHERE ID_EMPLEADO = v_emp_venta
            AND DESCRIPCION = CONCAT('Comisión por venta #', v_venta)
            AND ESTADO = 'PENDIENTE';
+    END IF;
     END IF;
 
     SELECT IFNULL(SUM(PENDIENTE_TOTAL), 0) INTO v_saldo

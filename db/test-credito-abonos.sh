@@ -309,6 +309,34 @@ SQL
     chk "(SELECT COUNT(*) FROM PAGOS WHERE ID_VENTA = @v7) = @nLq + 1 AND (SELECT COUNT(*) FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kLq) = 1" "R3-002 el replay no inserta pago ni aplicaciones (un solo pago por clave)"
     chk "(SELECT CONCAT(SALDO_RESTANTE, '|', CONTRATO_ESTADO_COBRO) FROM PAGOS WHERE ID_PAGO = @pLq) = '0.00|LIQUIDADO'" "S22 la foto del cobro queda guardada: saldo 0.00 y contrato LIQUIDADO"
 
+    # ---------- R3-001 (revision): reverso de un abono que solo cubrio mora e interes ----------
+    # Un abono temprano cubre mora + interes de la cuota 1 (vencida y pasada la gracia), un abono
+    # posterior paga el resto y liquida el contrato. Al reversar el temprano, todas las cuotas
+    # siguen PAGADA: el contrato debe quedar LIQUIDADO y la venta REALIZADA, con su bono.
+    printf "CALL SP_INSERTAR_CLIENTES('ZZ CAB CLIENTE 8', '8097780029', 'zzcab-cli8@test.local', NULL, '00288800009')//\nSET @c8 = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00288800009')//\n"
+    printf "%s\n" "$(contrato 8)"
+    chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v8) = 1" "R3-001 contrato 8 creado (base del reverso)"
+    printf "UPDATE FINANCIAMIENTOS SET FECHA_INICIO = CURDATE() - INTERVAL 40 DAY WHERE ID_FINANCIAMIENTO = @f8//\n"
+    printf "UPDATE CUOTAS SET VENCIMIENTO = CURDATE() - INTERVAL 10 DAY WHERE ID_FINANCIAMIENTO = @f8 AND NUMERO = 1//\n"
+    printf "SET @kE8 = UUID()//\nSET @kL8 = UUID()//\n"
+    try "CALL 45_SP_REGISTRAR_ABONO(@f8, @met, 447.06, @emp_v, @t1, @kE8)"
+    ok "R3-001 abono temprano: mora 207.06 + interes 240.00 de la cuota 1"
+    printf "SET @pE8 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kE8)//\n"
+    chk "(SELECT CONCAT(MORA_APLICADA, '|', INTERES_APLICADO, '|', CAPITAL_APLICADO) FROM APLICACIONES_PAGO A JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA WHERE A.ID_PAGO = @pE8 AND C.NUMERO = 1) = '207.06|240.00|0.00'" "R3-001 el abono temprano solo cubrio mora e interes (capital 0)"
+    printf "SET @qL8 = (SELECT SUM(PENDIENTE_TOTAL) FROM VW_CUOTA_SALDO WHERE ID_FINANCIAMIENTO = @f8)//\n"
+    try "CALL 45_SP_REGISTRAR_ABONO(@f8, @met, @qL8, @emp_v, @t1, @kL8)"
+    ok "R3-001 abono posterior: paga el resto (todo el capital) y liquida el contrato"
+    chk "(SELECT CONCAT(F.ESTADO, '|', V.ESTADO, '|', (SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @v8) AND ESTADO = 'PENDIENTE')) FROM FINANCIAMIENTOS F JOIN VENTAS V ON V.ID_VENTA = F.ID_VENTA WHERE F.ID_FINANCIAMIENTO = @f8) = 'LIQUIDADO|REALIZADA|1'" "R3-001 antes del reverso: LIQUIDADO, REALIZADA y un bono PENDIENTE"
+    try "CALL 45_SP_REVERSAR_ABONO(@pE8, 'REVERSO R3-001', @emp_g)"
+    ok "R3-001 reverso del abono temprano por el gerente"
+    chk "(SELECT CONCAT(ESTADO, '|', ID_EMPLEADO_ANULA, '|', MOTIVO_ANULACION) FROM PAGOS WHERE ID_PAGO = @pE8) = CONCAT('ANULADO|', @emp_g, '|REVERSO R3-001')" "R3-001 el abono temprano queda ANULADO con su rastro"
+    chk "(SELECT COUNT(*) FROM APLICACIONES_PAGO WHERE ID_PAGO = @pE8) = 1" "R3-001 la aplicacion del abono anulado queda como historia"
+    chk "(SELECT COUNT(*) FROM CUOTAS WHERE ID_FINANCIAMIENTO = @f8 AND ESTADO <> 'PAGADA') = 0" "R3-001 todas las cuotas siguen PAGADA tras el reverso"
+    chk "(SELECT ESTADO FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f8) = 'LIQUIDADO'" "R3-001 el contrato sigue LIQUIDADO (no hay nada que cobrar)"
+    chk "(SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v8) = 'REALIZADA'" "R3-001 la venta sigue REALIZADA"
+    chk "(SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @v8) AND ESTADO = 'PENDIENTE') = 1" "R3-001 el bono del 1 % no se retira"
+    chk "(SELECT SUM(PENDIENTE_TOTAL) FROM VW_CUOTA_SALDO WHERE ID_FINANCIAMIENTO = @f8) = 0" "R3-001 no queda saldo: un abono nuevo seria exceso"
+
     # ---------- Regresion: contado (S10, S12, SP_ANULAR_PAGO) ----------
     printf "SET @kC1 = UUID()//\nSET @kC2 = UUID()//\n"
     try "CALL 24_SP_REGISTRAR_PAGO(@v0, @met, 10000.00, @emp_v, 10000.00, @kC1)"
