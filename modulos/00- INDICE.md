@@ -161,7 +161,7 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 | [METODOS_PAGO](<4-METODOS_PAGO.md>) | 1T · 5SP | Efectivo, tarjeta, transferencia… | ✅ |
 | [PROVEEDORES](<5- PROVEEDORES.md>) | 1T · 4SP | Proveedores. | ✅ |
 | [CLIENTES](<7- CLIENTES.md>) | 1T · 4SP · 2TR | Clientes. | ✅ |
-| [PRODUCTOS](<9- PRODUCTOS.md>) | 2T · 17SP · 2TR · 1V | Productos, precio de venta y de compra, más el historial de estados (absorbe el 18). | ✅ |
+| [PRODUCTOS](<9-PRODUCTOS.md>) | 2T · 17SP · 2TR · 1V | Productos, precio de venta y de compra, más el historial de estados (absorbe el 18). | ✅ |
 
 ### Inventario y stock
 
@@ -191,7 +191,7 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 
 | Módulo | Objetos | Qué guarda | App |
 |---|---|---|---|
-| [EMPLEADOS](<8- EMPLEADOS.md>) | 2T · 14SP · 3TR | Empleados, cargo, salario y estado, el `UNIQUE` de cédula (absorbe el 59), los contratos (absorbe el 42) y la nómina: recibo con los bonos del mes y su pago. | ◐ |
+| [EMPLEADOS](<8-EMPLEADOS.md>) | 2T · 14SP · 3TR | Empleados, cargo, salario y estado, el `UNIQUE` de cédula (absorbe el 59), los contratos (absorbe el 42) y la nómina: recibo con los bonos del mes y su pago. | ◐ |
 | [USUARIOS](<10- USUARIOS.md>) | 1T · 8SP · 1TR | Cuentas de acceso, atadas a un empleado y un rol. | ✅ |
 | [ASISTENCIA_EMPLEADOS](<11-ASISTENCIA_EMPLEADOS.md>) | 1T · 6SP · 1TR | Entrada y salida por día. | ✅ |
 | [VACACIONES_EMPLEADOS](<12- VACACIONES_EMPLEADOS.md>) | 1T · 8SP · 2TR | Solicitudes y cupo de vacaciones. | ✅ |

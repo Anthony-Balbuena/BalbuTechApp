@@ -9,7 +9,7 @@ devoluciones lo referencian.
 **Es referenciado por:** `INVENTARIO` (17), `DETALLE_COMPRA` (19),
 `DETALLES_VENTA` (21), `PRODUCTO_PROVEEDOR` (32), entre otros.
 
-Fuente: `modulos/9- PRODUCTOS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/9-PRODUCTOS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 
@@ -324,7 +324,7 @@ qué estado a cuál y por qué. Ningún cambio de estado queda sin rastro.
 > estado (`productos.cpp`), así que la fila queda con el empleado real. Sin
 > sesión, el empleado queda `NULL`, no `1`.
 
-Fuente: `modulos/9- PRODUCTOS.sql`, sección del ex módulo `18` · Base:
+Fuente: `modulos/9-PRODUCTOS.sql`, sección del ex módulo `18` · Base:
 `BALBU_TECH` · Revisado: 20/10/2026 · Fusionado: 14/11/2026.
 
 ### Tablas

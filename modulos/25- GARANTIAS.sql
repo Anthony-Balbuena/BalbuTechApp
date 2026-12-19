@@ -780,7 +780,7 @@ columnas y FKs de esta seccion viven dentro del CREATE TABLE de cada tabla (ver
 -- declarada en su CREATE TABLE, que es el unico lugar donde hay que mirar.
 --
 --   PRODUCTOS.DIAS_GARANTIA + CK_PRODUCTO_DIAS_GARANTIA
---       -> modulos/9- PRODUCTOS.sql, CREATE TABLE PRODUCTOS.
+--       -> modulos/9-PRODUCTOS.sql, CREATE TABLE PRODUCTOS.
 --   GARANTIAS.ID_EMPLEADO + FECHA_REGISTRO + FK_GARANTIA_EMPLEADO
 --       -> CREATE TABLE GARANTIAS, arriba en este archivo.
 --   RECLAMOS_GARANTIAS.ID_EMPLEADO + ID_EMPLEADO_CIERRE + FECHA_CIERRE

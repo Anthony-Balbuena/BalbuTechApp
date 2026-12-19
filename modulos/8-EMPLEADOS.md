@@ -13,7 +13,7 @@ sección, al final) cuelgan de este ID.
 > `TR_VINCULAR_CONTRATO` es `AFTER INSERT ON EMPLEADOS` y es el único de ese
 > tipo, así que no hay orden que cuidar.
 
-Fuente: `modulos/8- EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 18/11/2026.
+Fuente: `modulos/8-EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 18/11/2026.
 
 ## Tablas
 
@@ -320,7 +320,7 @@ La **cédula** es la llave real del contrato: existe desde la oferta y no cambia
 **Es usado por:** `contrato.cpp` (borrador, subida, finalización y consulta por
 cédula).
 
-Fuente: `modulos/8- EMPLEADOS.sql`, sección del ex módulo `42` · Base:
+Fuente: `modulos/8-EMPLEADOS.sql`, sección del ex módulo `42` · Base:
 `BALBU_TECH` · Revisado: 19/10/2026 · Fusionado: 14/11/2026.
 
 ### Tablas
