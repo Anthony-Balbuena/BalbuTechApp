@@ -268,6 +268,8 @@ SQL
     try "CALL 45_SP_REVERSAR_ABONO(@pL, '   ', @emp_g)"
     err "ERROR: EL REVERSO NECESITA UN MOTIVO." "S13 el reverso exige motivo (en blanco)"
     chk "$(snap @v5 @f5) = @sl" "S13 los rechazos del reverso no cambian nada"
+    chk "(SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @v5) AND ESTADO = 'PENDIENTE') = 1 AND (SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @v5) AND ESTADO = 'PAGADO') = 0" "T4c antes del reverso existe un bono PENDIENTE y ninguno PAGADO"
+    printf "SELECT '##MSGPEND'//\n"
     try "CALL 45_SP_REVERSAR_ABONO(@pL, 'ERROR DE COBRO', @emp_g)"
     ok "S13 reverso autorizado por el gerente con turno abierto"
     chk "(SELECT CONCAT(ESTADO, '|', ID_EMPLEADO_ANULA, '|', MOTIVO_ANULACION, '|', (FECHA_ANULACION IS NOT NULL)) FROM PAGOS WHERE ID_PAGO = @pL) = CONCAT('ANULADO|', @emp_g, '|ERROR DE COBRO|1')" "S13 el pago queda ANULADO con quien, cuando y motivo"
@@ -276,7 +278,7 @@ SQL
     chk "(SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v5) = 'EN_PROCESO'" "S13 la venta vuelve a EN_PROCESO"
     chk "CONCAT((SELECT ESTADO FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f5), '|', (SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v5)) = 'ACTIVO|EN_PROCESO'" "T4f-9e reverso de un abono con capital en contrato LIQUIDADO: ACTIVO y EN_PROCESO"
     chk "(SELECT COUNT(*) FROM CUOTAS WHERE ID_FINANCIAMIENTO = @f5 AND ESTADO = 'PENDIENTE' AND INTERES_CONDONADO = 0) = 6" "S13 las cuotas vuelven a PENDIENTE sin interes condonado"
-    chk "(SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE ID_EMPLEADO = @emp_v AND DESCRIPCION = CONCAT('Comisión por venta #', @v5) AND ESTADO = 'PENDIENTE') = 0" "S13 se retira el bono PENDIENTE de la venta reabierta"
+    chk "(SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE ID_EMPLEADO = @emp_v AND DESCRIPCION = CONCAT('Comisión por venta #', @v5)) = 0" "S13 se retira el bono PENDIENTE de la venta reabierta sin dejar otro bono"
     try "CALL 45_SP_REVERSAR_ABONO(@pL, 'OTRA VEZ', @emp_g)"
     err "ERROR: EL ABONO YA ESTA ANULADO." "S13 no se reversa dos veces"
 
@@ -437,7 +439,9 @@ SQL
 
     # 10 (fiado): reverso de la liquidacion con el bono ya pagado; re-liquidar no crea otro bono.
     printf "SET @bF7 = (SELECT ID_BONO FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @v7) AND ESTADO = 'PENDIENTE')//\nCALL SP_PAGAR_BONO(@bF7)//\n"
+    chk "(SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE ID_BONO = @bF7 AND ESTADO = 'PAGADO') = 1" "T4c antes del reverso el bono esta PAGADO"
     printf "SELECT '##MSGF7'//\nCALL 45_SP_REVERSAR_ABONO(@pLq, 'REVERSO T4F-10', @emp_g)//\n"
+    chk "(SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE ID_BONO = @bF7 AND ESTADO = 'PAGADO') = 1" "T4c el bono PAGADO permanece tras el reverso"
     chk "CONCAT((SELECT ESTADO FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f7), '|', (SELECT ESTADO FROM VENTAS WHERE ID_VENTA = @v7)) = 'ACTIVO|EN_PROCESO'" "T4f-10 el reverso de la liquidacion deja el contrato ACTIVO y la venta EN_PROCESO"
     printf "SET @sF7 = (SELECT SUM(PENDIENTE_TOTAL) FROM VW_CUOTA_SALDO WHERE ID_FINANCIAMIENTO = @f7)//\n"
     try "CALL 45_SP_REGISTRAR_ABONO(@f7, @met, @sF7, @emp_v, @t1, UUID())"
@@ -514,6 +518,12 @@ fi
 
 msg_b1=$(fila MSGB1)
 msg_f7=$(fila MSGF7)
+msg_pend=$(fila MSGPEND)
+case "$msg_pend" in
+    *'AVISO: EL BONO DE LA VENTA YA FUE PAGADO.'*) echo 'FALLO: T4c reverso de bono PENDIENTE advierte incorrectamente que fue pagado' >&2; fallos=$((fallos + 1)) ;;
+    *'EXITO'*) echo 'OK: T4c reverso de bono PENDIENTE no advierte bono pagado' ;;
+    *) echo "FALLO: T4c falta mensaje exitoso del reverso de bono PENDIENTE (obtenido: $msg_pend)" >&2; fallos=$((fallos + 1)) ;;
+esac
 case "$msg_b1" in
     *'AVISO: EL BONO DE LA VENTA YA FUE PAGADO.'*) echo 'OK: T4f-10 anular el cobro de contado avisa que el bono ya fue pagado' ;;
     *) echo "FALLO: T4f-10 mensaje de anular el cobro de contado sin aviso del bono pagado (obtenido: $msg_b1)" >&2; fallos=$((fallos + 1)) ;;

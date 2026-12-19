@@ -43,7 +43,7 @@ string mensajeDeBase(const string &what)
     return pos == string::npos ? what : what.substr(pos);
 }
 
-// Corte de conexion (no un rechazo de la base): se reintenta con la MISMA clave.
+// Corte de conexion (no un rechazo de la base): el resultado puede ser incierto.
 bool errorDeConexion(const sql::SQLException &e)
 {
     const string estado = e.getSQLState();
@@ -117,11 +117,19 @@ bool elegirCliente(int &idCliente, string &nombre)
         return false;
     }
     const bool porCedula = digitos.size() == 11;
+    int id = 0;
+    if (!porCedula) {
+        try { id = stoi(digitos); }
+        catch (const out_of_range &) {
+            cout << ROJO << "Escriba 11 digitos de cedula o el ID del cliente." << RESET << endl;
+            return false;
+        }
+    }
     unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
         porCedula ? "SELECT ID_CLIENTE, NOMBRE FROM CLIENTES WHERE CEDULA = ?"
                   : "SELECT ID_CLIENTE, NOMBRE FROM CLIENTES WHERE ID_CLIENTE = ?"));
     if (porCedula) p->setString(1, digitos);
-    else p->setInt(1, stoi(digitos));
+    else p->setInt(1, id);
     unique_ptr<sql::ResultSet> r(p->executeQuery());
     const bool hay = r->next();
     if (hay) {
@@ -397,15 +405,20 @@ bool mostrarYGuardarRecibo(int idPago)
 }
 
 // ---------------------------------------------------------------------------
-// Abono (45_SP_REGISTRAR_ABONO). La clave se genera una vez por confirmacion y
-// se reusa en los reintentos por corte de conexion: la base la trata como replay.
+// Abono (45_SP_REGISTRAR_ABONO). Una clave por confirmacion; ante una respuesta
+// incierta se conserva para conciliacion, sin repetir sobre una conexion rota.
 // ---------------------------------------------------------------------------
 
 bool registrarAbono(int idFinanciamiento, int idMetodo, Centavos monto, int idEmpleado, int idTurno,
                     const string &clave, int &idPago, string &mensaje)
 {
-    for (int intento = 1; intento <= MAX_INTENTOS; ++intento) {
-        try {
+    const string conciliacion = "Resultado desconocido: NO cobre de nuevo. Anote la clave " + clave +
+        ". Contacte al administrador para conciliar en la base: buscar PAGOS por "
+        "CLAVE_IDEMPOTENCIA con esa clave y obtener ID_PAGO y ESTADO. "
+        "Si existe, use Reimprimir recibo con ID_PAGO. Si no aparece, "
+        "no asuma que fallo: espere a que termine la transaccion y confirme "
+        "el resultado antes de cualquier nuevo cobro.";
+    try {
             unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
                 "CALL 45_SP_REGISTRAR_ABONO(?, ?, ?, ?, ?, ?)"));
             p->setInt(1, idFinanciamiento);
@@ -423,24 +436,18 @@ bool registrarAbono(int idFinanciamiento, int idMetodo, Centavos monto, int idEm
             r.reset();
             drenarResultados(p.get());
             if (!hay || idPago <= 0) {
-                mensaje = "La base no devolvio el abono.";
+                mensaje = conciliacion;
                 return false;
             }
             return true;
-        } catch (const sql::SQLException &e) {
-            if (!errorDeConexion(e)) {
-                mensaje = mensajeDeBase(e.what());
-                return false;
-            }
-            cout << AMARILLO << "Se corto la conexion (intento " << intento << " de " << MAX_INTENTOS
-                 << "); se reintenta con la misma clave." << RESET << endl;
-            mensaje = "Se corto la conexion con la base.";
+    } catch (const sql::SQLException &e) {
+        if (!errorDeConexion(e)) {
+            mensaje = mensajeDeBase(e.what());
+            return false;
         }
+        mensaje = conciliacion;
+        return false;
     }
-    // No se sabe si el cobro entro: la clave no cambia y no se cobra de nuevo a ciegas.
-    mensaje = "No se confirmo el abono: sin respuesta de la base. Antes de cobrar otra vez, "
-              "revise con Reimprimir recibo.";
-    return false;
 }
 
 } // namespace

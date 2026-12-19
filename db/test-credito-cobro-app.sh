@@ -55,10 +55,18 @@ APP_ABS="$(pwd)/${APP#./}"
 M() { MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --default-character-set=utf8mb4 --database="$DB_NAME" "$@" 2>&1; }
 N() { M -N -B -e "$1"; }
 
-# Solo cuenta los turnos ABIERTOS de la base: la app pediria elegir si hay mas de uno.
-if [ "$(N "SELECT COUNT(*) FROM TURNO_CAJA WHERE ESTADO = 'ABIERTO';")" != "0" ]; then
-    echo "NO correr: ya hay turnos de caja ABIERTOS en $DB_NAME (la app pediria elegir uno)." >&2
+# Reusa un unico turno preexistente sin tocarlo; con varios la app pediria elegir.
+# Sin turnos, el test crea y elimina su propio turno ZZ COBRO CAJA.
+TURNOS_PREVIOS="$(N "SELECT COUNT(*) FROM TURNO_CAJA WHERE ESTADO = 'ABIERTO';")"
+if ! [[ "$TURNOS_PREVIOS" =~ ^[0-9]+$ ]] || [ "$TURNOS_PREVIOS" -gt 1 ]; then
+    echo "NO correr: se requieren cero o un turno abierto en $DB_NAME (obtenido: ${TURNOS_PREVIOS:-?})." >&2
     exit 2
+fi
+TURNO_PREEXISTENTE=""
+SALDO_TURNO_PREVIO=""
+if [ "$TURNOS_PREVIOS" = "1" ]; then
+    TURNO_PREEXISTENTE="$(N "SELECT ID_TURNO FROM TURNO_CAJA WHERE ESTADO = 'ABIERTO';")"
+    SALDO_TURNO_PREVIO="$(N "SELECT CONCAT(COUNT(*), '|', COALESCE(SUM(MONTO),0)) FROM PAGOS WHERE ID_TURNO = $TURNO_PREEXISTENTE;")"
 fi
 
 limpiar_db() {
@@ -120,6 +128,13 @@ limpiar() {
     if [ "$quedan" != "0" ]; then
         echo "AVISO: quedaron fixtures ZZ COBRO en $DB_NAME (limpieza incompleta)." >&2
     fi
+    if [ -n "$TURNO_PREEXISTENTE" ]; then
+        saldo_actual="$(N "SELECT CONCAT(COUNT(*), '|', COALESCE(SUM(MONTO),0)) FROM PAGOS WHERE ID_TURNO = $TURNO_PREEXISTENTE;")"
+        if [ "$saldo_actual" != "$SALDO_TURNO_PREVIO" ]; then
+            echo "FALLO limpieza: el turno preexistente #$TURNO_PREEXISTENTE cambió ($SALDO_TURNO_PREVIO -> $saldo_actual)." >&2
+            fail=1
+        fi
+    fi
     for f in "${RECIBOS_TEST[@]}"; do rm -f "recibos/REC-$f.txt"; done
     rmdir recibos 2>/dev/null || true
     # KEEP_TMP=1 deja la salida de la app para revisarla (diagnostico).
@@ -157,7 +172,6 @@ INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA
 VALUES ('ZZ COBRO PROMO', CURDATE() - INTERVAL 1 DAY, CURDATE() + INTERVAL 30 DAY, 10, @cat);
 INSERT INTO TASAS_CREDITO (ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL)
 VALUES (LAST_INSERT_ID(), 1, 13, 0, NULL, 12);
-CALL SP_ABRIR_TURNO('ZZ COBRO CAJA', @emp, 0.00);
 INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA)
 VALUES ('EN_PROCESO', @emp, @cli, 0.00, 'ZZCOBRO-V1', NOW());
 SET @v = LAST_INSERT_ID();
@@ -177,6 +191,12 @@ SET @v2 = LAST_INSERT_ID();
 CALL SP_AGREGAR_DETALLE_VENTA(@v2, @prod, 1, @emp, 0.00);
 CALL 24_SP_REGISTRAR_PAGO(@v2, @met, 30000.00, @emp, 30000.00, UUID());
 SQL
+if [ "$TURNOS_PREVIOS" = "0" ]; then
+    M -e "SET @emp = (SELECT ID_EMPLEADO FROM USUARIOS WHERE USUARIO = '$BALBU_USER'); CALL SP_ABRIR_TURNO('ZZ COBRO CAJA', @emp, 0.00);" >/dev/null
+    TURNO_COBRO="$(N "SELECT ID_TURNO FROM TURNO_CAJA WHERE CAJA = 'ZZ COBRO CAJA' AND ESTADO = 'ABIERTO';")"
+else
+    TURNO_COBRO="$TURNO_PREEXISTENTE"
+fi
 venta="$(N "SELECT ID_VENTA FROM VENTAS WHERE FACTURA = 'ZZCOBRO-V1';")"
 fin="$(N "SELECT ID_FINANCIAMIENTO FROM FINANCIAMIENTOS WHERE ID_VENTA = ${venta:-0};")"
 met="$(N "SELECT ID_METODO_PAGO FROM METODOS_PAGO WHERE NOMBRE = 'ZZ COBRO EFECTIVO';")"
@@ -266,13 +286,23 @@ out="$TMP/admin.txt"
 abrir_app "$out" "$BALBU_USER" "$BALBU_PASS"
 esperar "$out" "Presione Enter para continuar" && escribir '\n'
 if ir_a_ventas "$out" && elegir_en_ventas "$out" 'Cobrar cuota \(credito\)'; then
-    esperar "$out" "Cedula (11 digitos) o ID del cliente: " && escribir '00577700001\n'
-    esperar "$out" "Monto a cobrar" && escribir '1000.00\n'
-    esperar "$out" "ID metodo para el abono: " && escribir "$met\n"
-    esperar "$out" "Confirmar el abono de RD\$1000.00? (s/n): " && escribir 's\n'
-    esperar "$out" "Recibo guardado" && ok "la app guardo el recibo del abono" \
+    esperar "$out" "Cedula (11 digitos) o ID del cliente: "
+    base="$(desplazamiento "$out")"
+    escribir '9999999999\n'
+    esperar_desde "$out" "$base" "Escriba 11 digitos de cedula o el ID del cliente." >/dev/null && ok "ID fuera de rango se rechaza limpiamente" || fallo "ID fuera de rango" "no mostro validacion"
+    esperar_desde "$out" "$base" "Presione Enter para volver" >/dev/null && escribir '\n'
+else
+    fallo "menu" "no se pudo probar ID fuera de rango"
+fi
+base_a="$(desplazamiento "$out")"
+if elegir_en_ventas "$out" 'Cobrar cuota \(credito\)'; then
+    esperar_desde "$out" "$base_a" "Cedula (11 digitos) o ID del cliente: " >/dev/null && escribir '00577700001\n'
+    esperar_desde "$out" "$base_a" "Monto a cobrar" >/dev/null && escribir '1000.00\n'
+    esperar_desde "$out" "$base_a" "ID metodo para el abono: " >/dev/null && escribir "$met\n"
+    esperar_desde "$out" "$base_a" "Confirmar el abono de RD\$1000.00? (s/n): " >/dev/null && escribir 's\n'
+    esperar_desde "$out" "$base_a" "Recibo guardado" >/dev/null && ok "la app guardo el recibo del abono" \
         || fallo "recibo" "no informo el archivo del recibo"
-    esperar "$out" "Presione Enter para volver" && escribir '\n'
+    esperar_desde "$out" "$base_a" "Presione Enter para volver" >/dev/null && escribir '\n'
 else
     fallo "menu" "no aparece la opcion 'Cobrar cuota (credito)' en Ventas"
 fi
@@ -282,7 +312,7 @@ id_a="$(recibo_guardado "$out")"
 igual "$(N "SELECT CONCAT(ESTADO, '|', MONTO, '|', SALDO_RESTANTE, '|', CONTRATO_ESTADO_COBRO) FROM PAGOS WHERE ID_PAGO = ${id_a:-0};")" \
       "ACTIVO|1000.00|23000.00|ACTIVO" "S12 abono parcial: PAGO ACTIVO, saldo 23,000.00 en la foto"
 igual "$(N "SELECT ID_TURNO FROM PAGOS WHERE ID_PAGO = ${id_a:-0};")" \
-      "$(N "SELECT ID_TURNO FROM TURNO_CAJA WHERE CAJA = 'ZZ COBRO CAJA';")" "S12 el pago queda ligado al turno abierto"
+      "$TURNO_COBRO" "S12 el pago queda ligado al turno abierto"
 igual "$(N "SELECT CAPITAL_APLICADO FROM APLICACIONES_PAGO WHERE ID_PAGO = ${id_a:-0} AND ID_CUOTA IN (SELECT ID_CUOTA FROM CUOTAS WHERE NUMERO = 1);")" \
       "1000.00" "S12 el abono va a la cuota mas antigua (capital)"
 if [ -n "$id_a" ] && [ -f "recibos/REC-$id_a.txt" ]; then
@@ -296,43 +326,52 @@ else
 fi
 
 echo "--- 2. cancelacion total con t: liquida ---"
+base_b="$(desplazamiento "$out")"
 if elegir_en_ventas "$out" 'Cobrar cuota \(credito\)'; then
-    esperar "$out" "Cedula (11 digitos) o ID del cliente: " && escribir '00577700001\n'
-    esperar "$out" "Monto a cobrar" && escribir 't\n'
-    esperar "$out" "ID metodo para el abono: " && escribir "$met\n"
-    esperar "$out" "Confirmar el abono de RD\$23000.00? (s/n): " && escribir 's\n'
-    esperar "$out" "CONTRATO LIQUIDADO" && ok "la app informo el contrato liquidado" \
+    esperar_desde "$out" "$base_b" "Cedula (11 digitos) o ID del cliente: " >/dev/null && escribir '00577700001\n'
+    esperar_desde "$out" "$base_b" "Monto a cobrar" >/dev/null && escribir 't\n'
+    esperar_desde "$out" "$base_b" "ID metodo para el abono: " >/dev/null && escribir "$met\n"
+    esperar_desde "$out" "$base_b" "Confirmar el abono de RD\$23000.00? (s/n): " >/dev/null && escribir 's\n'
+    esperar_desde "$out" "$base_b" "CONTRATO LIQUIDADO" >/dev/null && ok "la app informo el contrato liquidado" \
         || fallo "liquidar" "no informo CONTRATO LIQUIDADO"
-    esperar "$out" "Presione Enter para volver" && escribir '\n'
+    esperar_desde "$out" "$base_b" "Presione Enter para volver" >/dev/null && escribir '\n'
 else
     fallo "menu" "no aparece 'Cobrar cuota (credito)' para la cancelacion"
 fi
-id_b="$(recibo_guardado "$out")"
+id_b="$(tail -c +$((base_b + 1)) "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep -o 'recibos/REC-[0-9]*\.txt' | tail -1 | grep -o '[0-9]*')"
 [[ "$id_b" =~ ^[0-9]+$ ]] && RECIBOS_TEST+=("$id_b")
+if [[ "$id_b" =~ ^[0-9]+$ && "$id_a" =~ ^[0-9]+$ && "$id_b" != "$id_a" ]]; then
+    ok "el segundo cobro tiene recibo distinto"
+else
+    fallo "segundo recibo" "no se obtuvo un ID distinto del primer cobro"
+fi
 igual "$(N "SELECT ESTADO FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = $fin;")" "LIQUIDADO" "S12 cancelacion total: contrato LIQUIDADO"
 igual "$(N "SELECT ESTADO FROM VENTAS WHERE ID_VENTA = $venta;")" "REALIZADA" "S12 cancelacion total: venta REALIZADA"
 igual "$(N "SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', $venta) AND ESTADO = 'PENDIENTE';")" \
       "1" "S12 cancelacion total: un bono PENDIENTE"
 
 echo "--- 3. reimprimir el abono parcial ---"
+base_reimpresion="$(desplazamiento "$out")"
 if elegir_en_ventas "$out" 'Reimprimir recibo'; then
-    esperar "$out" "ID del abono" && escribir "$id_a\n"
-    esperar "$out" "Presione Enter para volver" && escribir '\n'
-    if [ "$(sed 's/\x1b\[[0-9;]*m//g' "$out" | grep -cE 'Monto cobrado: +RD\$1000\.00')" -ge 2 ]; then ok "S22 la reimpresion muestra el abono (2a vez en pantalla)"
+    esperar_desde "$out" "$base_reimpresion" "ID del abono" >/dev/null && escribir "$id_a\n"
+    esperar_desde "$out" "$base_reimpresion" "Presione Enter para volver" >/dev/null && escribir '\n'
+    tramo="$(tail -c +$((base_reimpresion + 1)) "$out" | sed 's/\x1b\[[0-9;]*m//g')"
+    if grep -qE 'Monto cobrado: +RD\$1000\.00' <<<"$tramo"; then ok "S22 la reimpresion muestra el abono"
     else fallo "reimpresion" "no muestra el monto del abono"; fi
-    if [ "$(veces "$out" "ANULADO")" = "0" ]; then ok "S22 reimpresion de un abono vigente no dice ANULADO"
+    if ! grep -qF "ANULADO" <<<"$tramo"; then ok "S22 reimpresion de un abono vigente no dice ANULADO"
     else fallo "reimpresion" "un abono vigente aparece como ANULADO"; fi
 else
     fallo "menu" "no aparece la opcion 'Reimprimir recibo'"
 fi
 
 echo "--- 4. reversar el cobro total con motivo ---"
+base_reverso="$(desplazamiento "$out")"
 if elegir_en_ventas "$out" 'Reversar abono'; then
-    esperar "$out" "ID pago a reversar: " && escribir "$id_b\n"
-    esperar "$out" "Motivo del reverso (obligatorio): " && escribir 'ERROR DE COBRO PRUEBA\n'
-    esperar "$out" "Reversar el abono #$id_b? (s/n): " && escribir 's\n'
-    esperar "$out" "ANULADO" && ok "la app confirmo el reverso" || fallo "reverso" "no confirmo el reverso"
-    esperar "$out" "Presione Enter para volver" && escribir '\n'
+    esperar_desde "$out" "$base_reverso" "ID pago a reversar: " >/dev/null && escribir "$id_b\n"
+    esperar_desde "$out" "$base_reverso" "Motivo del reverso (obligatorio): " >/dev/null && escribir 'ERROR DE COBRO PRUEBA\n'
+    esperar_desde "$out" "$base_reverso" "Reversar el abono #$id_b? (s/n): " >/dev/null && escribir 's\n'
+    esperar_desde "$out" "$base_reverso" "ANULADO" >/dev/null && ok "la app confirmo el reverso" || fallo "reverso" "no confirmo el reverso"
+    esperar_desde "$out" "$base_reverso" "Presione Enter para volver" >/dev/null && escribir '\n'
 else
     fallo "menu" "no aparece la opcion 'Reversar abono' para el admin"
 fi
@@ -344,10 +383,11 @@ igual "$(N "SELECT COUNT(*) FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Com
       "0" "S13 se retira el bono PENDIENTE"
 
 echo "--- 5. reimprimir el abono reversado ---"
+base_reimpresion="$(desplazamiento "$out")"
 if elegir_en_ventas "$out" 'Reimprimir recibo'; then
-    esperar "$out" "ID del abono" && escribir "$id_b\n"
-    esperar "$out" "Presione Enter para volver" && escribir '\n'
-    if [ "$(veces "$out" "ANULADO")" -ge 1 ]; then ok "S22 el recibo reimpreso de un abono anulado dice ANULADO"
+    esperar_desde "$out" "$base_reimpresion" "ID del abono" >/dev/null && escribir "$id_b\n"
+    esperar_desde "$out" "$base_reimpresion" "Presione Enter para volver" >/dev/null && escribir '\n'
+    if tail -c +$((base_reimpresion + 1)) "$out" | grep -qF "ANULADO"; then ok "S22 el recibo reimpreso de un abono anulado dice ANULADO"
     else fallo "reimpresion ANULADO" "no aparece ANULADO"; fi
 else
     fallo "menu" "no aparece 'Reimprimir recibo' en la segunda visita"
@@ -435,6 +475,10 @@ fi
 igual "$(N "SELECT COUNT(*) FROM CLIENTES WHERE NOMBRE LIKE 'ZZ COBRO%';")" "0" "limpieza: sin clientes de prueba"
 igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE FACTURA LIKE 'ZZCOBRO%';")" "0" "limpieza: sin ventas de prueba"
 igual "$(N "SELECT COUNT(*) FROM TURNO_CAJA WHERE CAJA = 'ZZ COBRO CAJA';")" "0" "limpieza: sin turno de prueba"
+if [ -n "$TURNO_PREEXISTENTE" ]; then
+    igual "$(N "SELECT CONCAT(COUNT(*), '|', COALESCE(SUM(MONTO),0)) FROM PAGOS WHERE ID_TURNO = $TURNO_PREEXISTENTE;")" \
+          "$SALDO_TURNO_PREVIO" "limpieza: turno preexistente conserva sus pagos y total"
+fi
 
 echo
 if [ "$fail" -eq 0 ]; then
