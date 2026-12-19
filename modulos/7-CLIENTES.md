@@ -7,7 +7,7 @@ bitácora `AUDITORIA_SISTEMA` por dos triggers.
 
 Es el dueño lógico de las ventas (`VENTAS.ID_CLIENTE`).
 
-Fuente: `modulos/7- CLIENTES.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/7-CLIENTES.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 

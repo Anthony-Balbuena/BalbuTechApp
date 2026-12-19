@@ -7,7 +7,7 @@ pero únicos si se usan**; dirección opcional. Todo proveedor arranca
 Es referenciado por `PRODUCTOS.ID_PROVEEDOR` (proveedor preferido) y por
 `PRODUCTO_PROVEEDOR` (mapa producto–proveedor, módulo 32).
 
-Fuente: `modulos/5- PROVEEDORES.sql` · Base: `BALBU_TECH` · Revisado: 23/10/2026.
+Fuente: `modulos/5-PROVEEDORES.sql` · Base: `BALBU_TECH` · Revisado: 23/10/2026.
 
 ## Tablas
 

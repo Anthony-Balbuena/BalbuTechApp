@@ -31,8 +31,8 @@ trap limpiar EXIT
 limpiar
 
 if ! mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --database="$DB_NAME" --force \
-     < "modulos/6- AUDITORIA_SISTEMA.sql" >/dev/null 2>&1; then
-    echo "FALLO: no se pudo aplicar modulos/6- AUDITORIA_SISTEMA.sql" >&2
+     < "modulos/6-AUDITORIA_SISTEMA.sql" >/dev/null 2>&1; then
+    echo "FALLO: no se pudo aplicar modulos/6-AUDITORIA_SISTEMA.sql" >&2
     exit 1
 fi
 

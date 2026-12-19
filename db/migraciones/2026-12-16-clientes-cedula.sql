@@ -57,7 +57,7 @@ PREPARE s_ck FROM @sql_ck;
 EXECUTE s_ck;
 DEALLOCATE PREPARE s_ck;
 
--- ---- Rutinas (copia exacta de modulos/7- CLIENTES.sql) ----
+-- ---- Rutinas (copia exacta de modulos/7-CLIENTES.sql) ----
 --1. INSERTAR
 DELIMITER //
 /*

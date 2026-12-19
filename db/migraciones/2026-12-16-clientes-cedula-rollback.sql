@@ -28,7 +28,7 @@ ALTER TABLE CLIENTES DROP CONSTRAINT IF EXISTS CK_CLIENTE_CEDULA;
 ALTER TABLE CLIENTES DROP INDEX IF EXISTS UQ_CLIENTE_CEDULA;
 ALTER TABLE CLIENTES DROP COLUMN IF EXISTS CEDULA;
 
--- ---- Rutinas anteriores (modulos/7- CLIENTES.sql antes de la cedula) ----
+-- ---- Rutinas anteriores (modulos/7-CLIENTES.sql antes de la cedula) ----
 --1. INSERTAR
 DELIMITER //
 /*

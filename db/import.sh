@@ -6,7 +6,7 @@
 #            MODULOS_DIR (por defecto ./modulos; util para validar otro set de SQL).
 #
 # Por que no usar /docker-entrypoint-initdb.d:
-# - los nombres tienen espacios ("1- CATEGORIAS.sql") y no hay orden garantizado,
+# - los nombres tienen espacios ("1-CATEGORIAS.sql") y no hay orden garantizado,
 # - todo_modulos.sql y Mejoras_extras.sql son consolidados/experimentos y se excluyen.
 #
 # (08/11/2026) Que significa "funciono":

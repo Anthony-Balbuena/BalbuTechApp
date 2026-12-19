@@ -7,7 +7,7 @@ Los roles del sistema (`ADMIN`, `RRHH`, `VENDEDOR`, `GERENTE`, `SUBGERENTE`,
 **Es usado por:** `roles.cpp` (alta, edición y búsqueda), `login.cpp` y
 `usuarios.cpp` (combo de roles).
 
-Fuente: `modulos/3- ROLES.sql` · Base: `BALBU_TECH` · Revisado: 22/10/2026.
+Fuente: `modulos/3-ROLES.sql` · Base: `BALBU_TECH` · Revisado: 22/10/2026.
 
 ## Tablas
 

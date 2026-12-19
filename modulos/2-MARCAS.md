@@ -8,7 +8,7 @@ desactivan con un toggle.
 El módulo no declara FK: los productos referencian la marca por
 `PRODUCTOS.ID_MARCA`.
 
-Fuente: `modulos/2- MARCAS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/2-MARCAS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 

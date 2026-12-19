@@ -11,7 +11,7 @@ auditoría de otros módulos (`27` y `32`, además de los tres de este archivo).
 > **La app no lee ni llama nada de este módulo**: ni los dos `SP` de consulta, ni
 > el de limpieza. La tabla solo recibe filas.
 
-Fuente: `modulos/6- AUDITORIA_SISTEMA.sql` · Base: `BALBU_TECH` · Revisado: 25/10/2026.
+Fuente: `modulos/6-AUDITORIA_SISTEMA.sql` · Base: `BALBU_TECH` · Revisado: 25/10/2026.
 
 ## Tablas
 

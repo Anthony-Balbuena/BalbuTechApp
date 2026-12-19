@@ -19,7 +19,7 @@
 --                  -> COMPRAS_PAGAR; SP_REGISTRAR_LIQUIDACION,
 --                  SP_REPORTE_NOMINA_TOTAL -> GESTIONAR_SUELDOS
 --     y 4 filas huerfanas de rutinas ELIMINADAS el 15/11/2026 (ver
---     00- INDICE.md): 1_SP_VERIFICAR_CATEGORIA_EXISTE, 11_SP_REGISTRAR_SALIDA,
+--     00-INDICE.md): 1_SP_VERIFICAR_CATEGORIA_EXISTE, 11_SP_REGISTRAR_SALIDA,
 --     18_SP_CAMBIAR_ESTADO_PRODUCTO, SP_INSERTAR_INVENTARIO. Se borran solo si
 --     la rutina no existe en la base actual.
 --

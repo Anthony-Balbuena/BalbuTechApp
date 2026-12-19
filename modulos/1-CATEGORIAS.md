@@ -8,7 +8,7 @@ categoría.
 Es un módulo maestro: no tiene FK salientes ni entrantes declaradas en el
 archivo (los productos la referencian por lógica de negocio).
 
-Fuente: `modulos/1- CATEGORIAS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/1-CATEGORIAS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 
