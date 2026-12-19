@@ -798,8 +798,8 @@ hook = "        RESIGNAL;\n    END;\n"
 assert hook in ddl, 'exit handler of SP_CANCELAR_VENTA not found'
 ddl = ddl.replace(hook, hook + "    CALL SP_EXIGIR_PERMISO('SP_CANCELAR_VENTA');\n", 1)
 print('DROP PROCEDURE SP_CANCELAR_VENTA;\nDELIMITER //\n' + ddl + '\nDELIMITER ;')
-for path, name, after in (('modulos/26- DEVOLUCIONES.sql', 'TR_BLOQUEAR_CAMBIO_DEVOLUCION', sys.argv[3]),
-                          ('modulos/26- DEVOLUCIONES.sql', 'TR_REINTEGRAR_STOCK_DEVOLUCION', sys.argv[1]),
+for path, name, after in (('modulos/26-DEVOLUCIONES.sql', 'TR_BLOQUEAR_CAMBIO_DEVOLUCION', sys.argv[3]),
+                          ('modulos/26-DEVOLUCIONES.sql', 'TR_REINTEGRAR_STOCK_DEVOLUCION', sys.argv[1]),
                           ('modulos/19-COMPRAS.sql', 'TR_PROCESAR_DEVOLUCION_COMPRA', sys.argv[2])):
     ddl = block(path, 'TRIGGER', name)
     if name != 'TR_REINTEGRAR_STOCK_DEVOLUCION':

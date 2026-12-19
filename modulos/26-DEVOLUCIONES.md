@@ -16,7 +16,7 @@ stock ni dinero) y después se **procesa** (`APROBADA`, `REEMBOLSADA` o
 > (`26_SP_RECHAZAR_DEVOLUCION`) vive en el **módulo 25**. El número del prefijo
 > no dice en qué archivo está.
 
-Fuente: `modulos/26- DEVOLUCIONES.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
+Fuente: `modulos/26-DEVOLUCIONES.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
 ## Tablas
 

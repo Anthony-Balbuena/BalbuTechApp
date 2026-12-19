@@ -183,7 +183,7 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 | [VENTAS](<21-VENTAS.md>) | 3T · 4SP · 10TR · 1V | Cabecera, detalle e historial de estados (absorbe el 21.5 y el 23). | ✅ |
 | [PAGOS](<24-PAGOS.md>) | 2T · 8SP · 6TR · 1V | Cobros, anulación, reporte de ventas y la caja por turno (absorbe el 41). | ✅ |
 | [GARANTIAS](<25-GARANTIAS.md>) | 4T · 13SP · 5TR | Garantía, reclamo, asignación, reparación y el flujo completo (absorbe el 27, el 34, el 35 y el 63; 13 rutinas distintas). | ✅ |
-| [DEVOLUCIONES](<26- DEVOLUCIONES.md>) | 1T · 2SP · 5TR · 2V | Devolución de mercancía del cliente. | ✅ |
+| [DEVOLUCIONES](<26-DEVOLUCIONES.md>) | 1T · 2SP · 5TR · 2V | Devolución de mercancía del cliente. | ✅ |
 | [CREDITO](<45-CREDITO.md>) | 6T · 3TR | Ventas fiadas: política, promociones, matriz de tasas, contratos, cuotas y aplicación de abonos; permisos `CREDITO_*` (16/12/2026, fase C2). | — |
 | [LECTURAS_VENTAS](<39- LECTURAS_VENTAS.md>) | 30SP · 2V | Las consultas de solo lectura de ventas, compras y caja (absorbe el reporte paginado del 60 y las ganancias del 38). | ✅ |
 
@@ -194,9 +194,9 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 | [EMPLEADOS](<8-EMPLEADOS.md>) | 2T · 14SP · 3TR | Empleados, cargo, salario y estado, el `UNIQUE` de cédula (absorbe el 59), los contratos (absorbe el 42) y la nómina: recibo con los bonos del mes y su pago. | ◐ |
 | [USUARIOS](<10- USUARIOS.md>) | 1T · 8SP · 1TR | Cuentas de acceso, atadas a un empleado y un rol. | ✅ |
 | [ASISTENCIA_EMPLEADOS](<11-ASISTENCIA_EMPLEADOS.md>) | 1T · 6SP · 1TR | Entrada y salida por día. | ✅ |
-| [VACACIONES_EMPLEADOS](<12- VACACIONES_EMPLEADOS.md>) | 1T · 8SP · 2TR | Solicitudes y cupo de vacaciones. | ✅ |
-| [PERMISOS_EMPLEADOS](<13- PERMISOS_EMPLEADOS.md>) | 2T · 6SP · 3TR · 2V | Permisos y ausencias del empleado, y su bitácora de auditoría (absorbe el 30 y el 69). | ✅ |
-| [BONOS_EMPLEADOS](<14- BONOS_EMPLEADOS.md>) | 1T · 7SP · 2TR · 1V | Bonos y descuentos de nómina; pantalla de gestión con permiso propio y pagador auditado. | ✅ |
+| [VACACIONES_EMPLEADOS](<12-VACACIONES_EMPLEADOS.md>) | 1T · 8SP · 2TR | Solicitudes y cupo de vacaciones. | ✅ |
+| [PERMISOS_EMPLEADOS](<13-PERMISOS_EMPLEADOS.md>) | 2T · 6SP · 3TR · 2V | Permisos y ausencias del empleado, y su bitácora de auditoría (absorbe el 30 y el 69). | ✅ |
+| [BONOS_EMPLEADOS](<14-BONOS_EMPLEADOS.md>) | 1T · 7SP · 2TR · 1V | Bonos y descuentos de nómina; pantalla de gestión con permiso propio y pagador auditado. | ✅ |
 | [HISTORIAL_LABORAL_EMPLEADO](<15- HISTORIAL_LABORAL_EMPLEADO.md>) | 1T · 1TR · 2 ALTER | Cambios de cargo y salario. | — |
 | [LIQUIDACIONES](<16- LIQUIDACIONES.md>) | 1T · 1SP · 3TR · 2V | Liquidación al despedir. | — |
 

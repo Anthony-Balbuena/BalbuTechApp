@@ -150,7 +150,7 @@ VISTA_DEVOLUCIONES_PENDIENTES
 Muestra las devoluciones que aun estan en PENDIENTE.
 Trae la venta, el producto, la cantidad y el motivo, listas para revisar.
 */
--- Vista VISTA_DEVOLUCIONES_PENDIENTES movida a 26- DEVOLUCIONES.sql.
+-- Vista VISTA_DEVOLUCIONES_PENDIENTES movida a 26-DEVOLUCIONES.sql.
 
 
 -----------------------------------------------------------------------------------------------------------------------

@@ -16,7 +16,7 @@ alta propia; `gestionarPermisosUI()` para que RRHH/ADMIN resuelva pendientes;
 > `SOLICITAR_PERMISO`) y "Gestionar permisos" + "Ver auditoría de permisos"
 > dentro del submenú de Empleados (las dos con `GESTIONAR_PERMISOS_EMPLEADO`).
 
-Fuente: `modulos/13- PERMISOS_EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 21/10/2026.
+Fuente: `modulos/13-PERMISOS_EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 21/10/2026.
 
 ## Tablas
 

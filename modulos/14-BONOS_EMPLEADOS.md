@@ -21,7 +21,7 @@ cobrada (lo crea el trigger `TR_AUTO_FINALIZAR_VENTA` del módulo 24).
 > ahora deja `FECHA_PAGO` y `PAGADO_POR`: antes «pagar» era solo pasar `ESTADO`
 > a `PAGADO` y no quedaba ni cuándo ni quién.
 
-Fuente: `modulos/14- BONOS_EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 18/11/2026.
+Fuente: `modulos/14-BONOS_EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 18/11/2026.
 
 ## Tablas
 

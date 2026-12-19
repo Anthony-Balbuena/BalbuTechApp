@@ -18,7 +18,7 @@ rechace o corrija las fechas de las pendientes.
 > El empleado también puede editar sus solicitudes pendientes desde
 > "Mis vacaciones" → "3. Editar solicitud pendiente". La opción 2 sigue siendo Volver.
 
-Fuente: `modulos/12- VACACIONES_EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 21/11/2026.
+Fuente: `modulos/12-VACACIONES_EMPLEADOS.sql` · Base: `BALBU_TECH` · Revisado: 21/11/2026.
 
 ## Tablas
 
