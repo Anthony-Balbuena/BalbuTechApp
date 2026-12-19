@@ -205,7 +205,7 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 | Módulo | Objetos | Qué guarda | App |
 |---|---|---|---|
 | [ROLES](<3- ROLES.md>) | 1T · 4SP | Roles del sistema. | ✅ |
-| [PERMISOS_ROLES](<36- PERMISOS_ROLES.md>) | 2T · 3SP · 1FN | Permisos y qué rol los tiene. Único dueño de la matriz: absorbe los permisos finos de asistencia, proveedores, historial de venta, categorías, marcas, métodos de pago, compras, caja, inventario y garantías (antes 45, 46, 47, 49, 50, 51, 52, 53, 58 y 62) y la migración de roles (antes 44). | ✅ |
+| [PERMISOS_ROLES](<36-PERMISOS_ROLES.md>) | 2T · 3SP · 1FN | Permisos y qué rol los tiene. Único dueño de la matriz: absorbe los permisos finos de asistencia, proveedores, historial de venta, categorías, marcas, métodos de pago, compras, caja, inventario y garantías (antes 45, 46, 47, 49, 50, 51, 52, 53, 58 y 62) y la migración de roles (antes 44). | ✅ |
 | [LOGIN_SERVIDOR](<65- LOGIN_SERVIDOR.md>) | 1T · 2SP | Verificación de la clave en el servidor con pepper; migración automática del formato viejo, y el cambio de clave en ese formato (absorbe el 67). | ✅ |
 | [SESIONES_GUARDAS](<66- SESIONES_GUARDAS.md>) | 3T · 3SP · 1FN · 1IDX | Token de sesión de 12 h y guarda de permiso dentro de cada `SP` (`PERMISO_POR_RUTINA`, `LOG_PERMISO_SP`). | ✅ |
 | [CONFIGURACION](<33- CONFIGURACION.md>) | 1T · 1FN | Ajustes: ITBIS, datos de la empresa. | ✅ |

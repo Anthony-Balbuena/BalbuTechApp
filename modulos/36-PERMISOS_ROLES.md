@@ -15,7 +15,7 @@ permiso).
 > después de la matriz y de los diez parches finos, que es el orden que tenían
 > como archivos aparte.
 
-Fuente: `modulos/36- PERMISOS_ROLES.sql` · Base: `BALBU_TECH` · Revisado: 18/11/2026.
+Fuente: `modulos/36-PERMISOS_ROLES.sql` · Base: `BALBU_TECH` · Revisado: 18/11/2026.
 
 ## Tablas
 
@@ -1029,7 +1029,7 @@ CONTABILIDAD 4).
 
 > (26/10/2026) VENDEDOR bajó a 12 permisos y el total a 197 por el ajuste de
 > Clientes y Métodos de pago. Los totales de arriba son los de esta migración;
-> la matriz vigente está en `36- PERMISOS_ROLES.md`.
+> la matriz vigente está en `36-PERMISOS_ROLES.md`.
 
 El catálogo pasa de 49 a 52: entran tres permisos y cada uno de los cuatro
 roles que ya veía Caja gana tres pares, así que el total pasa de 181 a 193.
@@ -1368,7 +1368,7 @@ Retirados: `EMPLEADO` (renombrado a `VENDEDOR` en la base del trabajo) y
 que corre al final del `36`; también se puede aplicar solo sobre una base ya
 poblada.
 
-Fuente: `modulos/36- PERMISOS_ROLES.sql`, sección del ex módulo `44` · Base:
+Fuente: `modulos/36-PERMISOS_ROLES.sql`, sección del ex módulo `44` · Base:
 `BALBU_TECH` · Revisado: 22/10/2026 · Fusionado: 14/11/2026.
 
 ### Por qué existe

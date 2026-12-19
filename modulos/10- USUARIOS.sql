@@ -368,7 +368,7 @@ DELIMITER ;
 -----------------------------------------------------------------------------------------------------------------------
 
 -- FN_TIENE_PERMISO vivia aqui en version angosta (solo REGISTRAR_BONO);
--- la version general y canonica esta en 36- PERMISOS_ROLES.sql (ese archivo la crea al final).
+-- la version general y canonica esta en 36-PERMISOS_ROLES.sql (ese archivo la crea al final).
 
 
 /*

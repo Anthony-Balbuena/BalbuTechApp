@@ -179,7 +179,7 @@ existe, `EXITO: CLAVE DEL USUARIO ID <id> ACTUALIZADA.`
 ## Funciones
 
 `FN_TIENE_PERMISO` **no vive acá**: la versión canónica está en
-`36- PERMISOS_ROLES.sql` (el comentario del archivo lo aclara).
+`36-PERMISOS_ROLES.sql` (el comentario del archivo lo aclara).
 
 ## Reglas de negocio
 
