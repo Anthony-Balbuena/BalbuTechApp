@@ -18,7 +18,7 @@ reporte del período) y `caja.cpp` (apertura, estado y cierre de turno).
 > SP) vive ahora **en este mismo archivo**, al final, en la sección «TURNO_CAJA
 > (ex módulo 41)». Su cuadre se calcula sobre `PAGOS`, la tabla de este módulo.
 
-Fuente: `modulos/24- PAGOS.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
+Fuente: `modulos/24-PAGOS.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
 
 ## El concepto que manda: se cobra el BRUTO
 
@@ -276,7 +276,7 @@ el empleado y la diferencia.
 solo la lee, no la toca.
 **Es usado por:** `caja.cpp` (apertura, estado y cierre de turno).
 
-Fuente: `modulos/24- PAGOS.sql`, sección del ex módulo `41` · Base: `BALBU_TECH`
+Fuente: `modulos/24-PAGOS.sql`, sección del ex módulo `41` · Base: `BALBU_TECH`
 · Revisado: 20/10/2026 · Fusionado: 14/11/2026.
 
 > **Corrección al fusionar (14/11/2026):** el texto original decía «`PAGOS` (26)».

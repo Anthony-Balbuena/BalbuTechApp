@@ -1003,7 +1003,7 @@ DELIMITER ;
 
 -----------------------------------------------------------------------------------------------------------------------
 
--- Vista VISTA_DETALLE_VENTA movida (21- VENTAS.sql).
+-- Vista VISTA_DETALLE_VENTA movida (21-VENTAS.sql).
 CREATE OR REPLACE VIEW VISTA_DETALLE_VENTA AS
 SELECT 
     DV.ID_VENTA,

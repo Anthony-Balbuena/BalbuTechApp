@@ -18,7 +18,7 @@ las devoluciones en `DEVOLUCIONES` (26).
 > `VENTAS` creada. Con el archivo único ese orden se cumple solo, y los triggers
 > del detalle quedan al lado de los que mueven el total de la venta.
 
-Fuente: `modulos/21- VENTAS.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
+Fuente: `modulos/21-VENTAS.sql` · Base: `BALBU_TECH` · Revisado: 14/11/2026.
 
 ## Tablas
 
@@ -253,7 +253,7 @@ de la venta.
 **Es usado por:** pagos (24), garantías y reclamos (25), devoluciones (26),
 ganancias (38) y lecturas (39).
 
-Fuente: `modulos/21- VENTAS.sql`, seccion DETALLES_VENTA · Revisado: 14/11/2026.
+Fuente: `modulos/21-VENTAS.sql`, seccion DETALLES_VENTA · Revisado: 14/11/2026.
 
 ### Tablas
 

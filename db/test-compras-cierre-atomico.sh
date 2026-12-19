@@ -792,7 +792,7 @@ def block(path, kind, name):
     return match.group()
 def locks_product(name, ddl):
     assert re.search(r'FROM PRODUCTOS WHERE ID_PRODUCTO = \w+ FOR UPDATE', ddl), name + ' has no PRODUCTOS row lock'
-ddl = block('modulos/21- VENTAS.sql', 'PROCEDURE', 'SP_CANCELAR_VENTA')
+ddl = block('modulos/21-VENTAS.sql', 'PROCEDURE', 'SP_CANCELAR_VENTA')
 locks_product('SP_CANCELAR_VENTA', ddl)
 hook = "        RESIGNAL;\n    END;\n"
 assert hook in ddl, 'exit handler of SP_CANCELAR_VENTA not found'
