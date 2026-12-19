@@ -31,6 +31,8 @@ client=(mariadb --no-defaults --skip-ssl --protocol=tcp -h "$DB_HOST" -P "$DB_PO
     cat db/migraciones/2026-12-16-clientes-cedula.sql
     # Credito C2-B: tablas, triggers, politica base y permisos CREDITO_*.
     cat db/migraciones/2026-12-16-credito-esquema.sql
+    # Credito C4-A (T4a): abonos, mora, reversos y PAGOS ANULADO/turno. Idempotente.
+    cat db/migraciones/2026-12-20-credito-abonos.sql
     cat <<'SQL'
 INSERT INTO CLIENTES (NOMBRE, TELEFONO, EMAIL, DIRECCION)
 SELECT 'SANDBOX BASE CLIENT', '8090000001', 'sandbox-base-client@test.local', 'TEST'
