@@ -11,8 +11,10 @@
 #   - Alta: cada rechazo con su mensaje exacto y sin contrato; contrato,
 #     lineas, cuotas, condiciones JSON; la venta sigue EN_PROCESO y sale de la
 #     lista de pendientes; una venta de contado sigue en la lista.
-#   - T6a2: capacidad/tenencia/mora, bandas de tasa, aprobacion sin umbral fijo
-#     y rechazo fail-closed de excepciones hasta la autorizacion ligada.
+#   - T6a2: capacidad/tenencia/mora, bandas de tasa, aprobacion sin umbral fijo.
+#   - T6a2b: excepcion gerencial con motivo obligatorio y autorizacion de un
+#     solo uso ligada a cliente, carrito, inicial, plazo, frecuencia y tasa;
+#     nunca supera el tope global ni una tasa fuera de banda.
 #
 # Todo corre en UNA transaccion que se revierte al final: no deja datos.
 # Uso: bash db/run-all-tests.sh --only credito-alta   (solo BALBU_TECH_TEST)
@@ -54,9 +56,13 @@ tasa_freq() {
     local label="$1"; shift
     printf "SELECT '##%s'//\nSET @err = NULL//\nBEGIN NOT ATOMIC DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 @err = MESSAGE_TEXT; CALL 45_SP_EVALUAR_TASA_CANDIDATA(%s, %s, %s, %s, '%s', %s); END//\nSELECT CONCAT('##ERROR|', IFNULL(@err, 'NULL'))//\n" "$label" "$1" "$2" "$3" "$4" "$5" "$6"
 }
-# aut <etiqueta> <usuario> <credencial>
+# aut <etiqueta> <usuario> <credencial> <cliente> <lineas> <inicial> <plazo> <frecuencia> <tasa> <motivo SQL>
 aut() {
-    printf "SELECT '##%s'//\nCALL 45_SP_AUTORIZAR_CREDITO('%s', '%s')//\n" "$1" "$2" "$3"
+    printf "SELECT '##%s'//\nCALL 45_SP_AUTORIZAR_CREDITO('%s', '%s', %s, %s, %s, %s, '%s', %s, %s)//\n" "$@"
+}
+# toma <variable>: guarda en @<variable> la ultima autorizacion emitida al gerente del test.
+toma() {
+    printf "SET @%s = (SELECT TOKEN FROM AUTORIZACIONES_CREDITO WHERE ID_EMPLEADO = @emp_g AND FIND_IN_SET(TOKEN, @vistos) = 0 LIMIT 1)//\nSET @vistos = CONCAT_WS(',', @vistos, @%s)//\n" "$1" "$1"
 }
 # cuotas "<cap/int> <cap/int> ...": JSON de cuotas mensuales desde hoy.
 cuotas() {
@@ -302,20 +308,65 @@ SQL
     tasa R8 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 17.999999
     tasa R9 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 23.000000
     tasa R10 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 23.000001
-    aut A1 zzcra_ger dk-otra
-    aut A2 zzcra_vend dk-zzcra
-    aut A3 zzcra_ger dk-zzcra
-    printf "SET @tok = (SELECT TOKEN FROM AUTORIZACIONES_CREDITO WHERE ID_EMPLEADO = @emp_g ORDER BY FECHA DESC LIMIT 1)//\n"
+    M="'ZZCRA cliente con garantia'"
+    BAD="ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA)."
+    SOLO_CEL="JSON_ARRAY(JSON_OBJECT('producto', @CEL, 'monto', '30000.00'))"
+    # aut3 <etiqueta> <usuario> <credencial> <motivo>: la propuesta exacta de la venta @v3.
+    aut3() { aut "$1" "$2" "$3" @cli_bajo "$LINEAS_EJEMPLO" 3400 6 MENSUAL 12.375 "$4"; }
+    printf "SET @vistos = ''//\n"
+    aut3 A1 zzcra_ger dk-otra "$M"
+    aut3 A2 zzcra_vend dk-zzcra "$M"
+    aut3 AM1 zzcra_ger dk-zzcra NULL
+    aut3 AM2 zzcra_ger dk-zzcra "'   '"
+    aut AP1 zzcra_ger dk-zzcra NULL "$LINEAS_EJEMPLO" 3400 6 MENSUAL 12.375 "$M"
+    aut AP2 zzcra_ger dk-zzcra @cli_bajo "$LINEAS_EJEMPLO" 3400 6 SEMANAL 12.375 "$M"
+    chk "(SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO WHERE ID_EMPLEADO = @emp_g) = 0" "S18 sin motivo o sin propuesta completa no se emite autorizacion"
+    aut3 A3 zzcra_ger dk-zzcra "$M"; toma t_ok
+    chk "(SELECT MOTIVO = 'ZZCRA cliente con garantia' AND HUELLA IS NOT NULL AND ID_FINANCIAMIENTO IS NULL FROM AUTORIZACIONES_CREDITO WHERE TOKEN = @t_ok)" "S18 la autorizacion guarda motivo y huella de la propuesta"
+    aut A_CLI zzcra_ger dk-zzcra @cli "$LINEAS_EJEMPLO" 3400 6 MENSUAL 12.375 "$M"; toma t_cli
+    aut A_CART zzcra_ger dk-zzcra @cli_bajo "$SOLO_CEL" 3400 6 MENSUAL 12.375 "$M"; toma t_cart
+    aut A_INI zzcra_ger dk-zzcra @cli_bajo "$LINEAS_EJEMPLO" 3500 6 MENSUAL 12.375 "$M"; toma t_ini
+    aut A_PLA zzcra_ger dk-zzcra @cli_bajo "$LINEAS_EJEMPLO" 3400 5 MENSUAL 12.375 "$M"; toma t_pla
+    aut A_FRE zzcra_ger dk-zzcra @cli_bajo "$LINEAS_EJEMPLO" 3400 6 QUINCENAL 12.375 "$M"; toma t_fre
+    aut A_TAS zzcra_ger dk-zzcra @cli_bajo "$LINEAS_EJEMPLO" 3400 6 MENSUAL 12.000 "$M"; toma t_tas
+    aut3 A_EXP zzcra_ger dk-zzcra "$M"; toma t_exp
+    printf "UPDATE AUTORIZACIONES_CREDITO SET EXPIRA = NOW() - INTERVAL 1 MINUTE WHERE TOKEN = @t_exp//\n"
+    aut3 A_INA zzcra_ger dk-zzcra "$M"; toma t_ina
+    aut A_BAN zzcra_ger dk-zzcra @cli_bajo "$LINEAS_EJEMPLO" 3400 6 MENSUAL 25.000 "$M"; toma t_ban
+    aut A_TOPE zzcra_ger dk-zzcra @cli2 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '200000.00'))" 40000 12 MENSUAL 18 "$M"; toma t_tope
+
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_bajo, 0.00, 'ZZCRA-V3', NOW())//\nSET @v3 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v3, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
     CREAR3='CALL 45_SP_CREAR_FINANCIAMIENTO(@v3, 3400, 6, '"'MENSUAL'"', 12.375, @ok6, %s, @emp_v)'
     try "$(printf "$CREAR3" "NULL")"
     err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 no se crea sin resolver excepcion de capacidad"
-    try "$(printf "$CREAR3" "@tok")"
-    err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 un token generico no puede aprobar una excepcion"
-    chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v3) = 0" "S18 rechazos de excepcion no dejan contrato"
+    for t in cli:cliente cart:carrito ini:inicial pla:plazo fre:frecuencia tas:tasa exp:vencida; do
+        try "$(printf "$CREAR3" "@t_${t%%:*}")"
+        err "$BAD" "S18 se rechaza autorizacion ${t#*:} distinta o invalida"
+    done
+    printf "UPDATE USUARIOS SET ESTADO = 'INACTIVO' WHERE USUARIO = 'zzcra_ger'//\n"
+    try "$(printf "$CREAR3" "@t_ina")"
+    err "$BAD" "S18 se revalida al aprobador al consumir la autorizacion"
+    printf "UPDATE USUARIOS SET ESTADO = 'ACTIVO' WHERE USUARIO = 'zzcra_ger'//\n"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3, 3400, 6, 'MENSUAL', 25.000, @ok6, @t_ban, @emp_v)"
+    err "ERROR: LA TASA PROPUESTA ESTA FUERA DE LA BANDA PERMITIDA." "S15/S18 la excepcion no fuerza una tasa fuera de banda"
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli2, 0.00, 'ZZCRA-V-TOPE', NOW())//\nSET @v_tope = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_tope, @TV, 2, @emp_v, 0.00)//\n"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_tope, 40000, 12, 'MENSUAL', 18, @ok12, @t_tope, @emp_v)"
+    chk "@err LIKE 'ERROR: SUPERA EL LIMITE DE CREDITO DEL CLIENTE%'" "S6/S18 la excepcion no supera el tope global"
+    chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA IN (@v3, @v_tope)) = 0" "S18 rechazos de excepcion no dejan contrato"
+    chk "(SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO WHERE ID_EMPLEADO = @emp_g AND ID_FINANCIAMIENTO IS NOT NULL) = 0" "S18 los rechazos no consumen autorizaciones"
+
+    try "$(printf "$CREAR3" "@t_ok")"
+    chk "@err IS NULL" "S18 la autorizacion ligada a la propuesta exacta permite la excepcion"
+    printf "SET @f3 = (SELECT ID_FINANCIAMIENTO FROM FINANCIAMIENTOS WHERE ID_VENTA = @v3)//\n"
+    chk "(SELECT ID_EMPLEADO_APRUEBA = @emp_g AND FECHA_APROBACION IS NOT NULL AND JSON_VALUE(CONDICIONES, '\$.motivo_autorizacion') = 'ZZCRA cliente con garantia' FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f3)" "S18 el contrato registra quien aprobo, cuando y el motivo"
+    chk "(SELECT ID_FINANCIAMIENTO = @f3 FROM AUTORIZACIONES_CREDITO WHERE TOKEN = @t_ok)" "S18 la autorizacion queda consumida por ese contrato"
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_bajo, 0.00, 'ZZCRA-V3B', NOW())//\nSET @v3b = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3b, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3b, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v3b, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3b, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_ok, @emp_v)"
+    err "$BAD" "S18 la autorizacion es de un solo uso"
+    chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v3b) = 0" "S18 el reuso no deja contrato"
     printf "DO SLEEP(1.2)//\n"
-    for n in 1 2 3 4 5; do aut "AF$n" zzcra_ger dk-mal; done
-    aut A4 zzcra_ger dk-zzcra
+    for n in 1 2 3 4 5; do aut3 "AF$n" zzcra_ger dk-mal "$M"; done
+    aut3 A4 zzcra_ger dk-zzcra "$M"
 
     printf "SELECT '##FIN'//\nROLLBACK//\n"
 } > /tmp/test-credito-alta.$$.sql
@@ -367,6 +418,10 @@ espera F_BAD "##ERROR|ERROR: LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL." "S18 e
 espera RL1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4900.00${T}0${T}NULL" "S18 la tasa baja se evalua por su cuota candidata"
 espera A1 "CLAVE${T}0${T}NULL" "S18 clave erronea del supervisor"
 espera A2 "SIN_PERMISO${T}0${T}NULL" "S18 un vendedor no puede autorizar"
+espera AM1 "MOTIVO${T}0${T}NULL" "S18 el motivo es obligatorio"
+espera AM2 "MOTIVO${T}0${T}NULL" "S18 un motivo en blanco no vale"
+espera AP1 "PROPUESTA${T}0${T}NULL" "S18 la autorizacion exige el cliente de la propuesta"
+espera AP2 "PROPUESTA${T}0${T}NULL" "S18 la autorizacion exige una frecuencia valida"
 printf '%s\n' "$(fila A3)" | grep -qE "^OK${T}0${T}[0-9a-f]{64}$" \
     && echo "OK: S18 el gerente obtiene una autorizacion de 64 caracteres" \
     || { echo "FALLO: autorizacion del gerente (obtenido: $(fila A3))" >&2; fallos=$((fallos + 1)); }

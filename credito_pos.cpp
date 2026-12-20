@@ -170,9 +170,12 @@ void mostrarCuotas(const vector<Cuota> &cuotas)
          << " | total a pagar en cuotas RD$" << formatearMonto(capital + interes) << endl;
 }
 
-// Clave del supervisor (S18): se deriva igual que en el login y la base la
-// verifica, con el mismo bloqueo por intentos. Devuelve el token de un uso.
-bool autorizarSupervisor(const string &usuario, const string &clave, string &token, string &mensaje)
+// Excepcion gerencial (S18, T6a2b): la clave se deriva igual que en el login y
+// la base la verifica, con el mismo bloqueo por intentos. El token de un uso
+// queda ligado a esta propuesta exacta (cliente, carrito, inicial, plazo,
+// frecuencia y tasa) y al motivo; el alta lo rechaza si algo cambia.
+bool autorizarSupervisor(const string &usuario, const string &clave, const PlanFiado &plan,
+                         const string &lineas, const string &motivo, string &token, string &mensaje)
 {
     try {
         string sal, formato;
@@ -202,9 +205,16 @@ bool autorizarSupervisor(const string &usuario, const string &clave, string &tok
         string resultado, minutos;
         {
             unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
-                "CALL 45_SP_AUTORIZAR_CREDITO(?, ?)"));
+                "CALL 45_SP_AUTORIZAR_CREDITO(?, ?, ?, ?, ?, ?, ?, ?, ?)"));
             p->setString(1, usuario);
             p->setString(2, credencial);
+            p->setInt(3, plan.idCliente);
+            p->setString(4, lineas);
+            p->setString(5, formatearMonto(plan.inicial));
+            p->setInt(6, plan.plazoMeses);
+            p->setString(7, plan.frecuencia);
+            p->setString(8, plan.tasa);
+            p->setString(9, motivo);
             unique_ptr<sql::ResultSet> r(p->executeQuery());
             if (r->next()) {
                 resultado = columna(r.get(), "RESULTADO");
@@ -221,6 +231,10 @@ bool autorizarSupervisor(const string &usuario, const string &clave, string &tok
             mensaje = "Ese usuario esta inactivo.";
         else if (resultado == "SIN_PERMISO")
             mensaje = "Ese usuario no tiene permiso para aprobar creditos.";
+        else if (resultado == "MOTIVO")
+            mensaje = "El motivo de la excepcion es obligatorio.";
+        else if (resultado == "PROPUESTA")
+            mensaje = "La propuesta de credito esta incompleta; vuelva a cotizar.";
         else
             mensaje = "Usuario o clave incorrectos.";
         token.clear();
@@ -332,24 +346,23 @@ bool prepararFiado(const vector<LineaFiado> &lineas, PlanFiado &plan)
         plan.cuotasJson = cuotasJson(cuotas.cuotas);
 
         if (q.requiereAprobacion) {
-            cout << AMARILLO << "[!] Lo financiado supera el monto de aprobacion: hace falta un supervisor."
-                 << RESET << endl;
-            if (!sesionActual.token.empty() && tienePermiso("CREDITO_APROBAR")) {
-                cout << "Usted puede aprobar creditos: la aprobacion queda a su nombre." << endl;
-            } else {
-                bool ok = false;
-                for (int intento = 1; intento <= MAX_INTENTOS && !ok; ++intento) {
-                    string usuario = leerDatoSeguro("Usuario del supervisor (Enter = cancelar): ");
-                    if (usuario.empty()) return false;
-                    string clave;
-                    if (!leerPassword("Clave del supervisor: ", clave)) return false;
-                    string mensaje;
-                    ok = autorizarSupervisor(usuario, clave, plan.autorizacion, mensaje);
-                    if (!ok) cout << ROJO << mensaje << RESET << endl;
-                }
-                if (!ok) return false;
-                cout << VERDE << "Credito autorizado." << RESET << endl;
+            // Siempre usuario, clave y motivo del gerente: la base liga la
+            // autorizacion a esta propuesta (la sesion abierta no alcanza).
+            cout << AMARILLO << "[!] " << (q.motivo.empty() ? "Este credito requiere excepcion." : q.motivo)
+                 << " Hace falta la autorizacion de un gerente." << RESET << endl;
+            bool ok = false;
+            for (int intento = 1; intento <= MAX_INTENTOS && !ok; ++intento) {
+                string usuario = leerDatoSeguro("Usuario del gerente (Enter = cancelar): ");
+                if (usuario.empty()) return false;
+                string clave;
+                if (!leerPassword("Clave del gerente: ", clave)) return false;
+                string motivo = leerDatoSeguro("Motivo de la excepcion: ");
+                string mensaje;
+                ok = autorizarSupervisor(usuario, clave, plan, json, motivo, plan.autorizacion, mensaje);
+                if (!ok) cout << ROJO << mensaje << RESET << endl;
             }
+            if (!ok) return false;
+            cout << VERDE << "Excepcion autorizada para esta cotizacion." << RESET << endl;
         }
 
         if (plan.inicial > 0 && !elegirMetodoPago(plan.idMetodoPago, "ID metodo para la inicial: ")) return false;

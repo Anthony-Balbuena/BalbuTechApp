@@ -202,11 +202,14 @@ CREATE TABLE IF NOT EXISTS FINANCIAMIENTO_LINEAS (
 
 /*
 TABLA AUTORIZACIONES_CREDITO
-(C3, S18) Aprobacion del supervisor en la caja. 45_SP_AUTORIZAR_CREDITO valida
-su usuario y clave (igual que el login, con el mismo bloqueo por intentos) y
-emite un TOKEN de un solo uso que vence a los 10 minutos.
-45_SP_CREAR_FINANCIAMIENTO lo consume (ID_FINANCIAMIENTO deja de ser NULL):
-la pantalla nunca puede escribir "aprobo Fulano" por su cuenta.
+(C3, S18; T6a2b) Excepcion gerencial en la caja. 45_SP_AUTORIZAR_CREDITO valida
+su usuario y clave (igual que el login, con el mismo bloqueo por intentos),
+exige MOTIVO y emite un TOKEN de un solo uso que vence a los 10 minutos.
+HUELLA es el SHA-256 de la propuesta exacta (cliente, carrito, inicial, plazo,
+frecuencia y tasa): 45_SP_CREAR_FINANCIAMIENTO la recalcula con la venta real
+y solo consume el token si coincide (ID_FINANCIAMIENTO deja de ser NULL). Un
+token sin HUELLA (anterior a T6a2b) no habilita nada. La pantalla nunca puede
+escribir "aprobo Fulano" por su cuenta.
 */
 CREATE TABLE IF NOT EXISTS AUTORIZACIONES_CREDITO (
     TOKEN CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -215,6 +218,8 @@ CREATE TABLE IF NOT EXISTS AUTORIZACIONES_CREDITO (
     FECHA TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     EXPIRA DATETIME NOT NULL,
     ID_FINANCIAMIENTO INT NULL,
+    HUELLA CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    MOTIVO VARCHAR(255) NULL,
     PRIMARY KEY (TOKEN),
     CONSTRAINT UQ_AUTORIZACION_FINANCIAMIENTO UNIQUE (ID_FINANCIAMIENTO),
     CONSTRAINT FK_AUTORIZACION_USUARIO FOREIGN KEY (ID_USUARIO) REFERENCES USUARIOS (ID_USUARIO),
@@ -1049,17 +1054,30 @@ PBKDF2 que la app calcula con SP_LOGIN_PARAMETROS, igual que en el login; se
 compara con USUARIOS.CLAVE_SERVIDOR con el pepper del servidor. Comparte el
 bloqueo de SP_LOGIN_AUTENTICAR: 5 fallos en 15 minutos bloquean la cuenta,
 y cada intento queda en LOG_ACCESOS.
-Devuelve RESULTADO ('OK', 'CLAVE', 'BLOQUEADO', 'INACTIVO', 'SIN_PERMISO'),
-MINUTOS (del bloqueo) y TOKEN (solo con 'OK': un solo uso, 10 minutos).
+Devuelve RESULTADO ('OK', 'CLAVE', 'BLOQUEADO', 'INACTIVO', 'SIN_PERMISO',
+'MOTIVO', 'PROPUESTA'), MINUTOS (del bloqueo) y TOKEN (solo con 'OK': un solo
+uso, 10 minutos).
+(T6a2b) La autorizacion queda ligada a la propuesta: P_ID_CLIENTE, P_LINEAS
+(el mismo JSON de 45_SP_COTIZAR_FINANCIAMIENTO), P_INICIAL, P_PLAZO,
+P_FRECUENCIA y P_TASA forman la HUELLA; P_MOTIVO es obligatorio. Sin motivo
+('MOTIVO') o con la propuesta incompleta ('PROPUESTA') no se intenta la clave
+ni se registra un intento.
 Un usuario que todavia tiene la clave en el formato viejo tiene que iniciar
 sesion una vez antes de poder autorizar.
 */
 DROP PROCEDURE IF EXISTS 45_SP_AUTORIZAR_CREDITO //
 CREATE PROCEDURE 45_SP_AUTORIZAR_CREDITO(
     IN P_USUARIO VARCHAR(50),
-    IN P_CREDENCIAL VARCHAR(255)
+    IN P_CREDENCIAL VARCHAR(255),
+    IN P_ID_CLIENTE INT,
+    IN P_LINEAS LONGTEXT,
+    IN P_INICIAL DECIMAL(12, 2),
+    IN P_PLAZO INT,
+    IN P_FRECUENCIA VARCHAR(10),
+    IN P_TASA DECIMAL(9, 6),
+    IN P_MOTIVO VARCHAR(255)
 )
-BEGIN
+proc: BEGIN
     DECLARE v_ventana INT DEFAULT 15;
     DECLARE v_max_fallos INT DEFAULT 5;
     DECLARE v_fallos INT DEFAULT 0;
@@ -1074,12 +1092,24 @@ BEGIN
     DECLARE v_token CHAR(64) DEFAULT NULL;
     DECLARE v_lock INT DEFAULT NULL;
     DECLARE v_propia TINYINT DEFAULT 0;
+    DECLARE v_huella CHAR(64) DEFAULT NULL;
 
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
         IF v_propia = 1 THEN ROLLBACK; END IF;
         RESIGNAL;
     END;
+
+    IF TRIM(IFNULL(P_MOTIVO, '')) = '' THEN
+        SELECT 'MOTIVO' AS RESULTADO, 0 AS MINUTOS, NULL AS TOKEN;
+        LEAVE proc;
+    END IF;
+    IF P_ID_CLIENTE IS NULL OR P_LINEAS IS NULL OR NOT JSON_VALID(P_LINEAS)
+       OR P_INICIAL IS NULL OR P_PLAZO IS NULL OR P_TASA IS NULL
+       OR P_FRECUENCIA IS NULL OR P_FRECUENCIA NOT IN ('MENSUAL', 'QUINCENAL') THEN
+        SELECT 'PROPUESTA' AS RESULTADO, 0 AS MINUTOS, NULL AS TOKEN;
+        LEAVE proc;
+    END IF;
 
     -- Intentos del mismo usuario de a uno: se bloquea su fila hasta registrar
     -- el intento, asi dos pedidos en paralelo no leen el mismo conteo de
@@ -1139,9 +1169,24 @@ BEGIN
             CALL SP_REGISTRAR_ACCESO(v_id, P_USUARIO, 'EXITOSO');
             DELETE FROM AUTORIZACIONES_CREDITO
              WHERE ID_FINANCIAMIENTO IS NULL AND EXPIRA < NOW() - INTERVAL 1 DAY;
+            -- Misma huella que recalcula 45_SP_CREAR_FINANCIAMIENTO.
+            DROP TEMPORARY TABLE IF EXISTS TMP_AUTORIZACION_LINEAS;
+            CREATE TEMPORARY TABLE TMP_AUTORIZACION_LINEAS (
+                ID_PRODUCTO INT NULL, MONTO DECIMAL(12, 2) NULL
+            );
+            INSERT INTO TMP_AUTORIZACION_LINEAS (ID_PRODUCTO, MONTO)
+            SELECT J.PRODUCTO, J.MONTO
+              FROM JSON_TABLE(P_LINEAS, '$[*]' COLUMNS (
+                       PRODUCTO INT PATH '$.producto',
+                       MONTO DECIMAL(12, 2) PATH '$.monto')) J;
+            SELECT LOWER(SHA2(CONCAT_WS('|', 'T6A2B-V1', P_ID_CLIENTE, P_INICIAL, P_PLAZO, P_FRECUENCIA, P_TASA,
+                       IFNULL(GROUP_CONCAT(CONCAT(ID_PRODUCTO, ':', MONTO)
+                                           ORDER BY ID_PRODUCTO, MONTO SEPARATOR ','), '')), 256))
+              INTO v_huella FROM TMP_AUTORIZACION_LINEAS;
+            DROP TEMPORARY TABLE IF EXISTS TMP_AUTORIZACION_LINEAS;
             SET v_token = LOWER(SHA2(CONCAT(UUID(), UUID(), RAND(), NOW(6), v_id), 256));
-            INSERT INTO AUTORIZACIONES_CREDITO (TOKEN, ID_USUARIO, ID_EMPLEADO, EXPIRA)
-            VALUES (v_token, v_id, v_id_emp, NOW() + INTERVAL 10 MINUTE);
+            INSERT INTO AUTORIZACIONES_CREDITO (TOKEN, ID_USUARIO, ID_EMPLEADO, EXPIRA, HUELLA, MOTIVO)
+            VALUES (v_token, v_id, v_id_emp, NOW() + INTERVAL 10 MINUTE, v_huella, TRIM(P_MOTIVO));
             SELECT 'OK' AS RESULTADO, 0 AS MINUTOS, v_token AS TOKEN;
         END IF;
     END IF;
@@ -1161,8 +1206,12 @@ Crea el contrato de una venta fiada DENTRO de la transaccion del cierre
     "interes"}]): cantidad segun frecuencia, numeracion 1..n, montos,
     vencimientos futuros y crecientes, suma del capital = capital;
   - el cierre valida la capacidad por mes contra las cuotas reales; si hace
-    falta una excepcion, falla cerrado hasta recibir la autorizacion ligada
-    que implementa T6a2b. El token generico no habilita el alta.
+    falta una excepcion exige P_AUTORIZACION (T6a2b): vigente, sin usar, de
+    un aprobador ACTIVO con CREDITO_APROBAR y con la HUELLA de esta propuesta
+    (cliente, lineas reales, inicial, plazo, frecuencia y tasa). La consume y
+    registra aprobador, fecha y motivo. El tope global y la banda de tasa se
+    validan antes: ninguna autorizacion los saltea. Sin excepcion, un token
+    recibido se ignora y no se consume.
 Patron de transaccion propia: si nadie abrio una la abre y la cierra; si
 viene de adentro de otra, no la toca y RESIGNAL deja decidir al que llama.
 */
@@ -1202,6 +1251,10 @@ BEGIN
     DECLARE v_n INT;
     DECLARE v_cuotas INT;
     DECLARE v_aprueba INT DEFAULT NULL;
+    DECLARE v_motivo_aut VARCHAR(255) DEFAULT NULL;
+    DECLARE v_usuario_aut INT DEFAULT NULL;
+    DECLARE v_empleado_aut INT DEFAULT NULL;
+    DECLARE v_huella CHAR(64) DEFAULT NULL;
     DECLARE v_id INT;
     DECLARE v_periodos INT;
     DECLARE v_k INT;
@@ -1382,11 +1435,39 @@ BEGIN
             SET v_motivo_excepcion = 'REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL.';
         END IF;
     END IF;
-    -- T6a2b agrega el token ligado. Hasta entonces cualquier caso excepcional
-    -- falla cerrado; ni la sesion gerencial ni un token generico pueden saltarlo.
+    -- T6a2b: la excepcion solo pasa con la autorizacion ligada a esta propuesta.
     IF v_requiere = 1 THEN
-        SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT = 'ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.';
+        IF P_AUTORIZACION IS NULL THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.';
+        END IF;
+        SELECT LOWER(SHA2(CONCAT_WS('|', 'T6A2B-V1', v_cliente, P_INICIAL, P_PLAZO, P_FRECUENCIA, P_TASA_ESPERADA,
+                   IFNULL(GROUP_CONCAT(CONCAT(ID_PRODUCTO, ':', MONTO)
+                                       ORDER BY ID_PRODUCTO, MONTO SEPARATOR ','), '')), 256))
+          INTO v_huella FROM TMP_CREDITO_LINEAS;
+        -- Solo la fila del token se bloquea; el aprobador se revalida aparte.
+        SELECT ID_USUARIO, ID_EMPLEADO, MOTIVO INTO v_usuario_aut, v_empleado_aut, v_motivo_aut
+          FROM AUTORIZACIONES_CREDITO
+         WHERE TOKEN = P_AUTORIZACION
+           AND ID_FINANCIAMIENTO IS NULL
+           AND EXPIRA >= NOW()
+           AND HUELLA = v_huella
+           AND MOTIVO IS NOT NULL
+           FOR UPDATE;
+        IF v_usuario_aut IS NOT NULL AND EXISTS (
+            SELECT 1 FROM USUARIOS U
+              JOIN ROLES R ON R.ID_ROL = U.ID_ROL
+              JOIN ROL_PERMISO RP ON RP.ROL_NOMBRE = R.NOMBRE_ROL
+              JOIN PERMISOS P ON P.ID_PERMISO = RP.ID_PERMISO
+             WHERE U.ID_USUARIO = v_usuario_aut AND U.ESTADO = 'ACTIVO'
+               AND P.NOMBRE_PERMISO = 'CREDITO_APROBAR'
+        ) THEN
+            SET v_aprueba = v_empleado_aut;
+        END IF;
+        IF v_aprueba IS NULL THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA).';
+        END IF;
     END IF;
 
     -- 6. Contrato, lineas y cuotas (los excepcionales fallan antes del alta).
@@ -1412,6 +1493,7 @@ BEGIN
                'motivo_excepcion', v_motivo_excepcion,
                'plazo_meses', P_PLAZO, 'plazo_maximo', v_plazo_max,
                'frecuencia', P_FRECUENCIA, 'requiere_aprobacion', v_requiere,
+               'motivo_autorizacion', v_motivo_aut,
                'lineas', (SELECT JSON_ARRAYAGG(JSON_OBJECT(
                               'id_detalle_venta', L.ID_DETALLE_VENTA, 'id_producto', L.ID_PRODUCTO,
                               'monto', L.MONTO, 'id_promocion', L.ID_PROMOCION,
@@ -1432,7 +1514,10 @@ BEGIN
     INSERT INTO CUOTAS (ID_FINANCIAMIENTO, NUMERO, VENCIMIENTO, CAPITAL, INTERES)
     SELECT v_id, NUMERO, VENCIMIENTO, CAPITAL, INTERES
       FROM TMP_CREDITO_CUOTAS ORDER BY NUMERO;
-
+    IF v_aprueba IS NOT NULL THEN
+        UPDATE AUTORIZACIONES_CREDITO SET ID_FINANCIAMIENTO = v_id
+         WHERE TOKEN = P_AUTORIZACION AND ID_FINANCIAMIENTO IS NULL;
+    END IF;
 
     DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_LINEAS;
     DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_CUOTAS;

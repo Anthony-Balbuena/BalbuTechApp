@@ -7,7 +7,8 @@ mensuales, con interés opcional.
 - **Fase C4/T5:** abonos, reversos auditados, cartera y estado de cuenta.
 - **T6a1:** perfil laboral/ingreso persistente, con acceso limitado a `CREDITO_VENDER`.
 - **T6a2a:** elegibilidad, capacidad mensual, historial móvil, bandas de tasa y revalidación al crear; las excepciones fallan cerradas hasta T6a2b.
-- **T6a2b/T6b:** autorización gerencial ligada a la propuesta y cotizador independiente en la app (pendientes).
+- **T6a2b:** excepción gerencial con motivo obligatorio y autorización de un solo uso ligada a la propuesta exacta (migración `2026-12-22-credito-autorizacion-a2b`).
+- **T6b:** cotizador independiente en la app (pendiente).
 
 - **Archivo:** `modulos/45-CREDITO.sql`. Es idempotente: se puede reimportar.
 - **Bases existentes:** `db/migraciones/2026-12-16-credito-esquema.sql` instala C2/C3; `db/migraciones/2026-12-20-credito-abonos.sql` instala C4.
@@ -102,7 +103,7 @@ Cada línea de venta entra en un solo contrato (`UQ_FINANCIAMIENTO_LINEA_DETALLE
 
 ### AUTORIZACIONES_CREDITO
 
-El token genérico legado dura 10 minutos y no habilita excepciones de T6a2a. Si la evaluación requiere excepción, `45_SP_CREAR_FINANCIAMIENTO` falla cerrado con `ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.`. T6a2b agregará la autorización de un solo uso ligada a cliente/carrito/términos/tasa; ni el token genérico ni una sesión gerencial la sustituyen.
+Cada token dura 10 minutos y sirve una sola vez. Guarda `MOTIVO` (obligatorio) y `HUELLA`: el SHA-256 de la propuesta exacta (cliente, líneas producto/monto, inicial, plazo, frecuencia y tasa). Al crear, `45_SP_CREAR_FINANCIAMIENTO` recalcula la huella con las líneas reales de la venta y solo consume un token vigente, sin usar, con la misma huella y de un aprobador que sigue `ACTIVO` con `CREDITO_APROBAR`; si no, responde `ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA).`. Sin token, una excepción sigue fallando con `ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.`. Los tokens anteriores a T6a2b (sin huella) y la sesión abierta de un gerente no habilitan nada. El contrato registra el aprobador (`ID_EMPLEADO_APRUEBA`), la fecha (`FECHA_APROBACION`) y `motivo_autorizacion` en `CONDICIONES`.
 
 ### PERFIL_CREDITO_CLIENTE (T6a1)
 
@@ -136,8 +137,7 @@ recomendada/mínima/máxima, capacidad y los datos de excepción. Fuera de banda
 Al crear, `45_SP_CREAR_FINANCIAMIENTO` bloquea primero la fila `CLIENTES` (`FOR UPDATE`), vuelve
 a calcular las condiciones y valida la tasa y capacidad contra las cuotas reales dentro de la
 misma transacción. Los cierres del mismo cliente se serializan; las cotizaciones no bloquean ni
-reservan. En T6a2a, cualquier excepción falla cerrada hasta que T6a2b implemente la autorización
-ligada.
+reservan. Una excepción solo pasa con la autorización gerencial ligada a esa propuesta (T6a2b).
 
 ### CUOTAS
 
@@ -248,7 +248,7 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
   - plazo máximo = el menor de las líneas;
   - tasa = promedio ponderado por monto, con 6 decimales.
 - **Rechazos de elegibilidad:** sin cédula/perfil completo, sin tasa aplicable o deuda activa más capital nuevo por encima del límite global.
-- **Excepciones de autoaprobación:** antigüedad menor a seis meses, mora actual o cuota por encima de la capacidad; en T6a2a el alta las rechaza hasta que T6a2b implemente la autorización ligada.
+- **Excepciones de autoaprobación:** antigüedad menor a seis meses, mora actual o cuota por encima de la capacidad; el alta las acepta solo con la autorización gerencial ligada (T6a2b); nunca superan el tope global ni la banda de tasa.
 
 ### SP públicos (permiso `CREDITO_VENDER`)
 
@@ -258,7 +258,7 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
 | `45_SP_EVALUAR_TASA_CANDIDATA(lineas, cliente, inicial, plazo, frecuencia, tasa)` | Solo lee/no reserva; devuelve `APLICA`/`NO_APLICA`, perfil, recomendada/mínima/máxima, capacidad y motivo de excepción. La tasa candidata usa su propia cuota; quincenal estima dos periodos por mes. |
 | `45_SP_GUARDAR_PERFIL_CREDITO(cliente, ingreso, fecha_inicio_empleo)` | Guarda/actualiza el perfil; exige sesión `CREDITO_VENDER`, ingreso > 0 y fecha laboral no futura; el actor se toma de la sesión y queda auditado. |
 | `45_SP_OBTENER_PERFIL_CREDITO(cliente)` | Devuelve los datos sensibles solo con `CREDITO_VENDER`; sin perfil devuelve cero filas. `CREDITO_VER` se rechaza por la guarda de base. |
-| `45_SP_AUTORIZAR_CREDITO(usuario, credencial)` | Clave del supervisor: el derivado PBKDF2 de la app, igual que en el login, con su bloqueo de 5 fallos en 15 minutos. Bloquea la fila del usuario mientras cuenta y registra el intento, así los intentos en paralelo no se saltean el bloqueo. Exige `CREDITO_APROBAR`. Devuelve `RESULTADO` (`OK`, `CLAVE`, `BLOQUEADO`, `INACTIVO`, `SIN_PERMISO`), `MINUTOS` y `TOKEN`. |
+| `45_SP_AUTORIZAR_CREDITO(usuario, credencial, cliente, lineas, inicial, plazo, frecuencia, tasa, motivo)` | Excepción gerencial (T6a2b). Sin motivo devuelve `MOTIVO` y con la propuesta incompleta `PROPUESTA`, sin intentar la clave. Clave del gerente: el derivado PBKDF2 de la app, igual que en el login, con su bloqueo de 5 fallos en 15 minutos. Bloquea la fila del usuario mientras cuenta y registra el intento, así los intentos en paralelo no se saltean el bloqueo. Exige `CREDITO_APROBAR`. Devuelve `RESULTADO` (`OK`, `CLAVE`, `BLOQUEADO`, `INACTIVO`, `SIN_PERMISO`, `MOTIVO`, `PROPUESTA`), `MINUTOS` y `TOKEN` ligado a la propuesta. |
 | `45_SP_CREAR_FINANCIAMIENTO(venta, inicial, plazo, frecuencia, tasa_cotizada, cuotas JSON, autorizacion, empleado)` | Corre dentro de la transacción del cierre (ver abajo). |
 
 ### Lo que valida `45_SP_CREAR_FINANCIAMIENTO`
@@ -275,7 +275,7 @@ Este SP no confía en la pantalla:
     cada cuota es `saldo × tasa / (100 % × periodos)`, redondeado half-up en
     aritmética entera exacta. Las cuotas son iguales salvo la última, que no
     se aparta más de 2 centavos por cuota.
-- **Aprobación:** antigüedad insuficiente, mora actual o capacidad excedida hacen fallar el alta con `ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.`. T6a2a no acepta el token genérico ni el permiso de una sesión gerencial como excepción; esa ruta corresponde a T6a2b.
+- **Aprobación:** antigüedad insuficiente, mora actual o capacidad excedida exigen un token de `45_SP_AUTORIZAR_CREDITO` ligado a la propuesta; sin él el alta falla con `ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.` y con uno vencido, usado, distinto o de un aprobador sin permiso, con `ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA).`. El tope global y la banda de tasa se validan antes y ninguna autorización los saltea.
 
 El contrato nace `ACTIVO` con sus líneas, sus cuotas y la copia JSON de las
 condiciones.
