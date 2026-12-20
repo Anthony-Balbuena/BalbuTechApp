@@ -364,6 +364,22 @@ SQL
     try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3b, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_ok, @emp_v)"
     err "$BAD" "S18 la autorizacion es de un solo uso"
     chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v3b) = 0" "S18 el reuso no deja contrato"
+    # Token legado sin huella, carrito truncado por group_concat_max_len, y
+    # mismo carrito en otro orden y con otro formato decimal.
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_bajo, 0.00, 'ZZCRA-V3C', NOW())//\nSET @v3c = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3c, @CAR, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3c, @CEL, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v3c, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
+    printf "SET @t_legado = REPEAT('e', 64)//\nINSERT INTO AUTORIZACIONES_CREDITO (TOKEN, ID_USUARIO, ID_EMPLEADO, EXPIRA) SELECT @t_legado, ID_USUARIO, @emp_g, NOW() + INTERVAL 10 MINUTE FROM USUARIOS WHERE USUARIO = 'zzcra_ger'//\nSET @vistos = CONCAT_WS(',', @vistos, @t_legado)//\n"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3c, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_legado, @emp_v)"
+    err "$BAD" "S18 un token legado sin huella no autoriza"
+    aut3 A_TRU zzcra_ger dk-zzcra "$M"; toma t_tru
+    printf "SET @gcml = @@SESSION.group_concat_max_len//\nSET SESSION group_concat_max_len = 4//\n"
+    aut3 ATR zzcra_ger dk-zzcra "$M"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3c, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_tru, @emp_v)"
+    err "$BAD" "S18 un carrito truncado no coincide con ninguna huella"
+    printf "SET SESSION group_concat_max_len = @gcml//\n"
+    chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v3c) = 0 AND (SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO WHERE TOKEN IN (@t_legado, @t_tru) AND ID_FINANCIAMIENTO IS NOT NULL) = 0" "S18 los rechazos no dejan contrato ni consumen tokens"
+    aut A_ORD zzcra_ger dk-zzcra @cli_bajo "JSON_ARRAY(JSON_OBJECT('producto', @CAR, 'monto', '2000'), JSON_OBJECT('producto', @CEL, 'monto', '30000.0'))" 3400.0 6 MENSUAL 12.375000 "$M"; toma t_ord
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3c, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_ord, @emp_v)"
+    chk "@err IS NULL AND (SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO A JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = A.ID_FINANCIAMIENTO WHERE A.TOKEN = @t_ord AND F.ID_VENTA = @v3c) = 1" "S18 el mismo carrito en otro orden y formato decimal se consume una vez"
     printf "DO SLEEP(1.2)//\n"
     for n in 1 2 3 4 5; do aut3 "AF$n" zzcra_ger dk-mal "$M"; done
     aut3 A4 zzcra_ger dk-zzcra "$M"
@@ -422,6 +438,7 @@ espera AM1 "MOTIVO${T}0${T}NULL" "S18 el motivo es obligatorio"
 espera AM2 "MOTIVO${T}0${T}NULL" "S18 un motivo en blanco no vale"
 espera AP1 "PROPUESTA${T}0${T}NULL" "S18 la autorizacion exige el cliente de la propuesta"
 espera AP2 "PROPUESTA${T}0${T}NULL" "S18 la autorizacion exige una frecuencia valida"
+espera ATR "PROPUESTA${T}0${T}NULL" "S18 un carrito que no entra en la huella falla cerrado"
 printf '%s\n' "$(fila A3)" | grep -qE "^OK${T}0${T}[0-9a-f]{64}$" \
     && echo "OK: S18 el gerente obtiene una autorizacion de 64 caracteres" \
     || { echo "FALLO: autorizacion del gerente (obtenido: $(fila A3))" >&2; fallos=$((fallos + 1)); }

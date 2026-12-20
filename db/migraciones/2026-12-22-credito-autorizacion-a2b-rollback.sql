@@ -3,6 +3,13 @@
 -- was already approved with a T6a2b authorization, because dropping MOTIVO and
 -- HUELLA would erase that audit trail; resolve it with the owner first.
 -- 45_SP_AUTORIZAR_CREDITO returns to its 2-parameter signature: roll back the app too.
+--
+-- AFTER running it (both routines are recreated with DROP + CREATE):
+--   1. python3 db/injectar-guardas.py <DB> --aplicar
+--      (recreated routines come back without injected permission guards)
+--   2. bash db/aplicar-grants.sh <DB>   (as root)
+--      (DROP PROCEDURE removes the app's EXECUTE grant on those routines)
+--   3. bash db/verificar-esquema.sh
 SET NAMES utf8mb4;
 DELIMITER //
 DROP PROCEDURE IF EXISTS TMP_ROLLBACK_A2B_GUARDA //

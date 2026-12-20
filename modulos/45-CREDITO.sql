@@ -1093,12 +1093,16 @@ proc: BEGIN
     DECLARE v_lock INT DEFAULT NULL;
     DECLARE v_propia TINYINT DEFAULT 0;
     DECLARE v_huella CHAR(64) DEFAULT NULL;
+    DECLARE v_lineas LONGTEXT DEFAULT NULL;
+    DECLARE v_lineas_cortadas TINYINT DEFAULT 0;
 
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
         IF v_propia = 1 THEN ROLLBACK; END IF;
         RESIGNAL;
     END;
+    -- 1260 = GROUP_CONCAT cortado (error en modo estricto, aviso si no).
+    DECLARE CONTINUE HANDLER FOR 1260 SET v_lineas_cortadas = 1;
 
     IF TRIM(IFNULL(P_MOTIVO, '')) = '' THEN
         SELECT 'MOTIVO' AS RESULTADO, 0 AS MINUTOS, NULL AS TOKEN;
@@ -1179,11 +1183,19 @@ proc: BEGIN
               FROM JSON_TABLE(P_LINEAS, '$[*]' COLUMNS (
                        PRODUCTO INT PATH '$.producto',
                        MONTO DECIMAL(12, 2) PATH '$.monto')) J;
-            SELECT LOWER(SHA2(CONCAT_WS('|', 'T6A2B-V1', P_ID_CLIENTE, P_INICIAL, P_PLAZO, P_FRECUENCIA, P_TASA,
-                       IFNULL(GROUP_CONCAT(CONCAT(ID_PRODUCTO, ':', MONTO)
-                                           ORDER BY ID_PRODUCTO, MONTO SEPARATOR ','), '')), 256))
-              INTO v_huella FROM TMP_AUTORIZACION_LINEAS;
+            -- Un carrito que no entra en group_concat_max_len no se puede ligar:
+            -- falla cerrado en vez de firmar un prefijo truncado.
+            SELECT IFNULL(GROUP_CONCAT(CONCAT(ID_PRODUCTO, ':', MONTO)
+                                       ORDER BY ID_PRODUCTO, MONTO SEPARATOR ','), '')
+              INTO v_lineas FROM TMP_AUTORIZACION_LINEAS;
             DROP TEMPORARY TABLE IF EXISTS TMP_AUTORIZACION_LINEAS;
+            IF v_lineas_cortadas = 1 OR CHAR_LENGTH(v_lineas) >= @@SESSION.group_concat_max_len THEN
+                SELECT 'PROPUESTA' AS RESULTADO, 0 AS MINUTOS, NULL AS TOKEN;
+                IF v_propia = 1 THEN COMMIT; END IF;
+                LEAVE proc;
+            END IF;
+            SET v_huella = LOWER(SHA2(CONCAT_WS('|', 'T6A2B-V1', P_ID_CLIENTE, P_INICIAL, P_PLAZO,
+                                                P_FRECUENCIA, P_TASA, v_lineas), 256));
             SET v_token = LOWER(SHA2(CONCAT(UUID(), UUID(), RAND(), NOW(6), v_id), 256));
             INSERT INTO AUTORIZACIONES_CREDITO (TOKEN, ID_USUARIO, ID_EMPLEADO, EXPIRA, HUELLA, MOTIVO)
             VALUES (v_token, v_id, v_id_emp, NOW() + INTERVAL 10 MINUTE, v_huella, TRIM(P_MOTIVO));
@@ -1255,6 +1267,8 @@ BEGIN
     DECLARE v_usuario_aut INT DEFAULT NULL;
     DECLARE v_empleado_aut INT DEFAULT NULL;
     DECLARE v_huella CHAR(64) DEFAULT NULL;
+    DECLARE v_lineas LONGTEXT DEFAULT NULL;
+    DECLARE v_lineas_cortadas TINYINT DEFAULT 0;
     DECLARE v_id INT;
     DECLARE v_periodos INT;
     DECLARE v_k INT;
@@ -1273,6 +1287,8 @@ BEGIN
         IF v_propia = 1 THEN ROLLBACK; END IF;
         RESIGNAL;
     END;
+    -- 1260 = GROUP_CONCAT cortado (error en modo estricto, aviso si no).
+    DECLARE CONTINUE HANDLER FOR 1260 SET v_lineas_cortadas = 1;
 
     IF @@in_transaction = 0 THEN
         START TRANSACTION;
@@ -1441,10 +1457,14 @@ BEGIN
             SIGNAL SQLSTATE '45000'
                 SET MESSAGE_TEXT = 'ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.';
         END IF;
-        SELECT LOWER(SHA2(CONCAT_WS('|', 'T6A2B-V1', v_cliente, P_INICIAL, P_PLAZO, P_FRECUENCIA, P_TASA_ESPERADA,
-                   IFNULL(GROUP_CONCAT(CONCAT(ID_PRODUCTO, ':', MONTO)
-                                       ORDER BY ID_PRODUCTO, MONTO SEPARATOR ','), '')), 256))
-          INTO v_huella FROM TMP_CREDITO_LINEAS;
+        SELECT IFNULL(GROUP_CONCAT(CONCAT(ID_PRODUCTO, ':', MONTO)
+                                   ORDER BY ID_PRODUCTO, MONTO SEPARATOR ','), '')
+          INTO v_lineas FROM TMP_CREDITO_LINEAS;
+        -- Lineas truncadas por group_concat_max_len: sin huella, ningun token coincide.
+        IF v_lineas_cortadas = 0 AND CHAR_LENGTH(v_lineas) < @@SESSION.group_concat_max_len THEN
+            SET v_huella = LOWER(SHA2(CONCAT_WS('|', 'T6A2B-V1', v_cliente, P_INICIAL, P_PLAZO,
+                                                P_FRECUENCIA, P_TASA_ESPERADA, v_lineas), 256));
+        END IF;
         -- Solo la fila del token se bloquea; el aprobador se revalida aparte.
         SELECT ID_USUARIO, ID_EMPLEADO, MOTIVO INTO v_usuario_aut, v_empleado_aut, v_motivo_aut
           FROM AUTORIZACIONES_CREDITO
