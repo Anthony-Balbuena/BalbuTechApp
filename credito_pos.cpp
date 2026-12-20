@@ -423,6 +423,14 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
         mostrarCuotas(cuotas.cuotas);
         plan.cuotasJson = cuotasJson(cuotas.cuotas);
 
+        if (plan.inicial > 0 && !elegirMetodoPago(plan.idMetodoPago, "ID metodo para la inicial: ")) return false;
+        string confirmar = leerDatoSeguro("Confirmar la venta fiada? (s/n): ");
+        if (confirmar != "s" && confirmar != "S") {
+            cout << "Venta fiada cancelada: no se registro nada." << endl;
+            return false;
+        }
+        // La clave del gerente va DESPUES de confirmar: la autorizacion es un
+        // registro en la base y cancelar antes no tiene que dejar ninguno (S23).
         if (requiere) {
             cout << "Hace falta la autorizacion de un gerente." << endl;
             bool ok = false;
@@ -438,12 +446,6 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
             }
             if (!ok) return false;
             cout << VERDE << "Excepcion autorizada para esta cotizacion." << RESET << endl;
-        }
-        if (plan.inicial > 0 && !elegirMetodoPago(plan.idMetodoPago, "ID metodo para la inicial: ")) return false;
-        string confirmar = leerDatoSeguro("Confirmar la venta fiada? (s/n): ");
-        if (confirmar != "s" && confirmar != "S") {
-            cout << "Venta fiada cancelada: no se registro nada." << endl;
-            return false;
         }
         return true;
     } catch (const sql::SQLException &e) {

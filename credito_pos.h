@@ -13,7 +13,8 @@
 //   1. cotizarFinanciamiento: TODO lo interactivo, ANTES de abrir la transaccion:
 //      cliente (y su cedula si le falta), inicial, plazo, frecuencia,
 //      cotizacion de la base, simulacion de cuotas (calculadora_credito),
-//      clave del supervisor si hace falta, metodo de pago y confirmacion.
+//      metodo de pago, confirmacion y, si hace falta, clave y motivo del
+//      gerente (despues de confirmar: cancelar no deja autorizacion).
 //   2. registrarFiado: DENTRO de la transaccion del cierre (despues de las
 //      lineas): verifica el total, registra la inicial y crea el contrato.
 //      Si devuelve false, el cierre revierte todo (S11).

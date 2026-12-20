@@ -303,16 +303,39 @@ igual "$(N "SELECT TASA_ANUAL FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2;")" '1
 
 # Excepcion: perfil de baja capacidad, motivo vacio rechazado y autorizacion admin.
 N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=1000 WHERE ID_CLIENTE=$cli2;" >/dev/null
+# Cancelar en "Confirmar la venta fiada?" no deja venta ni autorizacion:
+# la clave del gerente se pide recien despues de confirmar.
+tok0="$(N "SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO;")"
+ven0="$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli2;")"
+stock0="$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")"
+out8="$TMP/excepcion-cancelada.txt"
+if cotizacion "$out8" "$cli2" existente; then
+    escribir 'c\n'
+    esperar "$out8" "ID metodo para la inicial: " && escribir "$met\n"
+    if esperar "$out8" "Confirmar la venta fiada? (s/n): "; then
+        escribir 'n\n'
+        esperar "$out8" "Venta fiada cancelada: no se registro nada." || fallo "excepcion cancelada" "no informo la cancelacion"
+    else
+        fallo "excepcion cancelada" "pidio otra cosa antes de confirmar"
+    fi
+else
+    fallo "excepcion cancelada" "no llego a cotizar"
+fi
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(N "SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO;")" "$tok0" "S23 cancelar no deja autorizacion gerencial"
+igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli2;")" "$ven0" "S23 cancelar no deja venta"
+igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")" "$stock0" "S23 cancelar no toca stock"
+
 out7="$TMP/excepcion.txt"
 if cotizacion "$out7" "$cli2" existente; then
     escribir 'c\n'
+    esperar "$out7" "ID metodo para la inicial: " && escribir "$met\n"
+    esperar "$out7" "Confirmar la venta fiada? (s/n): " && escribir 's\n'
     if esperar "$out7" "Usuario del gerente (Enter = cancelar): "; then
         escribir "$BALBU_USER\n$BALBU_PASS\n\n"
         esperar "$out7" "El motivo de la excepcion es obligatorio." || fallo "excepcion" "acepto motivo vacio"
         escribir "$BALBU_USER\n$BALBU_PASS\nZZ POSCRED EXCEPCION\n"
         esperar "$out7" "Excepcion autorizada para esta cotizacion." || fallo "excepcion" "no autorizo"
-        esperar "$out7" "ID metodo para la inicial: " && escribir "$met\n"
-        esperar "$out7" "Confirmar la venta fiada? (s/n): " && escribir 's\n'
         esperar "$out7" "La venta queda EN_PROCESO hasta terminar de pagar." || fallo "excepcion" "no confirmo"
     else
         fallo "excepcion" "no pidio gerente"
