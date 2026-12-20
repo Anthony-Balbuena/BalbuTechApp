@@ -399,6 +399,8 @@ visible**. Cada opción pide un permiso; `Volver` es siempre visible.
 
 ### Mapa del submenú de Ventas
 
+La venta fiada se realiza en `Cotizar financiamiento` con `CREDITO_VENDER`; Venta rápida ya no ofrece la opción `f` y conserva el cierre de contado.
+
 El submenú conserva el orden histórico y agrega la cotización de crédito antes de
 `Volver` (21 opciones en total); **numera solo lo visible**. Cada opción pide un permiso; `Volver` es siempre visible.
 

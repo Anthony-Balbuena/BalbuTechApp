@@ -324,54 +324,55 @@ bool seleccionarClienteCredito(int &idCliente)
     }
 }
 
-void cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente)
+bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, PlanFiado &plan)
 {
     try {
         const string json = lineasJson(lineas);
         Centavos inicial = 0;
-        if (!leerMonto("Inicial (RD$): ", inicial)) return;
+        if (!leerMonto("Inicial (RD$): ", inicial)) return false;
         int plazo = (int)leerNumeroConIntentos("Plazo en meses: ", 1, 12);
         string f = leerDatoSeguro("Frecuencia: 1 = mensual, 2 = quincenal: ");
-        if (f != "1" && f != "2") { cout << "Frecuencia invalida." << endl; return; }
+        if (f != "1" && f != "2") { cout << "Frecuencia invalida." << endl; return false; }
         string frecuencia = f == "1" ? "MENSUAL" : "QUINCENAL";
         Frecuencia frec = f == "1" ? Frecuencia::Mensual : Frecuencia::Quincenal;
         Cotizacion elegida;
-        if (!cotizar(json, idCliente, inicial, plazo, elegida)) return;
+        if (!cotizar(json, idCliente, inicial, plazo, elegida)) return false;
         if (elegida.estado == "NO_FINANCIABLE" && elegida.motivo == MOTIVO_SIN_CEDULA) {
             cout << elegida.motivo << endl;
-            if (!cargarCedula(idCliente, true) || !cotizar(json, idCliente, inicial, plazo, elegida)) return;
+            if (!cargarCedula(idCliente, true) || !cotizar(json, idCliente, inicial, plazo, elegida)) return false;
         }
-        if (elegida.estado != "OK") { cout << "No se puede financiar: " << elegida.motivo << endl; return; }
+        if (elegida.estado != "OK") { cout << "No se puede financiar: " << elegida.motivo << endl; return false; }
         mostrarCotizacion(elegida);
         struct Alternativa { int plazo; Centavos cuota; Centavos interes; };
         vector<Alternativa> alternativas;
         int maximo = 0;
-        try { maximo = stoi(elegida.plazoMaximo); } catch (const exception &) { return; }
+        try { maximo = stoi(elegida.plazoMaximo); } catch (const exception &) { return false; }
         for (int mes = 1; mes <= maximo && mes <= 12; ++mes) {
             Cotizacion q = elegida;
-            if (mes != plazo && !cotizar(json, idCliente, inicial, mes, q)) return;
+            if (mes != plazo && !cotizar(json, idCliente, inicial, mes, q)) return false;
             if (q.estado != "OK") continue;
             Centavos capital = 0;
             TasaMicro tasa = 0;
-            if (!parsearDecimal(q.capital, 2, capital) || !parsearDecimal(q.tasa, 6, tasa)) return;
+            if (!parsearDecimal(q.capital, 2, capital) || !parsearDecimal(q.tasa, 6, tasa)) return false;
             ResultadoCuotas c = calcularCuotas({capital, mes, frec, tasa, fechaDeHoy()});
             if (!c.ok || c.cuotas.empty()) continue;
             Centavos interes = 0;
             for (const Cuota &cuota : c.cuotas) {
-                if (cuota.interes > INT64_MAX - interes) return;
+                if (cuota.interes > INT64_MAX - interes) return false;
                 interes += cuota.interes;
             }
             alternativas.push_back({mes, c.cuotas.front().total(), interes});
         }
         Centavos interesElegido = -1;
         for (const auto &a : alternativas) if (a.plazo == plazo) interesElegido = a.interes;
-        if (interesElegido < 0) { cout << "No se pudo calcular el plazo elegido." << endl; return; }
+        if (interesElegido < 0) { cout << "No se pudo calcular el plazo elegido." << endl; return false; }
         cout << "\n--- TABLA DE ALTERNATIVAS ---\nPlazo | Cuota | Interes total | Ahorro\n";
         for (const auto &a : alternativas)
             cout << (a.plazo == plazo ? "* " : "  ") << a.plazo << " | RD$" << formatearMonto(a.cuota)
                  << " | RD$" << formatearMonto(a.interes) << " | "
                  << (a.plazo == plazo ? "—" : "RD$" + formatearMonto(interesElegido - a.interes)) << endl;
 
+        bool aplica = false, requiere = elegida.requiereAprobacion;
         auto evaluar = [&](const string &tasa, bool mostrarBanda) -> bool {
             unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
                 "CALL 45_SP_EVALUAR_TASA_CANDIDATA(?, ?, ?, ?, ?, ?)"));
@@ -380,6 +381,9 @@ void cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente)
             unique_ptr<sql::ResultSet> r(p->executeQuery());
             if (!r->next()) { r.reset(); drenarResultados(p.get()); return false; }
             string resultado = columna(r.get(), "RESULTADO");
+            aplica = resultado == "APLICA";
+            bool requiereEvaluacion = columna(r.get(), "REQUIERE_APROBACION") == "1";
+            if (aplica) requiere = elegida.requiereAprobacion || requiereEvaluacion;
             if (mostrarBanda) {
                 cout << "Tasa recomendada: " << columna(r.get(), "TASA_RECOMENDADA") << " %\n"
                      << "Tasa minima: " << columna(r.get(), "TASA_MINIMA") << " %\n"
@@ -392,97 +396,35 @@ void cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente)
             r.reset(); drenarResultados(p.get());
             return true;
         };
-        if (!evaluar(elegida.tasa, true)) return;
+        if (!evaluar(elegida.tasa, true) || !aplica) return false;
+        string seleccionada = elegida.tasa;
         while (true) {
             string tasa = leerDatoSeguro("Tasa candidata (Enter = cancelar, c = confirmar): ");
-            if (tasa.empty()) { cout << "Cotizacion cancelada." << endl; return; }
-            if (tasa == "c" || tasa == "C") { cout << "Confirmacion pendiente para la siguiente fase." << endl; return; }
+            if (tasa.empty()) { cout << "Cotizacion cancelada." << endl; return false; }
+            if (tasa == "c" || tasa == "C") break;
             TasaMicro valor = 0;
             if (!parsearDecimal(tasa, 6, valor) || valor < 0) { cout << "Tasa invalida." << endl; continue; }
-            if (!evaluar(tasa, false)) return;
+            if (!evaluar(tasa, false)) return false;
+            if (aplica) seleccionada = tasa;
         }
-    } catch (const sql::SQLException &e) {
-        cout << ROJO << "No se pudo cotizar: " << e.what() << RESET << endl;
-    } catch (const CancelarOperacionException &e) {
-        cout << "\n[!] " << e.what() << endl;
-    }
-}
-
-bool prepararFiado(const vector<LineaFiado> &lineas, PlanFiado &plan)
-{
-    cout << "\n--- VENTA FIADA ---" << endl;
-    try {
         plan = PlanFiado{};
-        for (const LineaFiado &l : lineas) plan.precio += l.monto;
-        const string json = lineasJson(lineas);
-
-        string cliStr = leerDatoSeguro("ID cliente: ");
-        if (!esNumerico(cliStr)) {
-            cout << ROJO << "ID cliente invalido." << RESET << endl;
-            return false;
-        }
-        plan.idCliente = stoi(cliStr);
-
-        Cotizacion q;
-        bool aceptada = false;
-        for (int intento = 1; intento <= MAX_INTENTOS && !aceptada; ++intento) {
-            cout << "Total de la venta: RD$" << formatearMonto(plan.precio) << endl;
-            if (!leerMonto("Inicial (RD$): ", plan.inicial)) return false;
-            plan.plazoMeses = (int)leerNumeroConIntentos("Plazo en meses: ", 1, 600);
-            bool frecuenciaValida = false;
-            for (int intentoFrecuencia = 1; intentoFrecuencia <= MAX_INTENTOS && !frecuenciaValida;
-                 ++intentoFrecuencia) {
-                string f = leerDatoSeguro("Frecuencia: 1 = mensual, 2 = quincenal (Enter = mensual): ");
-                if (f.empty() || f == "1") {
-                    plan.frecuencia = "MENSUAL";
-                    frecuenciaValida = true;
-                } else if (f == "2") {
-                    plan.frecuencia = "QUINCENAL";
-                    frecuenciaValida = true;
-                } else {
-                    cout << ROJO << "Frecuencia invalida: elige 1 o 2 (intento " << intentoFrecuencia
-                         << " de " << MAX_INTENTOS << ")." << RESET << endl;
-                }
-            }
-            if (!frecuenciaValida) return false;
-
-            if (!cotizar(json, plan.idCliente, plan.inicial, plan.plazoMeses, q)) return false;
-            if (q.estado == "NO_FINANCIABLE" && q.motivo == MOTIVO_SIN_CEDULA) {
-                cout << AMARILLO << "[!] " << q.motivo << RESET << endl;
-                if (!cargarCedula(plan.idCliente)) return false;
-                if (!cotizar(json, plan.idCliente, plan.inicial, plan.plazoMeses, q)) return false;
-            }
-            if (q.estado == "OK") {
-                aceptada = true;
-            } else {
-                cout << ROJO << "No se puede financiar: " << q.motivo << RESET << endl;
-                if (intento < MAX_INTENTOS) cout << "Proba con otra inicial o plazo." << endl;
-            }
-        }
-        if (!aceptada) return false;
-        mostrarCotizacion(q);
-
+        plan.idCliente = idCliente;
+        if (!parsearDecimal(elegida.precio, 2, plan.precio)) return false;
+        plan.inicial = inicial;
+        plan.plazoMeses = plazo;
+        plan.frecuencia = frecuencia;
+        plan.tasa = seleccionada;
+        cout << "Tasa seleccionada: " << plan.tasa << " %" << endl;
         Centavos capital = 0;
         TasaMicro tasa = 0;
-        if (!parsearDecimal(q.capital, 2, capital) || !parsearDecimal(q.tasa, 6, tasa)) {
-            cout << ROJO << "La cotizacion trajo montos ilegibles." << RESET << endl;
-            return false;
-        }
-        const Frecuencia frec = plan.frecuencia == "QUINCENAL" ? Frecuencia::Quincenal : Frecuencia::Mensual;
-        ResultadoCuotas cuotas = calcularCuotas({capital, plan.plazoMeses, frec, tasa, fechaDeHoy()});
-        if (!cuotas.ok) {
-            cout << ROJO << cuotas.error << RESET << endl;
-            return false;
-        }
+        if (!parsearDecimal(elegida.capital, 2, capital) || !parsearDecimal(plan.tasa, 6, tasa)) return false;
+        ResultadoCuotas cuotas = calcularCuotas({capital, plazo, frec, tasa, fechaDeHoy()});
+        if (!cuotas.ok) { cout << ROJO << cuotas.error << RESET << endl; return false; }
         mostrarCuotas(cuotas.cuotas);
-        plan.tasa = q.tasa;
         plan.cuotasJson = cuotasJson(cuotas.cuotas);
 
-        if (q.requiereAprobacion) {
-            // Siempre usuario, clave y motivo del gerente: la base liga la
-            // autorizacion a esta propuesta (la sesion abierta no alcanza).
-            cout << AMARILLO << "[!] " << (q.motivo.empty() ? "Este credito requiere excepcion." : q.motivo)
-                 << " Hace falta la autorizacion de un gerente." << RESET << endl;
+        if (requiere) {
+            cout << "Hace falta la autorizacion de un gerente." << endl;
             bool ok = false;
             for (int intento = 1; intento <= MAX_INTENTOS && !ok; ++intento) {
                 string usuario = leerDatoSeguro("Usuario del gerente (Enter = cancelar): ");
@@ -497,20 +439,21 @@ bool prepararFiado(const vector<LineaFiado> &lineas, PlanFiado &plan)
             if (!ok) return false;
             cout << VERDE << "Excepcion autorizada para esta cotizacion." << RESET << endl;
         }
-
         if (plan.inicial > 0 && !elegirMetodoPago(plan.idMetodoPago, "ID metodo para la inicial: ")) return false;
-
         string confirmar = leerDatoSeguro("Confirmar la venta fiada? (s/n): ");
         if (confirmar != "s" && confirmar != "S") {
             cout << "Venta fiada cancelada: no se registro nada." << endl;
             return false;
         }
         return true;
+    } catch (const sql::SQLException &e) {
+        cout << ROJO << "No se pudo cotizar: " << e.what() << RESET << endl;
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
-        return false;
     }
+    return false;
 }
+
 
 bool registrarFiado(int idVenta, int idEmpleado, PlanFiado &plan)
 {

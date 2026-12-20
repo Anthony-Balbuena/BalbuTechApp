@@ -3,14 +3,14 @@
 #
 # Maneja la app real por un FIFO, igual que db/test-cierre-atomico.sh.
 # Cubre (odd credito-cuotas, S2, S10, S11, S14.5, S19):
-#   1. Venta fiada completa: carrito -> "f" -> cliente, inicial, plazo,
+#   1. Venta fiada completa: cotizar -> cliente, carrito, inicial, plazo,
 #      frecuencia -> simulacion -> metodo de la inicial -> confirmar. Queda
 #      UN contrato ACTIVO con la tasa de la promocion, 6 cuotas que suman el
 #      capital y el interes amortizado, la inicial cobrada, el stock
 #      descontado una vez y la venta EN_PROCESO fuera de la lista de
 #      pendientes.
 #   2. Fallo dentro del cierre (criterio 5): con la app esperando
-#      "Confirmar la venta fiada?" se cambia la tasa de la promocion desde
+#      "Confirmar la venta fiada?" se cambia la inicial minima desde
 #      otra conexion; el alta la rechaza y NO queda nada: ni venta, ni
 #      lineas, ni pago, ni contrato, y el stock vuelve solo.
 #
@@ -64,6 +64,7 @@ DROP TRIGGER IF EXISTS TR_BLOQUEAR_BORRADO_VENTA;
 SET @ventas = (SELECT GROUP_CONCAT(V.ID_VENTA) FROM VENTAS V
                  JOIN CLIENTES C ON C.ID_CLIENTE = V.ID_CLIENTE
                 WHERE C.NOMBRE LIKE 'ZZ POSCRED%');
+DELETE FROM AUTORIZACIONES_CREDITO WHERE MOTIVO = 'ZZ POSCRED EXCEPCION';
 DELETE A FROM AUTORIZACIONES_CREDITO A JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = A.ID_FINANCIAMIENTO
  WHERE FIND_IN_SET(F.ID_VENTA, @ventas);
 DELETE C FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
@@ -170,35 +171,39 @@ esperar() {
 }
 cerrar_app() { exec 3>&- 2>/dev/null || true; wait "$APP_PID" 2>/dev/null || true; }
 
-# fiado <salida> <cliente> -> deja la app esperando "Confirmar la venta fiada?"
+# Deja la app esperando confirmacion, tras cotizar por el flujo independiente.
 fiado() {
-    local out="$1" cli="$2"
-    abrir_app "$out"
-    escribir '\n13\n1\n'              # login DEV, Ventas, Venta rapida
-    escribir "$prod\n1\n\n"           # celular, cantidad 1, sin descuento
-    escribir '\n\n'                   # fin del carrito, no quitar nada
-    esperar "$out" "f = fiado): " || {
-        fallo "prompt de cierre" "no ofrecio el fiado"
-        echo "--- ultima salida de la app ---" >&2
-        sed 's/\\x1b\\[[0-9;]*m//g' "$out" | tail -80 >&2
-        return 1
-    }
-    escribir 'f\n'
-    esperar "$out" "ID cliente: " && escribir "$cli\n"
-    esperar "$out" "Inicial (RD\$): " && escribir '3000\n'
-    esperar "$out" "Plazo en meses: " && escribir '6\n'
-    esperar "$out" "Frecuencia: " && escribir '9\n'
-    if esperar "$out" "Frecuencia invalida"; then
-        ok "rechaza frecuencia desconocida sin asumir mensual"
-        escribir '1\n'
-    else
-        fallo "frecuencia" "acepto un valor distinto de 1 o 2"
-        return 1
+    local out="$1" cli="$2" candidata="${3:-}"
+    cotizacion "$out" "$cli" existente || return 1
+    if [ -n "$candidata" ]; then
+        escribir "$candidata\n"
+        esperar "$out" "no aplica, use la recomendada o pruebe otra dentro de la banda" || return 1
     fi
+    escribir 'c\n'
+    esperar "$out" "Tasa seleccionada: 12.000000 %" || { fallo "tasa seleccionada" "no uso recomendada"; return 1; }
     esperar "$out" "SIMULACION DE CUOTAS" || { fallo "simulacion" "no mostro las cuotas"; return 1; }
     esperar "$out" "ID metodo para la inicial: " && escribir "$met\n"
     esperar "$out" "Confirmar la venta fiada? (s/n): " || { fallo "confirmacion" "no pidio confirmar"; return 1; }
-    return 0
+}
+
+cotizacion() {
+    local out="$1" cli="$2" perfil="$3"
+    abrir_app "$out"
+    escribir '\n13\n20\n'
+    esperar "$out" "ID cliente: " || return 1
+    escribir "$cli\n"
+    if [ "$perfil" = nuevo ]; then
+        esperar "$out" "Ingreso neto mensual" || return 1
+        escribir '100000\n2020-01-01\ns\n'
+    else
+        esperar "$out" "Actualizar perfil" || return 1
+        escribir 'n\n'
+    fi
+    esperar "$out" "Producto: " || return 1
+    escribir "$prod\n1\n\n\n\n"
+    esperar "$out" "Inicial (RD\$): " || return 1
+    escribir '3000\n6\n1\n'
+    esperar "$out" "Tasa candidata" || return 1
 }
 
 # ===========================================================================
@@ -250,27 +255,8 @@ igual "$(N "SELECT COUNT(*) FROM PAGOS P JOIN VENTAS V ON V.ID_VENTA = P.ID_VENT
 igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE = $cli2;")" "0" "S14.5 no quedo contrato"
 igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")" "9" "S14.5 el stock volvio solo"
 
-# Cotizador independiente: las pruebas conservan el atajo f anterior.
+# Cotizador independiente: conservar simulacion y cancelacion.
 N "UPDATE PROMOCIONES_CREDITO SET INICIAL_MINIMA_PCT = 10 WHERE ID_PROMOCION = $promo;" >/dev/null
-cotizacion() {
-    local out="$1" cli="$2" perfil="$3"
-    abrir_app "$out"
-    escribir '\n13\n20\n'
-    esperar "$out" "ID cliente: " || return 1
-    escribir "$cli\n"
-    if [ "$perfil" = nuevo ]; then
-        esperar "$out" "Ingreso neto mensual" || return 1
-        escribir '100000\n2020-01-01\ns\n'
-    else
-        esperar "$out" "Actualizar perfil" || return 1
-        escribir 'n\n'
-    fi
-    esperar "$out" "Producto: " || return 1
-    escribir "$prod\n1\n\n\n\n"
-    esperar "$out" "Inicial (RD\$): " || return 1
-    escribir '3000\n6\n1\n'
-    esperar "$out" "Tasa candidata" || return 1
-}
 
 out3="$TMP/cotizacion.txt"
 stock_antes="$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")"
@@ -303,6 +289,49 @@ else
 fi
 escribir '0\n0\n0\n'; cerrar_app
 igual "$(N "SELECT CONCAT(INGRESO_NETO_MENSUAL, '|', FECHA_INICIO_EMPLEO) FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE=$cli2;")" '100000.00|2020-01-01' "perfil elegido queda guardado al cancelar"
+
+# Una candidata rechazada no sustituye la recomendada.
+out5="$TMP/rechazada.txt"
+if fiado "$out5" "$cli2" 50; then
+    escribir 's\n'
+    esperar "$out5" "La venta queda EN_PROCESO hasta terminar de pagar." || fallo "tasa rechazada" "no confirmo"
+else
+    fallo "tasa rechazada" "no llego a confirmar"
+fi
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(N "SELECT TASA_ANUAL FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2;")" '12.000000' "candidata rechazada conserva recomendada"
+
+# Excepcion: perfil de baja capacidad, motivo vacio rechazado y autorizacion admin.
+N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=1000 WHERE ID_CLIENTE=$cli2;" >/dev/null
+out7="$TMP/excepcion.txt"
+if cotizacion "$out7" "$cli2" existente; then
+    escribir 'c\n'
+    if esperar "$out7" "Usuario del gerente (Enter = cancelar): "; then
+        escribir "$BALBU_USER\n$BALBU_PASS\n\n"
+        esperar "$out7" "El motivo de la excepcion es obligatorio." || fallo "excepcion" "acepto motivo vacio"
+        escribir "$BALBU_USER\n$BALBU_PASS\nZZ POSCRED EXCEPCION\n"
+        esperar "$out7" "Excepcion autorizada para esta cotizacion." || fallo "excepcion" "no autorizo"
+        esperar "$out7" "ID metodo para la inicial: " && escribir "$met\n"
+        esperar "$out7" "Confirmar la venta fiada? (s/n): " && escribir 's\n'
+        esperar "$out7" "La venta queda EN_PROCESO hasta terminar de pagar." || fallo "excepcion" "no confirmo"
+    else
+        fallo "excepcion" "no pidio gerente"
+    fi
+else
+    fallo "excepcion" "no llego a cotizar"
+fi
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2 AND ID_EMPLEADO_APRUEBA IS NOT NULL;")" 1 "excepcion registra aprobador"
+
+out6="$TMP/rapida.txt"
+abrir_app "$out6"
+escribir "\n13\n1\n$prod\n1\n\n\n\n"
+esperar "$out6" "Cerrar venta? (s/n): " || fallo "venta rapida" "prompt incorrecto"
+if grep -qF 'f = fiado' "$out6"; then fallo "venta rapida" "ofrece fiado"; else ok "venta rapida sin fiado"; fi
+escribir "s\n$cli1\nn\n"
+esperar "$out6" "Queda EN_PROCESO para cobrar despues." || fallo "contado" "no conservo cierre sin pago"
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(N "SELECT COUNT(*) FROM VENTAS V LEFT JOIN FINANCIAMIENTOS F ON F.ID_VENTA=V.ID_VENTA WHERE V.ID_CLIENTE=$cli1 AND F.ID_VENTA IS NULL AND V.ESTADO='EN_PROCESO';")" 1 "venta rapida conserva cierre sin pago"
 
 echo
 if [ "$fail" -eq 0 ]; then

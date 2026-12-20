@@ -7,12 +7,10 @@
 #include "dinero.h"
 
 // ---------------------------------------------------------------------------
-// (16/12/2026) Venta fiada en el POS (credito C3-B; odd credito-cuotas, S2,
-// S5, S10, S11, S18, S19). La usa ventaRapida (ventas.cpp) cuando el vendedor
-// tiene CREDITO_VENDER y responde "f" en "Cerrar venta?".
+// Venta fiada desde la cotizacion independiente (S11, S18, S19, S23).
 //
 // Tres pasos, para no esperar teclado con una transaccion abierta:
-//   1. prepararFiado: TODO lo interactivo, ANTES de abrir la transaccion:
+//   1. cotizarFinanciamiento: TODO lo interactivo, ANTES de abrir la transaccion:
 //      cliente (y su cedula si le falta), inicial, plazo, frecuencia,
 //      cotizacion de la base, simulacion de cuotas (calculadora_credito),
 //      clave del supervisor si hace falta, metodo de pago y confirmacion.
@@ -43,12 +41,9 @@ struct PlanFiado {
     int idFinanciamiento = 0;   // lo completa registrarFiado
 };
 
-// Cotizacion independiente: el perfil se carga antes del carrito; no cierra venta.
+// El perfil se carga antes del carrito; false si se cancela o no es financiable.
 bool seleccionarClienteCredito(int &idCliente);
-void cotizarFinanciamiento(const std::vector<LineaFiado> &lineas, int idCliente);
-
-// Devuelve false si el vendedor cancela o la venta no es financiable.
-bool prepararFiado(const std::vector<LineaFiado> &lineas, PlanFiado &plan);
+bool cotizarFinanciamiento(const std::vector<LineaFiado> &lineas, int idCliente, PlanFiado &plan);
 
 // Corre dentro de la transaccion del cierre. false = revertir todo.
 bool registrarFiado(int idVenta, int idEmpleado, PlanFiado &plan);

@@ -8,7 +8,7 @@ mensuales, con interés opcional.
 - **T6a1:** perfil laboral/ingreso persistente, con acceso limitado a `CREDITO_VENDER`.
 - **T6a2a:** elegibilidad, capacidad mensual, historial móvil, bandas de tasa y revalidación al crear; las excepciones fallan cerradas hasta T6a2b.
 - **T6a2b:** excepción gerencial con motivo obligatorio y autorización de un solo uso ligada a la propuesta exacta (migración `2026-12-22-credito-autorizacion-a2b`).
-- **T6b/C6-B1:** cotizador independiente con perfil, alternativas y evaluación de tasa; al cancelar solo persisten cédula y perfil ingresados expresamente. Confirmación atómica y retiro del atajo `f` quedan para C6-B2.
+- **T6b/C6-B2:** cotizador independiente con perfil, alternativas y evaluación de tasa. Al confirmar usa la última tasa aplicable (o la recomendada), pide autorización gerencial cuando corresponde y cierra atómicamente venta, inicial, contrato, cuotas e inventario; la base revalida. Al cancelar solo persisten cédula y perfil ingresados expresamente. Venta rápida no ofrece fiado.
 
 - **Archivo:** `modulos/45-CREDITO.sql`. Es idempotente: se puede reimportar.
 - **Bases existentes:** `db/migraciones/2026-12-16-credito-esquema.sql` instala C2/C3; `db/migraciones/2026-12-20-credito-abonos.sql` instala C4.
@@ -335,6 +335,6 @@ El abono y la cotización se abren con `CREDITO_COBRAR`; el reverso, solo con `C
 - revalidación de cuotas reales al crear, fallo cerrado de excepciones y mensajes exactos;
 - la vista de pendientes. El corte T6a2a pasó 68 casos en `BALBU_TECH_TEST_LAB`.
 
-`db/test-credito-pos.sh` (C3-B) maneja la app por FIFO y cubre:
+`db/test-credito-pos.sh` maneja la app por FIFO y cubre cotización, cancelación, tasa y cierre:
 - venta fiada completa desde la caja (promo, inicial, cuotas y contrato);
 - fallo después del cierre de líneas, pero antes del commit (todo revierte, incluido el stock).

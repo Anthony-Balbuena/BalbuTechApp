@@ -717,21 +717,7 @@ static void ventaRapida() {
             if (carrito.empty()) { cout << "Carrito vacio." << endl; return; }
             mostrarCarrito(carrito, tasa);
         }
-        // (16/12/2026, credito C3-B) Con CREDITO_VENDER se ofrece el fiado.
-        const bool puedeFiar = tienePermiso("CREDITO_VENDER");
-        string cerrar = leerDatoSeguro(puedeFiar ? "Cerrar venta? (s/n, f = fiado): "
-                                                 : "Cerrar venta? (s/n): ");
-        if (puedeFiar && (cerrar == "f" || cerrar == "F")) {
-            vector<LineaFiado> lineas = lineasCredito(carrito, tasa);
-            PlanFiado plan;
-            if (!prepararFiado(lineas, plan)) continue;
-            CierreVenta c = cerrarVenta(carrito, plan.idCliente, [&](int idVenta) {
-                return registrarFiado(idVenta, sesionActual.idEmpleado, plan);
-            });
-            if (c.idVenta <= 0) continue;
-            confirmarFiado(c.idVenta, plan);
-            return;
-        }
+        string cerrar = leerDatoSeguro("Cerrar venta? (s/n): ");
         if (cerrar != "s" && cerrar != "S") {
             cout << "Venta no guardada." << endl;
             return;
@@ -766,7 +752,12 @@ static void cotizarFinanciamientoUI() {
             if (carrito.empty()) { cout << "Carrito vacio." << endl; return; }
             mostrarCarrito(carrito, tasa);
         }
-        cotizarFinanciamiento(lineasCredito(carrito, tasa), cliente);
+        PlanFiado plan;
+        if (!cotizarFinanciamiento(lineasCredito(carrito, tasa), cliente, plan)) return;
+        CierreVenta c = cerrarVenta(carrito, plan.idCliente, [&](int idVenta) {
+            return registrarFiado(idVenta, sesionActual.idEmpleado, plan);
+        });
+        if (c.idVenta > 0) confirmarFiado(c.idVenta, plan);
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
     }
