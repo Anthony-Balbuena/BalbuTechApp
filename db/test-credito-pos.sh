@@ -85,6 +85,8 @@ DELETE FROM INVENTARIO WHERE ID_PRODUCTO IN
     (SELECT ID_PRODUCTO FROM PRODUCTOS WHERE NOMBRE LIKE 'ZZ POSCRED%');
 DELETE FROM PRODUCTOS WHERE NOMBRE LIKE 'ZZ POSCRED%';
 DELETE FROM CATEGORIAS WHERE NOMBRE = 'ZZ POSCRED CAT';
+DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE IN
+    (SELECT ID_CLIENTE FROM CLIENTES WHERE NOMBRE LIKE 'ZZ POSCRED%');
 DELETE FROM CLIENTES WHERE NOMBRE LIKE 'ZZ POSCRED%';
 DELETE FROM METODOS_PAGO WHERE NOMBRE = 'ZZ POSCRED EFECTIVO';
 DELIMITER //
@@ -126,6 +128,12 @@ INSERT INTO INVENTARIO (ID_PRODUCTO, STOCK_ACTUAL, STOCK_MINIMO, UBICACION) VALU
 INSERT INTO CLIENTES (NOMBRE, CEDULA, TELEFONO, EMAIL)
 VALUES ('ZZ POSCRED UNO', '00399900001', '8093990001', 'zz.poscred1@correo.test'),
        ('ZZ POSCRED DOS', '00399900002', '8093990002', 'zz.poscred2@correo.test');
+-- T6a2a: perfil elegible (ingreso y antiguedad) para que la venta fiada se
+-- autoapruebe por capacidad y el flujo no pida excepcion gerencial.
+INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA)
+SELECT C.ID_CLIENTE, 100000.00, CURDATE() - INTERVAL 24 MONTH,
+       (SELECT ID_EMPLEADO FROM EMPLEADOS ORDER BY ID_EMPLEADO LIMIT 1)
+  FROM CLIENTES C WHERE C.NOMBRE LIKE 'ZZ POSCRED%';
 INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('ZZ POSCRED EFECTIVO');
 INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, ID_CATEGORIA)
 VALUES ('ZZ POSCRED PROMO', CURDATE() - INTERVAL 1 DAY, CURDATE() + INTERVAL 30 DAY, 10, @cat);
@@ -225,13 +233,15 @@ igual "$(N "SELECT COUNT(*) FROM VISTA_VENTAS_PENDIENTES_PAGO WHERE ID_VENTA = $
 echo "--- 2. fallo dentro del cierre: todo o nada ---"
 out2="$TMP/caso2.txt"
 if fiado "$out2" "$cli2"; then
-    # Todavia no hay transaccion: se cambia la tasa que se acaba de cotizar.
-    N "UPDATE TASAS_CREDITO SET TASA_ANUAL = 13 WHERE ID_PROMOCION = $promo;" >/dev/null
+    # Todavia no hay transaccion: se sube la inicial minima que se acaba de
+    # cotizar. (Desde T6a2a otra tasa dentro de la banda es valida, asi que el
+    # cambio que invalida la propuesta es la inicial.)
+    N "UPDATE PROMOCIONES_CREDITO SET INICIAL_MINIMA_PCT = 20 WHERE ID_PROMOCION = $promo;" >/dev/null
     escribir 's\n'
     esperar "$out2" "se revirtió completa" \
         && ok "la caja informo que no se registro nada" || fallo "reverso" "no informo el reverso"
-    esperar "$out2" "LAS CONDICIONES CAMBIARON" \
-        && ok "la base explico por que (la tasa cambio)" || fallo "motivo" "no mostro el motivo"
+    esperar "$out2" "LA INICIAL MINIMA ES 6000.00" \
+        && ok "la base explico por que (la inicial minima cambio)" || fallo "motivo" "no mostro el motivo"
 fi
 escribir '\nn\n0\n0\n0\n'
 cerrar_app
