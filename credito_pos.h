@@ -43,6 +43,10 @@ struct PlanFiado {
     int idFinanciamiento = 0;   // lo completa registrarFiado
 };
 
+// Cotizacion independiente: el perfil se carga antes del carrito; no cierra venta.
+bool seleccionarClienteCredito(int &idCliente);
+void cotizarFinanciamiento(const std::vector<LineaFiado> &lineas, int idCliente);
+
 // Devuelve false si el vendedor cancela o la venta no es financiable.
 bool prepararFiado(const std::vector<LineaFiado> &lineas, PlanFiado &plan);
 

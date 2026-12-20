@@ -1328,7 +1328,7 @@ else
     done
     for label in "Reporte por rango" "Ganancias" "Reporte por periodo" \
                  "Ganancias por periodo" "Historial de venta" "Exportar datos para la web" \
-                 "Garantias"; do
+                 "Garantias" "Cotizar financiamiento"; do
         if printf '%s\n' "$submenu_ven_gest" | grep -Fq "$label"; then
             echo "FALLO $ROL_VEN: el submenu muestra '$label' sin permiso"
             fail=1; fallos=$((fallos+1))
@@ -1400,9 +1400,9 @@ salida_ven_ven="$TMP/out-ventas-vendedor.txt"
 # CONSULTAR_HISTORIAL_VENTA: ve las 7 acciones de gestion, el historial,
 # Garantias y Volver. Entrada: Enter del "Presione Enter", 7 = Ventas (su menu
 # queda Asistencia, Mis permisos, Mis vacaciones, Clientes, Productos, Metodos
-# de pago, Ventas, Caja (turnos) y Cerrar sesion), 14 = Volver en
+# de pago, Ventas, Caja (turnos) y Cerrar sesion), 15 = Volver en
 # el submenu filtrado.
-printf '\n7\n14\n' | BALBU_USER="prueba_r7_ven" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+printf '\n7\n15\n' | BALBU_USER="prueba_r7_ven" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_ven_ven" 2>&1
 rc_ven_ven=$?
 
@@ -1415,15 +1415,15 @@ elif [ "$rc_ven_ven" -ne 0 ]; then
 else
     submenu_ven_ven=$(awk '/=== MODULO DE VENTAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_ven_ven")
     n_sub_ven_ven=$(printf '%s\n' "$submenu_ven_ven" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_ven_ven" -ne 14 ]; then
-        echo "FALLO VENDEDOR/Ventas: $n_sub_ven_ven opciones, se esperaban 14"
+    if [ "$n_sub_ven_ven" -ne 15 ]; then
+        echo "FALLO VENDEDOR/Ventas: $n_sub_ven_ven opciones, se esperaban 15"
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Venta rapida (carrito)" "Ver venta con IVA" "Cancelar venta" \
                  "Anular pago" "Devolucion de venta" "Cierre de caja" \
                  "Cobrar venta" "Historial de venta" "Garantias" \
                  "Cobrar cuota (credito)" "Reimprimir recibo" \
-                 "Cartera de credito" "Estado de cuenta" \
+                 "Cartera de credito" "Estado de cuenta" "Cotizar financiamiento" \
                  "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_ven_ven" | grep -Fq "$label"; then
             echo "FALLO VENDEDOR/Ventas: falta la opcion '$label'"
@@ -1440,9 +1440,31 @@ else
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK VENDEDOR/Ventas (14 opciones, sin reportes ni reverso)"
+        echo "OK VENDEDOR/Ventas (15 opciones, sin reportes ni reverso)"
     fi
 fi
+
+# CREDITO_VENDER controla la opcion aun cuando el rol puede ver cartera.
+for caso in 'ADMIN|admin|13|si' 'GERENTE|prueba_r7_ger|11|si' 'SUBGERENTE|prueba_r7_sub|11|si' 'CONTABILIDAD|prueba_r7_con|4|no'; do
+    IFS='|' read -r rol usuario entrada esperado <<< "$caso"
+    salida_credito="$TMP/out-credito-$rol.txt"
+    printf '\n%s\n' "$entrada" | BALBU_USER="$usuario" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+        timeout "$LIMITE" "$APP" >"$salida_credito" 2>&1
+    rc_credito=$?
+    menu_credito=$(awk '/=== MODULO DE VENTAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_credito")
+    if [ "$rc_credito" -ne 0 ] || [ -z "$menu_credito" ]; then
+        echo "FALLO $rol/Credito: no se pudo leer Ventas (rc=$rc_credito)"
+        fail=1; fallos=$((fallos+1))
+    elif printf '%s\n' "$menu_credito" | grep -Fq 'Cotizar financiamiento'; then
+        if [ "$esperado" = no ]; then
+            echo "FALLO $rol/Credito: cotizacion visible sin permiso"
+            fail=1; fallos=$((fallos+1))
+        else echo "OK $rol/Credito: cotizacion visible"; fi
+    elif [ "$esperado" = si ]; then
+        echo "FALLO $rol/Credito: falta cotizacion"
+        fail=1; fallos=$((fallos+1))
+    else echo "OK $rol/Credito: cotizacion oculta"; fi
+done
 
 # ---------------------------------------------------------------------------
 # Submenu Garantias con permisos propios (30/10/2026): el vendedor registra,

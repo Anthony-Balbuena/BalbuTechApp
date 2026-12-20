@@ -8,7 +8,7 @@ mensuales, con interés opcional.
 - **T6a1:** perfil laboral/ingreso persistente, con acceso limitado a `CREDITO_VENDER`.
 - **T6a2a:** elegibilidad, capacidad mensual, historial móvil, bandas de tasa y revalidación al crear; las excepciones fallan cerradas hasta T6a2b.
 - **T6a2b:** excepción gerencial con motivo obligatorio y autorización de un solo uso ligada a la propuesta exacta (migración `2026-12-22-credito-autorizacion-a2b`).
-- **T6b:** cotizador independiente en la app (pendiente).
+- **T6b/C6-B1:** cotizador independiente con perfil, alternativas y evaluación de tasa; al cancelar solo persisten cédula y perfil ingresados expresamente. Confirmación atómica y retiro del atajo `f` quedan para C6-B2.
 
 - **Archivo:** `modulos/45-CREDITO.sql`. Es idempotente: se puede reimportar.
 - **Bases existentes:** `db/migraciones/2026-12-16-credito-esquema.sql` instala C2/C3; `db/migraciones/2026-12-20-credito-abonos.sql` instala C4.

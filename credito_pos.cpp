@@ -114,10 +114,14 @@ bool cotizar(const string &json, int idCliente, Centavos inicial, int plazo, Cot
     }
 }
 
-bool cargarCedula(int idCliente)
+bool cargarCedula(int idCliente, bool confirmar = false)
 {
     string cedula = leerDatoSeguro("Cedula del cliente (11 digitos, Enter = cancelar): ");
     if (cedula.empty()) return false;
+    if (confirmar) {
+        string respuesta = leerDatoSeguro("Guardar cedula? (s/n): ");
+        if (respuesta != "s" && respuesta != "S") return false;
+    }
     try {
         unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
             "CALL SP_ACTUALIZAR_CLIENTES(?, NULL, NULL, NULL, NULL, ?)"));
@@ -272,6 +276,135 @@ bool elegirMetodoPago(int &idMetodo, const string &mensaje)
     } catch (const sql::SQLException &e) {
         cout << ROJO << e.what() << RESET << endl;
         return false;
+    }
+}
+
+bool seleccionarClienteCredito(int &idCliente)
+{
+    try {
+        idCliente = (int)leerNumeroConIntentos("ID cliente: ", 1, 999999999);
+        bool existe = false;
+        {
+            unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
+                "CALL 45_SP_OBTENER_PERFIL_CREDITO(?)"));
+            p->setInt(1, idCliente);
+            unique_ptr<sql::ResultSet> r(p->executeQuery());
+            existe = r->next();
+            if (existe) cout << "Perfil actual: ingreso RD$" << columna(r.get(), "INGRESO_NETO_MENSUAL")
+                             << ", inicio laboral " << columna(r.get(), "FECHA_INICIO_EMPLEO") << endl;
+            r.reset();
+            drenarResultados(p.get());
+        }
+        if (existe) {
+            string actualizar = leerDatoSeguro("Actualizar perfil? (s/n): ");
+            if (actualizar != "s" && actualizar != "S") return true;
+        } else cout << "El cliente no tiene perfil de credito." << endl;
+        Centavos ingreso = 0;
+        if (!leerMonto("Ingreso neto mensual (RD$): ", ingreso) || ingreso <= 0) return false;
+        string fecha = leerDatoSeguro("Fecha inicio laboral (AAAA-MM-DD): ");
+        string confirmar = leerDatoSeguro("Guardar perfil? (s/n): ");
+        if (confirmar != "s" && confirmar != "S") return false;
+        unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
+            "CALL 45_SP_GUARDAR_PERFIL_CREDITO(?, ?, ?)"));
+        p->setInt(1, idCliente);
+        p->setString(2, formatearMonto(ingreso));
+        p->setString(3, fecha);
+        unique_ptr<sql::ResultSet> r(p->executeQuery());
+        bool ok = r->next() && columna(r.get(), "RESULTADO") == "OK";
+        r.reset();
+        drenarResultados(p.get());
+        if (ok) cout << "Perfil de credito guardado." << endl;
+        return ok;
+    } catch (const sql::SQLException &e) {
+        cout << ROJO << e.what() << RESET << endl;
+        return false;
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
+        return false;
+    }
+}
+
+void cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente)
+{
+    try {
+        const string json = lineasJson(lineas);
+        Centavos inicial = 0;
+        if (!leerMonto("Inicial (RD$): ", inicial)) return;
+        int plazo = (int)leerNumeroConIntentos("Plazo en meses: ", 1, 12);
+        string f = leerDatoSeguro("Frecuencia: 1 = mensual, 2 = quincenal: ");
+        if (f != "1" && f != "2") { cout << "Frecuencia invalida." << endl; return; }
+        string frecuencia = f == "1" ? "MENSUAL" : "QUINCENAL";
+        Frecuencia frec = f == "1" ? Frecuencia::Mensual : Frecuencia::Quincenal;
+        Cotizacion elegida;
+        if (!cotizar(json, idCliente, inicial, plazo, elegida)) return;
+        if (elegida.estado == "NO_FINANCIABLE" && elegida.motivo == MOTIVO_SIN_CEDULA) {
+            cout << elegida.motivo << endl;
+            if (!cargarCedula(idCliente, true) || !cotizar(json, idCliente, inicial, plazo, elegida)) return;
+        }
+        if (elegida.estado != "OK") { cout << "No se puede financiar: " << elegida.motivo << endl; return; }
+        mostrarCotizacion(elegida);
+        struct Alternativa { int plazo; Centavos cuota; Centavos interes; };
+        vector<Alternativa> alternativas;
+        int maximo = 0;
+        try { maximo = stoi(elegida.plazoMaximo); } catch (const exception &) { return; }
+        for (int mes = 1; mes <= maximo && mes <= 12; ++mes) {
+            Cotizacion q = elegida;
+            if (mes != plazo && !cotizar(json, idCliente, inicial, mes, q)) return;
+            if (q.estado != "OK") continue;
+            Centavos capital = 0;
+            TasaMicro tasa = 0;
+            if (!parsearDecimal(q.capital, 2, capital) || !parsearDecimal(q.tasa, 6, tasa)) return;
+            ResultadoCuotas c = calcularCuotas({capital, mes, frec, tasa, fechaDeHoy()});
+            if (!c.ok || c.cuotas.empty()) continue;
+            Centavos interes = 0;
+            for (const Cuota &cuota : c.cuotas) {
+                if (cuota.interes > INT64_MAX - interes) return;
+                interes += cuota.interes;
+            }
+            alternativas.push_back({mes, c.cuotas.front().total(), interes});
+        }
+        Centavos interesElegido = -1;
+        for (const auto &a : alternativas) if (a.plazo == plazo) interesElegido = a.interes;
+        if (interesElegido < 0) { cout << "No se pudo calcular el plazo elegido." << endl; return; }
+        cout << "\n--- TABLA DE ALTERNATIVAS ---\nPlazo | Cuota | Interes total | Ahorro\n";
+        for (const auto &a : alternativas)
+            cout << (a.plazo == plazo ? "* " : "  ") << a.plazo << " | RD$" << formatearMonto(a.cuota)
+                 << " | RD$" << formatearMonto(a.interes) << " | "
+                 << (a.plazo == plazo ? "—" : "RD$" + formatearMonto(interesElegido - a.interes)) << endl;
+
+        auto evaluar = [&](const string &tasa, bool mostrarBanda) -> bool {
+            unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
+                "CALL 45_SP_EVALUAR_TASA_CANDIDATA(?, ?, ?, ?, ?, ?)"));
+            p->setString(1, json); p->setInt(2, idCliente); p->setString(3, formatearMonto(inicial));
+            p->setInt(4, plazo); p->setString(5, frecuencia); p->setString(6, tasa);
+            unique_ptr<sql::ResultSet> r(p->executeQuery());
+            if (!r->next()) { r.reset(); drenarResultados(p.get()); return false; }
+            string resultado = columna(r.get(), "RESULTADO");
+            if (mostrarBanda) {
+                cout << "Tasa recomendada: " << columna(r.get(), "TASA_RECOMENDADA") << " %\n"
+                     << "Tasa minima: " << columna(r.get(), "TASA_MINIMA") << " %\n"
+                     << "Tasa maxima: " << columna(r.get(), "TASA_MAXIMA") << " %" << endl;
+            } else if (resultado == "APLICA") {
+                cout << "este cliente se le puede aplicar esa tasa" << endl;
+                if (columna(r.get(), "REQUIERE_APROBACION") == "1")
+                    cout << "Requiere excepcion gerencial: " << columna(r.get(), "MOTIVO_EXCEPCION") << endl;
+            } else cout << "no aplica, use la recomendada o pruebe otra dentro de la banda" << endl;
+            r.reset(); drenarResultados(p.get());
+            return true;
+        };
+        if (!evaluar(elegida.tasa, true)) return;
+        while (true) {
+            string tasa = leerDatoSeguro("Tasa candidata (Enter = cancelar, c = confirmar): ");
+            if (tasa.empty()) { cout << "Cotizacion cancelada." << endl; return; }
+            if (tasa == "c" || tasa == "C") { cout << "Confirmacion pendiente para la siguiente fase." << endl; return; }
+            TasaMicro valor = 0;
+            if (!parsearDecimal(tasa, 6, valor) || valor < 0) { cout << "Tasa invalida." << endl; continue; }
+            if (!evaluar(tasa, false)) return;
+        }
+    } catch (const sql::SQLException &e) {
+        cout << ROJO << "No se pudo cotizar: " << e.what() << RESET << endl;
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
     }
 }
 

@@ -250,6 +250,60 @@ igual "$(N "SELECT COUNT(*) FROM PAGOS P JOIN VENTAS V ON V.ID_VENTA = P.ID_VENT
 igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE = $cli2;")" "0" "S14.5 no quedo contrato"
 igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")" "9" "S14.5 el stock volvio solo"
 
+# Cotizador independiente: las pruebas conservan el atajo f anterior.
+N "UPDATE PROMOCIONES_CREDITO SET INICIAL_MINIMA_PCT = 10 WHERE ID_PROMOCION = $promo;" >/dev/null
+cotizacion() {
+    local out="$1" cli="$2" perfil="$3"
+    abrir_app "$out"
+    escribir '\n13\n20\n'
+    esperar "$out" "ID cliente: " || return 1
+    escribir "$cli\n"
+    if [ "$perfil" = nuevo ]; then
+        esperar "$out" "Ingreso neto mensual" || return 1
+        escribir '100000\n2020-01-01\ns\n'
+    else
+        esperar "$out" "Actualizar perfil" || return 1
+        escribir 'n\n'
+    fi
+    esperar "$out" "Producto: " || return 1
+    escribir "$prod\n1\n\n\n\n"
+    esperar "$out" "Inicial (RD\$): " || return 1
+    escribir '3000\n6\n1\n'
+    esperar "$out" "Tasa candidata" || return 1
+}
+
+out3="$TMP/cotizacion.txt"
+stock_antes="$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")"
+if cotizacion "$out3" "$cli2" existente; then
+    escribir '12\n'
+    esperar "$out3" "este cliente se le puede aplicar esa tasa" || fallo "tasa aplicable" "no mostro mensaje"
+    escribir '50\n'
+    esperar "$out3" "no aplica, use la recomendada o pruebe otra dentro de la banda" || fallo "tasa fuera de banda" "no mostro mensaje"
+    escribir '\n'
+    esperar "$out3" "Cotizacion cancelada" || fallo "cancelacion" "no informo cancelacion"
+else
+    fallo "cotizador" "no llego a tasa candidata"
+fi
+escribir '0\n0\n0\n'; cerrar_app
+for mensaje in 'TABLA DE ALTERNATIVAS' 'Tasa recomendada:' 'Tasa minima:' 'Tasa maxima:'; do
+    grep -qF "$mensaje" "$out3" && ok "$mensaje" || fallo "cotizacion" "falta $mensaje"
+done
+igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE = $cli2;")" 0 "cancelar no crea venta"
+igual "$(N "SELECT COUNT(*) FROM PAGOS P JOIN VENTAS V ON V.ID_VENTA=P.ID_VENTA WHERE V.ID_CLIENTE=$cli2;")" 0 "cancelar no crea pago"
+igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2;")" 0 "cancelar no crea contrato"
+igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO=$prod;")" "$stock_antes" "cancelar no cambia stock"
+
+N "DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE=$cli2;" >/dev/null
+out4="$TMP/perfil.txt"
+if cotizacion "$out4" "$cli2" nuevo; then
+    escribir '\n'
+    esperar "$out4" "Cotizacion cancelada" || fallo "perfil" "no cancelo"
+else
+    fallo "perfil" "no llego a tasa candidata"
+fi
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(N "SELECT CONCAT(INGRESO_NETO_MENSUAL, '|', FECHA_INICIO_EMPLEO) FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE=$cli2;")" '100000.00|2020-01-01' "perfil elegido queda guardado al cancelar"
+
 echo
 if [ "$fail" -eq 0 ]; then
     echo "Resultado: todo OK"

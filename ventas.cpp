@@ -44,7 +44,7 @@ enum class AccionVenta {
     VentaRapida, VerVentaIVA, CancelarVenta, AnularPago, Devolucion,
     ReporteRango, CierreCaja, Ganancias, CobrarVenta, ReportePeriodo,
     GananciasPeriodo, Garantias, Historial, ExportarWeb, CobrarCuota, ReimprimirRecibo,
-    ReversarAbono, CarteraCredito, EstadoCuentaCredito, Volver
+    ReversarAbono, CarteraCredito, EstadoCuentaCredito, CotizarCredito, Volver
 };
 
 struct OpcionVenta {
@@ -91,6 +91,7 @@ static const vector<OpcionVenta>& opcionesVentas() {
         // (T5, S25) Consultas de cartera/estado de cuenta, solo lectura.
         {"Cartera de credito",            {"CREDITO_VER"},        AccionVenta::CarteraCredito},
         {"Estado de cuenta",              {"CREDITO_VER"},        AccionVenta::EstadoCuentaCredito},
+        {"Cotizar financiamiento",       {"CREDITO_VENDER"},     AccionVenta::CotizarCredito},
         {"Volver al Menu Principal",     {},                    AccionVenta::Volver}
     };
     return opciones;
@@ -609,16 +610,9 @@ static void listarProductosParaVenta(double tasa) {
     }
 }
 
-static void ventaRapida() {
-    cout << "\n--- VENTA RAPIDA ---" << endl;
-    if (!hayTurnoAbierto()) {
-        cout << "[!] Sin turno de caja abierto: la venta se guarda igual y el"
-             " cobro se anota por fecha." << endl;
-    }
-    double tasa = tasaIVA();
+static bool armarCarrito(vector<LineaCarrito> &carrito, double tasa, bool cancelarTodo) {
     listarProductosParaVenta(tasa);
     cout << "Codigo de barra, ID o nombre. Vacio para cerrar." << endl;
-    vector<LineaCarrito> carrito;
     while (true) {
         try {
         string entrada;
@@ -626,6 +620,7 @@ static void ventaRapida() {
             entrada = leerDatoSeguro("Producto: ");
         } catch (const CancelarOperacionException &e) {
             cout << "\n[!] " << e.what() << endl;
+            if (cancelarTodo) return false;
             break;
         }
         if (entrada.empty()) break;
@@ -678,12 +673,37 @@ static void ventaRapida() {
         avisoStockCritico(prod.idProducto, totalEnCarrito);
         } catch (const CancelarOperacionException &e) {
             cout << "\n[!] " << e.what() << endl;
+            if (cancelarTodo) return false;
             break;
         }
     }
     if (!carrito.empty()) mostrarCarrito(carrito, tasa);
     else cout << "Carrito vacio." << endl;
-    if (carrito.empty()) return;
+    if (carrito.empty()) return false;
+    return true;
+}
+
+static vector<LineaFiado> lineasCredito(const vector<LineaCarrito> &carrito, double tasa) {
+    vector<LineaFiado> lineas;
+    for (const auto &l : carrito) {
+        // El mismo redondeo de la vista y del cierre de venta existente.
+        const double tasaLinea = l.exento ? 0.0 : tasa;
+        const Centavos neto = llround(l.precio * l.cantidad * (100.0 - l.descuento));
+        const Centavos itbis = llround((double)neto * tasaLinea / 100.0);
+        lineas.push_back({l.idProducto, l.nombre, neto + itbis});
+    }
+    return lineas;
+}
+
+static void ventaRapida() {
+    cout << "\n--- VENTA RAPIDA ---" << endl;
+    if (!hayTurnoAbierto()) {
+        cout << "[!] Sin turno de caja abierto: la venta se guarda igual y el"
+             " cobro se anota por fecha." << endl;
+    }
+    double tasa = tasaIVA();
+    vector<LineaCarrito> carrito;
+    if (!armarCarrito(carrito, tasa, false)) return;
     while (true) {
         double dNingunoQ2 = -1;
         int qid = (int)leerNumeroConIntentos("Quitar algo? (ID producto, Enter = no): ", 1, 999999999, &dNingunoQ2);
@@ -702,15 +722,7 @@ static void ventaRapida() {
         string cerrar = leerDatoSeguro(puedeFiar ? "Cerrar venta? (s/n, f = fiado): "
                                                  : "Cerrar venta? (s/n): ");
         if (puedeFiar && (cerrar == "f" || cerrar == "F")) {
-            vector<LineaFiado> lineas;
-            for (auto &l : carrito) {
-                // Mismo redondeo que mostrarCarrito y la base: neto con
-                // descuento al centavo y luego el ITBIS de la linea.
-                const double tasaLinea = l.exento ? 0.0 : tasa;
-                const Centavos neto = llround(l.precio * l.cantidad * (100.0 - l.descuento));
-                const Centavos itbis = llround((double)neto * tasaLinea / 100.0);
-                lineas.push_back({l.idProducto, l.nombre, neto + itbis});
-            }
+            vector<LineaFiado> lineas = lineasCredito(carrito, tasa);
             PlanFiado plan;
             if (!prepararFiado(lineas, plan)) continue;
             CierreVenta c = cerrarVenta(carrito, plan.idCliente, [&](int idVenta) {
@@ -730,6 +742,33 @@ static void ventaRapida() {
         if (pagar == "s" || pagar == "S") pagarVenta(c);
         else cout << "Queda EN_PROCESO para cobrar despues." << endl;
         return;
+    }
+}
+
+static void cotizarFinanciamientoUI() {
+    cout << "\n--- COTIZAR FINANCIAMIENTO ---" << endl;
+    int cliente = 0;
+    if (!seleccionarClienteCredito(cliente)) return;
+    double tasa = tasaIVA();
+    vector<LineaCarrito> carrito;
+    if (!armarCarrito(carrito, tasa, true)) return;
+    try {
+        while (true) {
+            double ninguno = -1;
+            int id = (int)leerNumeroConIntentos("Quitar algo? (ID producto, Enter = no): ", 1, 999999999, &ninguno);
+            if (id < 0) break;
+            bool encontrado = false;
+            for (auto it = carrito.begin(); it != carrito.end();) {
+                if (it->idProducto == id) { it = carrito.erase(it); encontrado = true; }
+                else ++it;
+            }
+            if (!encontrado) cout << ROJO << "Ese ID no esta en el carrito." << RESET << endl;
+            if (carrito.empty()) { cout << "Carrito vacio." << endl; return; }
+            mostrarCarrito(carrito, tasa);
+        }
+        cotizarFinanciamiento(lineasCredito(carrito, tasa), cliente);
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
     }
 }
 
@@ -2496,6 +2535,7 @@ void ejecutarSubmenuVentas() {
             case AccionVenta::ReversarAbono:    reversarAbonoUI(); break;
             case AccionVenta::CarteraCredito:   verCarteraCreditoUI(); break;
             case AccionVenta::EstadoCuentaCredito: verEstadoCuentaCreditoUI(); break;
+            case AccionVenta::CotizarCredito:   cotizarFinanciamientoUI(); break;
             case AccionVenta::Volver:           return;
         }
         pausar();
