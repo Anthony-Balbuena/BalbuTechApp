@@ -5,11 +5,14 @@ mensuales, con interés opcional.
 
 - **Fase C2/C3:** esquema, políticas, cotización, autorización y alta de la venta fiada.
 - **Fase C4/T5:** abonos, reversos auditados, cartera y estado de cuenta.
-- **T6a1:** perfil laboral/ingreso persistente, con acceso limitado a `CREDITO_VENDER`; la cotización y su elegibilidad se completan en T6a2/T6b.
+- **T6a1:** perfil laboral/ingreso persistente, con acceso limitado a `CREDITO_VENDER`.
+- **T6a2a:** elegibilidad, capacidad mensual, historial móvil, bandas de tasa y revalidación al crear; las excepciones fallan cerradas hasta T6a2b.
+- **T6a2b/T6b:** autorización gerencial ligada a la propuesta y cotizador independiente en la app (pendientes).
 
 - **Archivo:** `modulos/45-CREDITO.sql`. Es idempotente: se puede reimportar.
 - **Bases existentes:** `db/migraciones/2026-12-16-credito-esquema.sql` instala C2/C3; `db/migraciones/2026-12-20-credito-abonos.sql` instala C4.
 - **Incremental T6a1:** `db/migraciones/2026-12-19-credito-perfil.sql`; su rollback es `db/migraciones/2026-12-19-credito-perfil-rollback.sql` y se niega si hay perfiles guardados.
+- **Incremental T6a2a:** `db/migraciones/2026-12-21-credito-politica-a2a.sql`; rollback: `db/migraciones/2026-12-21-credito-politica-a2a-rollback.sql`.
 - Las migraciones se aplican a mano, con respaldo previo; después hay que reinyectar las guardas y reponer los grants.
 - El módulo base es idempotente y contiene los objetos de la versión actual.
 - **Cálculo:** las cuotas y la búsqueda de tasa están en
@@ -40,12 +43,10 @@ anterior queda con `VIGENTE = NULL`.
 | `LIMITE_CLIENTE` | `DECIMAL(12,2)` | > 0. Deuda máxima por cliente. |
 | `DIAS_GRACIA` | `INT` | ≥ 0. |
 | `REQUIERE_APROBACION`, `BLOQUEAR_SI_VENCIDO` | `TINYINT(1)` | Banderas. |
-| `MONTO_APROBACION` | `DECIMAL(12,2)` | > 0. Por encima de este **monto a financiar** hace falta la clave de un supervisor (S18). Base: 70,000. |
+| `MONTO_APROBACION` | `DECIMAL(12,2)` | > 0. Campo legado conservado en la copia de condiciones; T6a2a no usa un umbral fijo para aprobar. |
 | `VIGENTE` | `TINYINT(1)` NULL | Solo `1` o `NULL`, con `UNIQUE`: **una sola política vigente**. |
 
-**Semilla:** `POLITICA BASE`, con inicial del 20 %, 12 meses, RD$100,000,
-5 días de gracia, aprobación de supervisor y bloqueo si hay cuotas vencidas.
-Se carga solo si la tabla está vacía.
+**Semilla:** `POLITICA BASE`, con inicial del 20 %, 12 meses, límite global de RD$100,000 y 5 días de gracia. En T6a2a, mora actual, poca antigüedad o falta de capacidad requieren excepción para aprobación automática; el umbral fijo `MONTO_APROBACION` no decide y el tope global no admite excepción. Se carga solo si la tabla está vacía.
 
 ### PROMOCIONES_CREDITO
 
@@ -70,7 +71,7 @@ La matriz de tasas.
 (`CK_TASA_DUENO`).
 
 **Cómo se usa:**
-- La frecuencia no cambia la tasa y la tasa no se ajusta a mano.
+- La frecuencia no cambia la tasa. La matriz determina la recomendación; T6a2a permite evaluar una tasa candidata solo dentro de la banda individual del cliente.
 - Si ninguna fila coincide, la venta **no es financiable**. La tabla arranca vacía.
 
 | Trigger | Qué hace |
@@ -101,9 +102,7 @@ Cada línea de venta entra en un solo contrato (`UQ_FINANCIAMIENTO_LINEA_DETALLE
 
 ### AUTORIZACIONES_CREDITO
 
-Aprobaciones de supervisor de un solo uso (S18):
-- un token de 64 caracteres que vence a los 10 minutos;
-- se consume al crear el contrato (`ID_FINANCIAMIENTO`, `UNIQUE`).
+El token genérico legado dura 10 minutos y no habilita excepciones de T6a2a. Si la evaluación requiere excepción, `45_SP_CREAR_FINANCIAMIENTO` falla cerrado con `ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.`. T6a2b agregará la autorización de un solo uso ligada a cliente/carrito/términos/tasa; ni el token genérico ni una sesión gerencial la sustituyen.
 
 ### PERFIL_CREDITO_CLIENTE (T6a1)
 
@@ -112,6 +111,33 @@ actualizó y `FECHA_ACTUALIZACION`. El ingreso debe ser positivo y la fecha labo
 ser futura. Las puertas de consulta/actualización llaman `SP_EXIGIR_PERMISO` con
 `PERMISO_POR_RUTINA.EXIGIR = 1` para `CREDITO_VENDER`; `CREDITO_VER` no recibe sueldo ni
 antigüedad. No se consulta un buró externo.
+
+### Elegibilidad, capacidad y bandas de tasa (T6a2a)
+
+`45_SP_CONDICIONES_CREDITO` determina la recomendación `B` y el perfil a partir del historial
+móvil de 12 meses (con la gracia vigente de 5 días): un pago fuera de gracia da `ELEVADO` y
+prevalece; si no, una cuota completa pagada dentro de gracia permite `FAVORABLE`; sin esos
+antecedentes se usa `ESTANDAR`. Las bandas son inclusivas: `FAVORABLE` `[B−4, B+2]`,
+`ESTANDAR` `[B−3, B+5]` y `ELEVADO` `[B, B+5]` puntos porcentuales.
+
+La capacidad mensual máxima es el 30 % del ingreso neto menos la mayor obligación mensual
+activa durante el plazo. La deuda activa más el capital nuevo no puede superar RD$100,000; ese
+tope global no admite excepción. Menos de seis meses de antigüedad, mora actual o superar la
+capacidad requiere excepción. La tasa candidata se comprueba con su propio calendario, no solo
+con `B`. Para cotización quincenal se estiman dos periodos por mes; al confirmar, el alta suma
+las cuotas reales por mes calendario.
+
+`45_SP_EVALUAR_TASA_CANDIDATA(lineas, cliente, inicial, plazo, frecuencia, tasa)` es de solo
+lectura y no reserva fondos. Devuelve `RESULTADO` (`APLICA`/`NO_APLICA`), `MOTIVO`, perfil,
+recomendada/mínima/máxima, capacidad y los datos de excepción. Fuera de banda devuelve
+`NO_APLICA`; si requiere excepción dentro de banda puede devolver `APLICA` con
+`REQUIERE_APROBACION = 1`.
+
+Al crear, `45_SP_CREAR_FINANCIAMIENTO` bloquea primero la fila `CLIENTES` (`FOR UPDATE`), vuelve
+a calcular las condiciones y valida la tasa y capacidad contra las cuotas reales dentro de la
+misma transacción. Los cierres del mismo cliente se serializan; las cotizaciones no bloquean ni
+reservan. En T6a2a, cualquier excepción falla cerrada hasta que T6a2b implemente la autorización
+ligada.
 
 ### CUOTAS
 
@@ -221,16 +247,15 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
   - inicial mínima = Σ monto × % de cada línea;
   - plazo máximo = el menor de las líneas;
   - tasa = promedio ponderado por monto, con 6 decimales.
-- **Bloqueos del cliente:**
-  - sin cédula;
-  - cuotas vencidas fuera de los días de gracia;
-  - deuda viva + capital nuevo por encima del límite.
+- **Rechazos de elegibilidad:** sin cédula/perfil completo, sin tasa aplicable o deuda activa más capital nuevo por encima del límite global.
+- **Excepciones de autoaprobación:** antigüedad menor a seis meses, mora actual o cuota por encima de la capacidad; en T6a2a el alta las rechaza hasta que T6a2b implemente la autorización ligada.
 
 ### SP públicos (permiso `CREDITO_VENDER`)
 
 | SP | Qué hace |
 |---|---|
-| `45_SP_COTIZAR_FINANCIAMIENTO(lineas JSON, cliente, inicial, plazo)` | Solo lee. `lineas` = `[{"producto": id, "monto": "total con ITBIS"}]`. Devuelve `ESTADO` (`OK`/`NO_FINANCIABLE`), `MOTIVO`, `PRECIO_TOTAL`, `INICIAL_MINIMA`, `CAPITAL`, `TASA_ANUAL`, `PLAZO_MAXIMO` y `REQUIERE_APROBACION`. |
+| `45_SP_COTIZAR_FINANCIAMIENTO(lineas JSON, cliente, inicial, plazo)` | Solo lee. `lineas` = `[ {"producto": id, "monto": "total con ITBIS"} ]`. Devuelve `ESTADO` (`OK`/`NO_FINANCIABLE`), `MOTIVO`, `PRECIO_TOTAL`, `INICIAL_MINIMA`, `CAPITAL`, `TASA_ANUAL`, `PLAZO_MAXIMO` y `REQUIERE_APROBACION`. |
+| `45_SP_EVALUAR_TASA_CANDIDATA(lineas, cliente, inicial, plazo, frecuencia, tasa)` | Solo lee/no reserva; devuelve `APLICA`/`NO_APLICA`, perfil, recomendada/mínima/máxima, capacidad y motivo de excepción. La tasa candidata usa su propia cuota; quincenal estima dos periodos por mes. |
 | `45_SP_GUARDAR_PERFIL_CREDITO(cliente, ingreso, fecha_inicio_empleo)` | Guarda/actualiza el perfil; exige sesión `CREDITO_VENDER`, ingreso > 0 y fecha laboral no futura; el actor se toma de la sesión y queda auditado. |
 | `45_SP_OBTENER_PERFIL_CREDITO(cliente)` | Devuelve los datos sensibles solo con `CREDITO_VENDER`; sin perfil devuelve cero filas. `CREDITO_VER` se rechaza por la guarda de base. |
 | `45_SP_AUTORIZAR_CREDITO(usuario, credencial)` | Clave del supervisor: el derivado PBKDF2 de la app, igual que en el login, con su bloqueo de 5 fallos en 15 minutos. Bloquea la fila del usuario mientras cuenta y registra el intento, así los intentos en paralelo no se saltean el bloqueo. Exige `CREDITO_APROBAR`. Devuelve `RESULTADO` (`OK`, `CLAVE`, `BLOQUEADO`, `INACTIVO`, `SIN_PERMISO`), `MINUTOS` y `TOKEN`. |
@@ -239,8 +264,7 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
 ### Lo que valida `45_SP_CREAR_FINANCIAMIENTO`
 
 Este SP no confía en la pantalla:
-- **Condiciones:** las recalcula con las líneas reales; una tasa distinta a la
-  cotizada da `ERROR: LAS CONDICIONES CAMBIARON; VUELVA A COTIZAR.`.
+- **Condiciones:** las recalcula con las líneas reales; rechaza con `ERROR: LA TASA PROPUESTA ESTA FUERA DE LA BANDA PERMITIDA.` una tasa fuera de la banda del cliente.
 - **Inicial:** lo pagado tiene que ser exactamente la inicial.
 - **Cuotas:**
   - cantidad según la frecuencia y numeración 1..n;
@@ -251,10 +275,7 @@ Este SP no confía en la pantalla:
     cada cuota es `saldo × tasa / (100 % × periodos)`, redondeado half-up en
     aritmética entera exacta. Las cuotas son iguales salvo la última, que no
     se aparta más de 2 centavos por cuota.
-- **Aprobación:** por encima del tope, el aprobador es el usuario de la
-  sesión si tiene `CREDITO_APROBAR`, o la autorización de un solo uso. Al
-  consumirla se vuelve a verificar que el supervisor siga `ACTIVO` y con el
-  permiso.
+- **Aprobación:** antigüedad insuficiente, mora actual o capacidad excedida hacen fallar el alta con `ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.`. T6a2a no acepta el token genérico ni el permiso de una sesión gerencial como excepción; esa ruta corresponde a T6a2b.
 
 El contrato nace `ACTIVO` con sus líneas, sus cuotas y la copia JSON de las
 condiciones.
@@ -306,12 +327,13 @@ El abono y la cotización se abren con `CREDITO_COBRAR`; el reverso, solo con `C
 - la estructura de contratos, cuotas y aplicaciones;
 - la matriz de permisos exacta.
 
-`db/test-credito-alta.sh` (C3-A) cubre, en una transacción que se revierte:
-- el ejemplo del celular y el cargador;
-- promociones, bloqueos del cliente y límite;
-- cada rechazo del alta con su mensaje exacto;
-- la aprobación por encima de 70,000: un solo uso, vencimiento y bloqueo por intentos;
-- la vista de pendientes.
+`db/test-credito-alta.sh` (C3-A/T6a2a) cubre, en una transacción que se revierte:
+- el ejemplo del celular y el cargador, promociones y rechazos previos;
+- perfil, antigüedad, mora e historial móvil de 12 meses;
+- límites inclusivos de bandas y rechazo de tasas fuera de banda;
+- capacidad con la tasa candidata, cuotas mensuales/quincenales e invalidación de frecuencia;
+- revalidación de cuotas reales al crear, fallo cerrado de excepciones y mensajes exactos;
+- la vista de pendientes. El corte T6a2a pasó 68 casos en `BALBU_TECH_TEST_LAB`.
 
 `db/test-credito-pos.sh` (C3-B) maneja la app por FIFO y cubre:
 - venta fiada completa desde la caja (promo, inicial, cuotas y contrato);

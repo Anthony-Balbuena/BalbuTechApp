@@ -579,10 +579,10 @@ temporal TMP_CREDITO_LINEAS (la crean 45_SP_COTIZAR_FINANCIAMIENTO y
     tiene matriz propia, si no de la de la politica (S15, S19);
   - inicial minima = suma de monto x % de cada linea; plazo maximo = el
     menor; tasa = promedio ponderado por monto, half-up a 6 decimales;
-  - bloqueos del cliente: sin cedula, cuotas vencidas fuera de la gracia y
-    limite de credito (deuda viva + capital nuevo).
-No lanza errores de negocio: devuelve P_MOTIVO (NULL = financiable) para que
-el que cotiza lo muestre y el que crea lo convierta en error.
+  - el tope global no se excede; perfil, antiguedad, mora y capacidad producen
+    excepciones gerenciales; el historial de 12 meses define la banda de tasa.
+No lanza errores de negocio: P_MOTIVO contiene rechazos absolutos y
+P_MOTIVO_EXCEPCION identifica un caso que requiere autorizacion.
 */
 DROP PROCEDURE IF EXISTS 45_SP_CONDICIONES_CREDITO //
 CREATE PROCEDURE 45_SP_CONDICIONES_CREDITO(
@@ -596,6 +596,11 @@ CREATE PROCEDURE 45_SP_CONDICIONES_CREDITO(
     OUT P_TASA DECIMAL(9, 6),
     OUT P_PLAZO_MAXIMO INT,
     OUT P_REQUIERE_APROBACION TINYINT,
+    OUT P_PERFIL_RIESGO VARCHAR(16),
+    OUT P_TASA_MINIMA DECIMAL(9, 6),
+    OUT P_TASA_MAXIMA DECIMAL(9, 6),
+    OUT P_CAPACIDAD_MENSUAL DECIMAL(12, 2),
+    OUT P_MOTIVO_EXCEPCION VARCHAR(255),
     OUT P_MOTIVO VARCHAR(255)
 )
 proc_label: BEGIN
@@ -603,25 +608,32 @@ proc_label: BEGIN
     DECLARE v_pol_plazo INT;
     DECLARE v_limite DECIMAL(12, 2);
     DECLARE v_gracia INT;
-    DECLARE v_requiere TINYINT;
-    DECLARE v_monto_aprobacion DECIMAL(12, 2);
-    DECLARE v_bloquear TINYINT;
     DECLARE v_lineas INT DEFAULT 0;
     DECLARE v_producto VARCHAR(150);
     DECLARE v_deuda DECIMAL(14, 2) DEFAULT 0;
+    DECLARE v_ingreso DECIMAL(12, 2) DEFAULT NULL;
+    DECLARE v_inicio_empleo DATE DEFAULT NULL;
+    DECLARE v_tarde TINYINT DEFAULT 0;
+    DECLARE v_historia_buena TINYINT DEFAULT 0;
+    DECLARE v_obligacion DECIMAL(14, 2) DEFAULT 0;
+    DECLARE v_cuota_estimada DECIMAL(14, 2) DEFAULT 0;
+    DECLARE v_tasa_mensual DECIMAL(20, 12) DEFAULT 0;
+    DECLARE v_factor DECIMAL(30, 16) DEFAULT 1;
+    DECLARE v_excepcion VARCHAR(255) DEFAULT NULL;
 
     SET P_ID_POLITICA = NULL, P_PRECIO = NULL, P_INICIAL_MINIMA = NULL, P_TASA = NULL,
-        P_PLAZO_MAXIMO = NULL, P_REQUIERE_APROBACION = 0, P_MOTIVO = NULL;
+        P_PLAZO_MAXIMO = NULL, P_REQUIERE_APROBACION = 0, P_PERFIL_RIESGO = NULL,
+        P_TASA_MINIMA = NULL, P_TASA_MAXIMA = NULL, P_CAPACIDAD_MENSUAL = NULL,
+        P_MOTIVO_EXCEPCION = NULL, P_MOTIVO = NULL;
 
-    SELECT ID_POLITICA, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, DIAS_GRACIA,
-           REQUIERE_APROBACION, MONTO_APROBACION, BLOQUEAR_SI_VENCIDO
-      INTO P_ID_POLITICA, v_pol_inicial, v_pol_plazo, v_limite, v_gracia,
-           v_requiere, v_monto_aprobacion, v_bloquear
+    SELECT ID_POLITICA, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, DIAS_GRACIA
+      INTO P_ID_POLITICA, v_pol_inicial, v_pol_plazo, v_limite, v_gracia
       FROM POLITICAS_CREDITO WHERE VIGENTE = 1;
     IF P_ID_POLITICA IS NULL THEN
         SET P_MOTIVO = 'NO HAY UNA POLITICA DE CREDITO VIGENTE.';
         LEAVE proc_label;
     END IF;
+    SET v_limite = LEAST(IFNULL(v_limite, 100000.00), 100000.00);
 
     -- 1. Entrada.
     SELECT COUNT(*), SUM(MONTO) INTO v_lineas, P_PRECIO FROM TMP_CREDITO_LINEAS;
@@ -642,7 +654,7 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- 2. Cliente.
+    -- 2. Cliente y perfil privado.
     IF NOT EXISTS (SELECT 1 FROM CLIENTES WHERE ID_CLIENTE = P_ID_CLIENTE AND ESTADO = 'ACTIVO') THEN
         SET P_MOTIVO = 'EL CLIENTE NO EXISTE O ESTA INACTIVO.';
         LEAVE proc_label;
@@ -651,16 +663,15 @@ proc_label: BEGIN
         SET P_MOTIVO = 'EL CLIENTE NECESITA CEDULA PARA COMPRAR FIADO.';
         LEAVE proc_label;
     END IF;
-    IF v_bloquear = 1 AND EXISTS (
-        SELECT 1 FROM CUOTAS C
-          JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
-         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'ACTIVO'
-           AND C.ESTADO <> 'PAGADA'
-           AND C.VENCIMIENTO + INTERVAL v_gracia DAY < P_FECHA
-    ) THEN
-        SET P_MOTIVO = 'EL CLIENTE TIENE CUOTAS VENCIDAS.';
+    SELECT MAX(INGRESO_NETO_MENSUAL), MAX(FECHA_INICIO_EMPLEO)
+      INTO v_ingreso, v_inicio_empleo
+      FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = P_ID_CLIENTE;
+    IF v_ingreso IS NULL OR v_inicio_empleo IS NULL THEN
+        SET P_MOTIVO = 'EL CLIENTE NO TIENE PERFIL DE CREDITO COMPLETO.';
         LEAVE proc_label;
     END IF;
+
+    -- 3. Limite absoluto global, sin excepcion gerencial.
     SELECT IFNULL(SUM(C.CAPITAL), 0)
            - IFNULL((SELECT SUM(A.CAPITAL_APLICADO)
                        FROM APLICACIONES_PAGO A
@@ -678,7 +689,7 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- 3. Regla de cada linea: la promocion vigente mas especifica o la politica.
+    -- 4. Regla de cada linea: la promocion vigente mas especifica o la politica.
     UPDATE TMP_CREDITO_LINEAS L
       JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
        SET L.ID_CATEGORIA = P.ID_CATEGORIA;
@@ -720,11 +731,10 @@ proc_label: BEGIN
            L.MATRIZ_PROMO = (L.ID_PROMOCION IS NOT NULL AND EXISTS (
                SELECT 1 FROM TASAS_CREDITO T WHERE T.ID_PROMOCION = L.ID_PROMOCION));
 
-    -- 4. Inicial minima y plazo maximo del contrato.
+    -- 5. Inicial minima y plazo maximo del contrato.
     SELECT SUM(ROUND(MONTO * INICIAL_PCT / 100, 2)), MIN(PLAZO_MAX)
       INTO P_INICIAL_MINIMA, P_PLAZO_MAXIMO
       FROM TMP_CREDITO_LINEAS;
-    SET P_REQUIERE_APROBACION = (v_requiere = 1 AND P_PRECIO - P_INICIAL > v_monto_aprobacion);
     IF P_INICIAL < P_INICIAL_MINIMA THEN
         SET P_MOTIVO = CONCAT('LA INICIAL MINIMA ES ', P_INICIAL_MINIMA, '.');
         LEAVE proc_label;
@@ -734,7 +744,7 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- 5. Tasa de cada linea: [min, max) en plazo y en % de inicial del contrato.
+    -- 6. Tasa base por linea; las bandas se aplican a su promedio ponderado.
     UPDATE TMP_CREDITO_LINEAS L
        SET L.ID_TASA = (
            SELECT MIN(T.ID_TASA) FROM TASAS_CREDITO T
@@ -756,16 +766,106 @@ proc_label: BEGIN
       JOIN TASAS_CREDITO T ON T.ID_TASA = L.ID_TASA
        SET L.TASA = T.TASA_ANUAL;
     SELECT ROUND(SUM(MONTO * TASA) / P_PRECIO, 6) INTO P_TASA FROM TMP_CREDITO_LINEAS;
+
+    -- 7. Historial movil de 12 meses: una mora pagada fuera de gracia prevalece;
+    -- sin historial positivo se conserva la banda estandar.
+    SELECT EXISTS (
+        SELECT 1
+          FROM APLICACIONES_PAGO A
+          JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+          JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
+          JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO IN ('ACTIVO', 'LIQUIDADO')
+           AND PG.FECHA >= DATE_SUB(P_FECHA, INTERVAL 12 MONTH)
+           AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY)
+           AND DATE(PG.FECHA) > DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)
+    ) INTO v_tarde;
+    SELECT EXISTS (
+        SELECT 1 FROM (
+            SELECT C.ID_CUOTA, C.CAPITAL, C.VENCIMIENTO,
+                   SUM(A.CAPITAL_APLICADO) AS CAPITAL_PAGADO, MAX(PG.FECHA) AS ULTIMO_PAGO
+              FROM APLICACIONES_PAGO A
+              JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+              JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
+              JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+             WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO IN ('ACTIVO', 'LIQUIDADO')
+               AND PG.FECHA >= DATE_SUB(P_FECHA, INTERVAL 12 MONTH)
+               AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY)
+             GROUP BY C.ID_CUOTA, C.CAPITAL, C.VENCIMIENTO
+            HAVING CAPITAL_PAGADO >= C.CAPITAL
+               AND DATE(ULTIMO_PAGO) <= DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)
+        ) H
+    ) INTO v_historia_buena;
+    SET P_PERFIL_RIESGO = CASE WHEN v_tarde = 1 THEN 'ELEVADO'
+                               WHEN v_historia_buena = 1 THEN 'FAVORABLE'
+                               ELSE 'ESTANDAR' END;
+    SET P_TASA_MINIMA = CASE P_PERFIL_RIESGO
+        WHEN 'FAVORABLE' THEN GREATEST(P_TASA - 4.000000, 0.000000)
+        WHEN 'ELEVADO' THEN P_TASA
+        ELSE GREATEST(P_TASA - 3.000000, 0.000000) END;
+    SET P_TASA_MAXIMA = P_TASA + CASE P_PERFIL_RIESGO
+        WHEN 'FAVORABLE' THEN 2.000000
+        ELSE 5.000000 END;
+
+    -- 8. Capacidad mensual conservadora: 30% neto menos la mayor obligacion
+    -- mensual activa dentro del plazo solicitado.
+    SELECT IFNULL(MAX(M.TOTAL_MENSUAL), 0) INTO v_obligacion
+      FROM (
+          SELECT YEAR(C.VENCIMIENTO) AS ANO, MONTH(C.VENCIMIENTO) AS MES,
+                 SUM(GREATEST(C.CAPITAL + C.INTERES - IFNULL(PG.PAGADO, 0), 0)) AS TOTAL_MENSUAL
+            FROM CUOTAS C
+            JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+            LEFT JOIN (
+                SELECT A.ID_CUOTA,
+                       SUM(A.CAPITAL_APLICADO + A.INTERES_APLICADO) AS PAGADO
+                  FROM APLICACIONES_PAGO A
+                  JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
+                 GROUP BY A.ID_CUOTA
+            ) PG ON PG.ID_CUOTA = C.ID_CUOTA
+           WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'ACTIVO'
+             AND C.ESTADO <> 'PAGADA'
+             AND C.VENCIMIENTO BETWEEN P_FECHA AND DATE_ADD(P_FECHA, INTERVAL P_PLAZO MONTH)
+           GROUP BY YEAR(C.VENCIMIENTO), MONTH(C.VENCIMIENTO)
+      ) M;
+    SET P_CAPACIDAD_MENSUAL = GREATEST(ROUND(v_ingreso * 0.30, 2) - v_obligacion, 0);
+    SET v_tasa_mensual = P_TASA / 1200;
+    IF v_tasa_mensual = 0 THEN
+        SET v_cuota_estimada = ROUND((P_PRECIO - P_INICIAL) / P_PLAZO, 2);
+    ELSE
+        SET v_factor = POW(1 + v_tasa_mensual, P_PLAZO);
+        SET v_cuota_estimada = ROUND((P_PRECIO - P_INICIAL) * v_tasa_mensual * v_factor / (v_factor - 1), 2);
+    END IF;
+
+    -- 9. Los riesgos personales piden excepcion (nunca amplian el tope global).
+    IF DATE_ADD(v_inicio_empleo, INTERVAL 6 MONTH) > P_FECHA THEN
+        SET v_excepcion = CONCAT_WS('; ', v_excepcion, 'EL EMPLEO NO ALCANZA SEIS MESES.');
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM CUOTAS C
+          JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'ACTIVO'
+           AND C.ESTADO <> 'PAGADA'
+           AND C.VENCIMIENTO + INTERVAL v_gracia DAY < P_FECHA
+    ) THEN
+        SET v_excepcion = CONCAT_WS('; ', v_excepcion, 'EL CLIENTE TIENE CUOTAS VENCIDAS.');
+    END IF;
+    IF v_cuota_estimada > P_CAPACIDAD_MENSUAL THEN
+        SET v_excepcion = CONCAT_WS('; ', v_excepcion, 'LA CUOTA SUPERA LA CAPACIDAD MENSUAL.');
+    END IF;
+    IF v_excepcion IS NOT NULL THEN
+        SET P_REQUIERE_APROBACION = 1;
+        SET P_MOTIVO_EXCEPCION = CONCAT('REQUIERE EXCEPCION: ', v_excepcion);
+    END IF;
 END //
 
 /*
 45_SP_COTIZAR_FINANCIAMIENTO
 Cotiza un carrito ANTES de cerrar la venta. Solo lee. P_LINEAS es un JSON
 [{"producto": <ID_PRODUCTO>, "monto": "<total de la linea con ITBIS>"}, ...].
-Devuelve una fila: ESTADO ('OK' o 'NO_FINANCIABLE'), MOTIVO, PRECIO_TOTAL,
-INICIAL_MINIMA, CAPITAL, TASA_ANUAL, PLAZO_MAXIMO y REQUIERE_APROBACION.
-El calendario de cuotas lo arma la app con calculadora_credito (C1) y esta
-tasa; el alta lo vuelve a validar.
+Devuelve una fila con la recomendacion y la bandera/motivo de excepcion; las
+bandas y la capacidad mensual se consultan por 45_SP_EVALUAR_TASA_CANDIDATA.
+El calendario de cuotas lo arma la app con calculadora_credito (C1); el alta
+vuelve a validar todas las condiciones.
 */
 DROP PROCEDURE IF EXISTS 45_SP_COTIZAR_FINANCIAMIENTO //
 CREATE PROCEDURE 45_SP_COTIZAR_FINANCIAMIENTO(
@@ -781,6 +881,11 @@ BEGIN
     DECLARE v_tasa DECIMAL(9, 6);
     DECLARE v_plazo_max INT;
     DECLARE v_requiere TINYINT;
+    DECLARE v_riesgo VARCHAR(16);
+    DECLARE v_tasa_min DECIMAL(9, 6);
+    DECLARE v_tasa_max DECIMAL(9, 6);
+    DECLARE v_capacidad DECIMAL(12, 2);
+    DECLARE v_motivo_excepcion VARCHAR(255);
     DECLARE v_motivo VARCHAR(255);
 
     IF P_LINEAS IS NULL OR NOT JSON_VALID(P_LINEAS) THEN
@@ -808,17 +913,133 @@ BEGIN
     END IF;
 
     CALL 45_SP_CONDICIONES_CREDITO(P_ID_CLIENTE, P_INICIAL, P_PLAZO, CURDATE(),
-         v_pol, v_precio, v_inicial_min, v_tasa, v_plazo_max, v_requiere, v_motivo);
+         v_pol, v_precio, v_inicial_min, v_tasa, v_plazo_max, v_requiere,
+         v_riesgo, v_tasa_min, v_tasa_max, v_capacidad, v_motivo_excepcion, v_motivo);
     DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_LINEAS;
 
     SELECT IF(v_motivo IS NULL, 'OK', 'NO_FINANCIABLE') AS ESTADO,
-           v_motivo AS MOTIVO,
+           IF(v_motivo IS NULL, v_motivo_excepcion, v_motivo) AS MOTIVO,
            v_precio AS PRECIO_TOTAL,
            v_inicial_min AS INICIAL_MINIMA,
            v_precio - P_INICIAL AS CAPITAL,
            v_tasa AS TASA_ANUAL,
            v_plazo_max AS PLAZO_MAXIMO,
            v_requiere AS REQUIERE_APROBACION;
+END //
+
+/*
+45_SP_EVALUAR_TASA_CANDIDATA
+Valida una tasa propuesta y frecuencia sin escribir ni reservar. Devuelve la
+clasificacion, las bandas inclusivas y la capacidad mensual disponible. La
+capacidad candidata suma las dos cuotas quincenales del mes.
+*/
+DROP PROCEDURE IF EXISTS 45_SP_EVALUAR_TASA_CANDIDATA //
+CREATE PROCEDURE 45_SP_EVALUAR_TASA_CANDIDATA(
+    IN P_LINEAS LONGTEXT,
+    IN P_ID_CLIENTE INT,
+    IN P_INICIAL DECIMAL(12, 2),
+    IN P_PLAZO INT,
+    IN P_FRECUENCIA VARCHAR(10),
+    IN P_TASA_CANDIDATA DECIMAL(9, 6)
+)
+BEGIN
+    DECLARE v_pol INT;
+    DECLARE v_precio DECIMAL(12, 2);
+    DECLARE v_inicial_min DECIMAL(12, 2);
+    DECLARE v_tasa DECIMAL(9, 6);
+    DECLARE v_plazo_max INT;
+    DECLARE v_requiere TINYINT;
+    DECLARE v_riesgo VARCHAR(16);
+    DECLARE v_tasa_min DECIMAL(9, 6);
+    DECLARE v_tasa_max DECIMAL(9, 6);
+    DECLARE v_capacidad DECIMAL(12, 2);
+    DECLARE v_motivo_excepcion VARCHAR(255);
+    DECLARE v_motivo VARCHAR(255);
+    DECLARE v_resultado VARCHAR(16);
+    DECLARE v_mensaje VARCHAR(255);
+    DECLARE v_tasa_periodica DECIMAL(14, 10);
+    DECLARE v_cuota_periodica DECIMAL(14, 2);
+    DECLARE v_cuota_candidata DECIMAL(14, 2);
+    DECLARE v_periodos INT;
+    DECLARE v_multiplicador DECIMAL(2, 0);
+    DECLARE v_motivo_capacidad VARCHAR(80) DEFAULT 'REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL.';
+
+    IF P_FRECUENCIA IS NULL OR P_FRECUENCIA NOT IN ('MENSUAL', 'QUINCENAL') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL.';
+    END IF;
+    IF P_LINEAS IS NULL OR NOT JSON_VALID(P_LINEAS) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LAS LINEAS DEBEN SER UN JSON VALIDO.';
+    END IF;
+
+    DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_LINEAS;
+    CREATE TEMPORARY TABLE TMP_CREDITO_LINEAS (
+        ID_DETALLE_VENTA INT NULL, ID_PRODUCTO INT NULL, ID_CATEGORIA INT NULL,
+        MONTO DECIMAL(12, 2) NULL, NIVEL INT NULL, CANT INT NULL, ID_PROMOCION INT NULL,
+        MATRIZ_PROMO TINYINT NOT NULL DEFAULT 0, INICIAL_PCT DECIMAL(5, 2) NULL,
+        PLAZO_MAX INT NULL, ID_TASA INT NULL, TASA DECIMAL(9, 6) NULL
+    );
+    INSERT INTO TMP_CREDITO_LINEAS (ID_PRODUCTO, MONTO)
+    SELECT J.PRODUCTO, J.MONTO
+      FROM JSON_TABLE(P_LINEAS, '$[*]' COLUMNS (
+               PRODUCTO INT PATH '$.producto',
+               MONTO DECIMAL(12, 2) PATH '$.monto')) J;
+    IF EXISTS (SELECT 1 FROM TMP_CREDITO_LINEAS L
+                LEFT JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
+               WHERE P.ID_PRODUCTO IS NULL OR L.MONTO IS NULL OR L.MONTO <= 0) THEN
+        DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_LINEAS;
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: CADA LINEA NECESITA UN PRODUCTO EXISTENTE Y UN MONTO MAYOR QUE CERO.';
+    END IF;
+
+    CALL 45_SP_CONDICIONES_CREDITO(P_ID_CLIENTE, P_INICIAL, P_PLAZO, CURDATE(),
+         v_pol, v_precio, v_inicial_min, v_tasa, v_plazo_max, v_requiere,
+         v_riesgo, v_tasa_min, v_tasa_max, v_capacidad, v_motivo_excepcion, v_motivo);
+    IF v_motivo_excepcion = v_motivo_capacidad THEN
+        SET v_requiere = 0, v_motivo_excepcion = NULL;
+    END IF;
+    DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_LINEAS;
+
+    IF v_motivo IS NOT NULL THEN
+        SET v_resultado = 'NO_APLICA';
+        SET v_mensaje = v_motivo;
+    ELSEIF P_TASA_CANDIDATA IS NULL OR P_TASA_CANDIDATA < v_tasa_min OR P_TASA_CANDIDATA > v_tasa_max THEN
+        SET v_resultado = 'NO_APLICA';
+        SET v_mensaje = 'EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.';
+    ELSE
+        IF P_FRECUENCIA = 'QUINCENAL' THEN
+            SET v_periodos = P_PLAZO * 2;
+            SET v_tasa_periodica = P_TASA_CANDIDATA / 2400;
+            SET v_multiplicador = 2;
+        ELSE
+            SET v_periodos = P_PLAZO;
+            SET v_tasa_periodica = P_TASA_CANDIDATA / 1200;
+            SET v_multiplicador = 1;
+        END IF;
+        IF v_tasa_periodica = 0 THEN
+            SET v_cuota_candidata = ROUND((v_precio - P_INICIAL) / P_PLAZO, 2);
+        ELSE
+            SET v_cuota_periodica = ROUND(
+                (v_precio - P_INICIAL) * v_tasa_periodica /
+                (1 - POW(1 + v_tasa_periodica, -v_periodos)), 2);
+            SET v_cuota_candidata = ROUND(v_cuota_periodica * v_multiplicador, 2);
+        END IF;
+        IF v_cuota_candidata > v_capacidad THEN
+            SET v_requiere = 1;
+            IF v_motivo_excepcion IS NULL THEN
+                SET v_motivo_excepcion = v_motivo_capacidad;
+            ELSEIF LOCATE(v_motivo_capacidad, v_motivo_excepcion) = 0 THEN
+                SET v_motivo_excepcion = CONCAT(v_motivo_excepcion, '; ', v_motivo_capacidad);
+            END IF;
+        END IF;
+        SET v_resultado = 'APLICA';
+        SET v_mensaje = NULL;
+    END IF;
+
+    SELECT v_resultado AS RESULTADO, v_mensaje AS MOTIVO,
+           v_riesgo AS PERFIL_RIESGO, v_tasa AS TASA_RECOMENDADA,
+           v_tasa_min AS TASA_MINIMA, v_tasa_max AS TASA_MAXIMA,
+           v_capacidad AS CAPACIDAD_MENSUAL, v_requiere AS REQUIERE_APROBACION,
+           v_motivo_excepcion AS MOTIVO_EXCEPCION;
 END //
 
 /*
@@ -934,15 +1155,14 @@ END //
 Crea el contrato de una venta fiada DENTRO de la transaccion del cierre
 (S11): la app ya agrego las lineas y registro la inicial con
 24_SP_REGISTRAR_PAGO. Este SP no confia en la pantalla:
-  - recalcula las condiciones con las lineas reales de la venta y exige que
-    la tasa sea la que se cotizo (P_TASA_ESPERADA);
-  - exige que lo pagado sea exactamente la inicial;
+  - bloquea la fila del cliente y revalida perfil, limite, banda y capacidad;
+  - acepta solo P_TASA_ESPERADA dentro de la banda; exige la inicial exacta;
   - valida las cuotas (P_CUOTAS: JSON [{"numero","vencimiento","capital",
     "interes"}]): cantidad segun frecuencia, numeracion 1..n, montos,
     vencimientos futuros y crecientes, suma del capital = capital;
-  - si el capital supera el monto de aprobacion, el aprobador es el usuario
-    de la sesion si tiene CREDITO_APROBAR, o la autorizacion de un solo uso
-    de 45_SP_AUTORIZAR_CREDITO (P_AUTORIZACION).
+  - el cierre valida la capacidad por mes contra las cuotas reales; si hace
+    falta una excepcion, falla cerrado hasta recibir la autorizacion ligada
+    que implementa T6a2b. El token generico no habilita el alta.
 Patron de transaccion propia: si nadie abrio una la abre y la cierra; si
 viene de adentro de otra, no la toca y RESIGNAL deja decidir al que llama.
 */
@@ -961,14 +1181,23 @@ BEGIN
     DECLARE v_propia TINYINT DEFAULT 0;
     DECLARE v_estado VARCHAR(20);
     DECLARE v_cliente INT;
+    DECLARE v_cliente_bloqueado INT;
     DECLARE v_pol INT;
     DECLARE v_precio DECIMAL(12, 2);
     DECLARE v_inicial_min DECIMAL(12, 2);
     DECLARE v_tasa DECIMAL(9, 6);
+    DECLARE v_tasa_base DECIMAL(9, 6);
     DECLARE v_plazo_max INT;
     DECLARE v_requiere TINYINT;
+    DECLARE v_riesgo VARCHAR(16);
+    DECLARE v_tasa_min DECIMAL(9, 6);
+    DECLARE v_tasa_max DECIMAL(9, 6);
+    DECLARE v_capacidad DECIMAL(12, 2);
+    DECLARE v_motivo_excepcion VARCHAR(255);
     DECLARE v_motivo VARCHAR(255);
     DECLARE v_msg VARCHAR(255);
+    DECLARE v_ingreso DECIMAL(12, 2);
+    DECLARE v_sobre_capacidad INT DEFAULT 0;
     DECLARE v_pagado DECIMAL(12, 2);
     DECLARE v_n INT;
     DECLARE v_cuotas INT;
@@ -1013,6 +1242,10 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL.';
     END IF;
 
+    -- Serializa cierres del mismo cliente y deja la validacion final dentro del lock.
+    SELECT ID_CLIENTE INTO v_cliente_bloqueado
+      FROM CLIENTES WHERE ID_CLIENTE = v_cliente FOR UPDATE;
+
     -- 2. Condiciones con las lineas reales de la venta.
     DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_LINEAS;
     CREATE TEMPORARY TABLE TMP_CREDITO_LINEAS (
@@ -1026,14 +1259,22 @@ BEGIN
       FROM DETALLES_VENTA WHERE ID_VENTA = P_ID_VENTA;
 
     CALL 45_SP_CONDICIONES_CREDITO(v_cliente, P_INICIAL, P_PLAZO, CURDATE(),
-         v_pol, v_precio, v_inicial_min, v_tasa, v_plazo_max, v_requiere, v_motivo);
+         v_pol, v_precio, v_inicial_min, v_tasa, v_plazo_max, v_requiere,
+         v_riesgo, v_tasa_min, v_tasa_max, v_capacidad, v_motivo_excepcion, v_motivo);
+    IF v_motivo_excepcion = 'REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL.' THEN
+        SET v_requiere = 0, v_motivo_excepcion = NULL;
+    END IF;
     IF v_motivo IS NOT NULL THEN
         SET v_msg = CONCAT('ERROR: ', v_motivo);
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
     END IF;
-    IF P_TASA_ESPERADA IS NULL OR v_tasa <> P_TASA_ESPERADA THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LAS CONDICIONES CAMBIARON; VUELVA A COTIZAR.';
+    IF P_TASA_ESPERADA IS NULL OR P_TASA_ESPERADA < v_tasa_min OR P_TASA_ESPERADA > v_tasa_max THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA TASA PROPUESTA ESTA FUERA DE LA BANDA PERMITIDA.';
     END IF;
+    SET v_tasa_base = v_tasa;
+    SET v_tasa = P_TASA_ESPERADA;
+    SELECT IFNULL(MAX(INGRESO_NETO_MENSUAL), 0) INTO v_ingreso
+      FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = v_cliente;
 
     -- 3. La inicial ya registrada como pago, exacta.
     SELECT IFNULL(SUM(MONTO), 0) INTO v_pagado FROM PAGOS WHERE ID_VENTA = P_ID_VENTA AND ESTADO = 'ACTIVO';
@@ -1110,42 +1351,45 @@ BEGIN
         SET v_k = v_k + 1;
     END WHILE;
 
-    -- 5. Aprobacion (S18).
-    IF v_requiere = 1 THEN
-        SELECT U.ID_EMPLEADO INTO v_aprueba
-          FROM SESIONES S
-          JOIN USUARIOS U ON U.ID_USUARIO = S.ID_USUARIO
-          JOIN ROLES R ON R.ID_ROL = U.ID_ROL
-         WHERE S.TOKEN = @TOKEN_SESION AND S.EXPIRA > NOW()
-           AND EXISTS (SELECT 1 FROM ROL_PERMISO RP
-                         JOIN PERMISOS P ON P.ID_PERMISO = RP.ID_PERMISO
-                        WHERE RP.ROL_NOMBRE = R.NOMBRE_ROL AND P.NOMBRE_PERMISO = 'CREDITO_APROBAR')
-         LIMIT 1;
-        IF v_aprueba IS NULL THEN
-            IF P_AUTORIZACION IS NULL OR P_AUTORIZACION = '' THEN
-                SIGNAL SQLSTATE '45000'
-                    SET MESSAGE_TEXT = 'ERROR: ESTE CREDITO SUPERA EL MONTO DE APROBACION Y REQUIERE LA CLAVE DE UN SUPERVISOR.';
-            END IF;
-            -- Se revalida al consumir: el supervisor tiene que seguir ACTIVO y
-            -- con CREDITO_APROBAR (pudo perderlo despues de emitir la clave).
-            SELECT A.ID_EMPLEADO INTO v_aprueba
-              FROM AUTORIZACIONES_CREDITO A
-              JOIN USUARIOS U ON U.ID_USUARIO = A.ID_USUARIO
-              JOIN ROLES R ON R.ID_ROL = U.ID_ROL
-             WHERE A.TOKEN = P_AUTORIZACION AND A.ID_FINANCIAMIENTO IS NULL AND A.EXPIRA > NOW()
-               AND U.ESTADO = 'ACTIVO'
-               AND EXISTS (SELECT 1 FROM ROL_PERMISO RP
-                             JOIN PERMISOS P ON P.ID_PERMISO = RP.ID_PERMISO
-                            WHERE RP.ROL_NOMBRE = R.NOMBRE_ROL AND P.NOMBRE_PERMISO = 'CREDITO_APROBAR')
-               FOR UPDATE;
-            IF v_aprueba IS NULL THEN
-                SIGNAL SQLSTATE '45000'
-                    SET MESSAGE_TEXT = 'ERROR: LA AUTORIZACION DEL SUPERVISOR NO ES VALIDA, VENCIO O YA SE USO.';
-            END IF;
+    -- 5. Revalidacion exacta de capacidad por mes, con CLIENTES bloqueado.
+    SELECT COUNT(*) INTO v_sobre_capacidad
+      FROM (
+          SELECT YEAR(Q.VENCIMIENTO) AS ANO, MONTH(Q.VENCIMIENTO) AS MES,
+                 SUM(Q.CAPITAL + Q.INTERES) AS NUEVO
+            FROM TMP_CREDITO_CUOTAS Q
+           GROUP BY YEAR(Q.VENCIMIENTO), MONTH(Q.VENCIMIENTO)
+      ) N
+      LEFT JOIN (
+          SELECT YEAR(C.VENCIMIENTO) AS ANO, MONTH(C.VENCIMIENTO) AS MES,
+                 SUM(GREATEST(C.CAPITAL + C.INTERES - IFNULL(PG.PAGADO, 0), 0)) AS ACTUAL
+            FROM CUOTAS C
+            JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+            LEFT JOIN (
+                SELECT A.ID_CUOTA,
+                       SUM(A.CAPITAL_APLICADO + A.INTERES_APLICADO) AS PAGADO
+                  FROM APLICACIONES_PAGO A
+                  JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
+                 GROUP BY A.ID_CUOTA
+            ) PG ON PG.ID_CUOTA = C.ID_CUOTA
+           WHERE F.ID_CLIENTE = v_cliente AND F.ESTADO = 'ACTIVO'
+             AND C.ESTADO <> 'PAGADA'
+           GROUP BY YEAR(C.VENCIMIENTO), MONTH(C.VENCIMIENTO)
+      ) A ON A.ANO = N.ANO AND A.MES = N.MES
+     WHERE N.NUEVO + IFNULL(A.ACTUAL, 0) > ROUND(v_ingreso * 0.30, 2);
+    IF v_sobre_capacidad > 0 THEN
+        SET v_requiere = 1;
+        IF v_motivo_excepcion IS NULL THEN
+            SET v_motivo_excepcion = 'REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL.';
         END IF;
     END IF;
+    -- T6a2b agrega el token ligado. Hasta entonces cualquier caso excepcional
+    -- falla cerrado; ni la sesion gerencial ni un token generico pueden saltarlo.
+    IF v_requiere = 1 THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.';
+    END IF;
 
-    -- 6. Contrato, lineas, cuotas y consumo de la autorizacion.
+    -- 6. Contrato, lineas y cuotas (los excepcionales fallan antes del alta).
     INSERT INTO FINANCIAMIENTOS
         (ID_VENTA, ID_CLIENTE, ID_POLITICA, PRECIO_TOTAL, INICIAL, CAPITAL, TASA_ANUAL,
          FRECUENCIA, PLAZO_MESES, FECHA_INICIO, ESTADO, CONDICIONES,
@@ -1162,7 +1406,11 @@ BEGIN
                    'bloquear_si_vencido', PC.BLOQUEAR_SI_VENCIDO),
                'precio_total', v_precio, 'inicial', P_INICIAL,
                'inicial_minima', v_inicial_min, 'capital', v_precio - P_INICIAL,
-               'tasa_anual', v_tasa, 'plazo_meses', P_PLAZO, 'plazo_maximo', v_plazo_max,
+               'tasa_anual', v_tasa, 'tasa_recomendada', v_tasa_base,
+               'tasa_minima', v_tasa_min, 'tasa_maxima', v_tasa_max,
+               'perfil_riesgo', v_riesgo, 'capacidad_mensual', v_capacidad,
+               'motivo_excepcion', v_motivo_excepcion,
+               'plazo_meses', P_PLAZO, 'plazo_maximo', v_plazo_max,
                'frecuencia', P_FRECUENCIA, 'requiere_aprobacion', v_requiere,
                'lineas', (SELECT JSON_ARRAYAGG(JSON_OBJECT(
                               'id_detalle_venta', L.ID_DETALLE_VENTA, 'id_producto', L.ID_PRODUCTO,
@@ -1185,10 +1433,6 @@ BEGIN
     SELECT v_id, NUMERO, VENCIMIENTO, CAPITAL, INTERES
       FROM TMP_CREDITO_CUOTAS ORDER BY NUMERO;
 
-    IF v_requiere = 1 AND P_AUTORIZACION IS NOT NULL AND P_AUTORIZACION <> '' THEN
-        UPDATE AUTORIZACIONES_CREDITO SET ID_FINANCIAMIENTO = v_id
-         WHERE TOKEN = P_AUTORIZACION AND ID_FINANCIAMIENTO IS NULL;
-    END IF;
 
     DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_LINEAS;
     DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_CUOTAS;

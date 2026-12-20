@@ -11,9 +11,8 @@
 #   - Alta: cada rechazo con su mensaje exacto y sin contrato; contrato,
 #     lineas, cuotas, condiciones JSON; la venta sigue EN_PROCESO y sale de la
 #     lista de pendientes; una venta de contado sigue en la lista.
-#   - Aprobacion por encima de 70,000: sin clave se rechaza; clave erronea,
-#     usuario sin permiso, autorizacion de un solo uso, vencida y bloqueo por
-#     intentos.
+#   - T6a2: capacidad/tenencia/mora, bandas de tasa, aprobacion sin umbral fijo
+#     y rechazo fail-closed de excepciones hasta la autorizacion ligada.
 #
 # Todo corre en UNA transaccion que se revierte al final: no deja datos.
 # Uso: bash db/run-all-tests.sh --only credito-alta   (solo BALBU_TECH_TEST)
@@ -46,6 +45,15 @@ err() { chk "@err = '$1'" "$2"; }
 cot() {
     printf "SELECT '##%s'//\nCALL 45_SP_COTIZAR_FINANCIAMIENTO(%s, %s, %s, %s)//\n" "$1" "$2" "$3" "$4" "$5"
 }
+# tasa <label> <lineas> <cliente> <inicial> <plazo> <tasa>: valida banda sin escribir.
+tasa() {
+    local label="$1"; shift
+    printf "SELECT '##%s'//\nSET @err = NULL//\nBEGIN NOT ATOMIC DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 @err = MESSAGE_TEXT; CALL 45_SP_EVALUAR_TASA_CANDIDATA(%s, %s, %s, %s, 'MENSUAL', %s); END//\nSELECT CONCAT('##ERROR|', IFNULL(@err, 'NULL'))//\n" "$label" "$1" "$2" "$3" "$4" "$5"
+}
+tasa_freq() {
+    local label="$1"; shift
+    printf "SELECT '##%s'//\nSET @err = NULL//\nBEGIN NOT ATOMIC DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 @err = MESSAGE_TEXT; CALL 45_SP_EVALUAR_TASA_CANDIDATA(%s, %s, %s, %s, '%s', %s); END//\nSELECT CONCAT('##ERROR|', IFNULL(@err, 'NULL'))//\n" "$label" "$1" "$2" "$3" "$4" "$5" "$6"
+}
 # aut <etiqueta> <usuario> <credencial>
 aut() {
     printf "SELECT '##%s'//\nCALL 45_SP_AUTORIZAR_CREDITO('%s', '%s')//\n" "$1" "$2" "$3"
@@ -60,10 +68,28 @@ cuotas() {
     done
     printf 'JSON_ARRAY(%s)' "$out"
 }
+cuotas_quincenal() {
+    local n=0 out="" par mes fecha
+    for par in "$@"; do
+        n=$((n + 1))
+        mes=$(((n + 1) / 2))
+        if (( n % 2 )); then
+            fecha="DATE_ADD(DATE_ADD(DATE_ADD(LAST_DAY(CURDATE()), INTERVAL 1 DAY), INTERVAL 14 DAY), INTERVAL $((mes - 1)) MONTH)"
+        else
+            fecha="LAST_DAY(DATE_ADD(CURDATE(), INTERVAL $mes MONTH))"
+        fi
+        [ -n "$out" ] && out="$out, "
+        out="${out}JSON_OBJECT('numero', $n, 'vencimiento', $fecha, 'capital', ${par%/*}, 'interes', ${par#*/})"
+    done
+    printf 'JSON_ARRAY(%s)' "$out"
+}
 # Calendarios de calculadora_credito (C1) para los contratos del test.
 V1="4645.24/294.94 4693.15/247.03 4741.54/198.64 4790.44/149.74 4839.84/100.34 4889.79/50.43"
 V2="6134.40/1200.00 6226.42/1107.98 6319.81/1014.59 6414.61/919.79 6510.83/823.57 6608.49/725.91 6707.62/626.78 6808.23/526.17 6910.36/424.04 7014.01/320.39 7119.22/215.18 7226.00/108.39"
 V3="4388.81/270.00 4432.70/226.11 4477.03/181.78 4521.80/137.01 4567.01/91.80 4612.65/46.13"
+V17="4597.02/414.10 4663.58/347.54 4731.10/280.02 4799.60/211.52 4869.10/142.02 4939.60/71.52"
+V9375="4674.41/223.44 4710.93/186.92 4747.74/150.11 4784.83/113.02 4822.21/75.64 4859.88/37.97"
+VQ="2316.50/147.47 2328.45/135.52 2340.45/123.52 2352.52/111.45 2364.65/99.32 2376.84/87.13 2389.10/74.87 2401.42/62.55 2413.80/50.17 2426.25/37.72 2438.76/25.21 2451.26/12.64"
 LINEAS_EJEMPLO="JSON_ARRAY(JSON_OBJECT('producto', @CEL, 'monto', '30000.00'), JSON_OBJECT('producto', @CAR, 'monto', '2000.00'))"
 
 SQL=$(cat <<'SQL'
@@ -109,8 +135,26 @@ CALL SP_INSERTAR_CLIENTES('ZZ CRA CLIENTE', '8097770021', 'zzcra-cli@test.local'
 SET @cli = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700001')//
 CALL SP_INSERTAR_CLIENTES('ZZ CRA CLIENTE DOS', '8097770022', 'zzcra-cli2@test.local', NULL, '00277700002')//
 SET @cli2 = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700002')//
+CALL SP_INSERTAR_CLIENTES('ZZ CRA CLIENTE BAJO', '8097770024', 'zzcra-cli4@test.local', NULL, '00277700003')//
+SET @cli_bajo = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700003')//
+CALL SP_INSERTAR_CLIENTES('ZZ CRA CLIENTE CORTO', '8097770025', 'zzcra-cli5@test.local', NULL, '00277700004')//
+SET @cli_corto = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700004')//
+CALL SP_INSERTAR_CLIENTES('ZZ CRA CLIENTE LIMITE', '8097770026', 'zzcra-cli6@test.local', NULL, '00277700005')//
+SET @cli_limite = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700005')//
+CALL SP_INSERTAR_CLIENTES('ZZ CRA CLIENTE TASA BAJA', '8097770027', 'zzcra-cli7@test.local', NULL, '00277700006')//
+SET @cli_tasa_baja = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700006')//
+CALL SP_INSERTAR_CLIENTES('ZZ CRA CLIENTE QUINCENAL', '8097770028', 'zzcra-cli8@test.local', NULL, '00277700007')//
+SET @cli_quincenal = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700007')//
 INSERT INTO CLIENTES (NOMBRE, TELEFONO, EMAIL) VALUES ('ZZ CRA SIN CEDULA', '8097770023', 'zzcra-cli3@test.local')//
 SET @cli_sc = LAST_INSERT_ID()//
+INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA)
+VALUES (@cli, 80000.00, CURDATE() - INTERVAL 24 MONTH, @emp_v),
+       (@cli2, 500000.00, CURDATE() - INTERVAL 24 MONTH, @emp_v),
+       (@cli_bajo, 15000.00, CURDATE() - INTERVAL 24 MONTH, @emp_v),
+       (@cli_corto, 500000.00, CURDATE() - INTERVAL 5 MONTH, @emp_v),
+       (@cli_limite, 16666.67, CURDATE() - INTERVAL 24 MONTH, @emp_v),
+       (@cli_tasa_baja, 16333.34, CURDATE() - INTERVAL 24 MONTH, @emp_v),
+       (@cli_quincenal, 16430.00, CURDATE() - INTERVAL 24 MONTH, @emp_v)//
 INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('ZZCRA EFECTIVO')//
 SET @met = LAST_INSERT_ID()//
 
@@ -128,7 +172,7 @@ SQL
 
 {
     printf '%s\n' "$SQL"
-    chk "(SELECT MONTO_APROBACION FROM POLITICAS_CREDITO WHERE ID_POLITICA = @pol) = 70000.00" "S18 la politica base trae el tope de 70,000"
+    chk "(SELECT MONTO_APROBACION FROM POLITICAS_CREDITO WHERE ID_POLITICA = @pol) = 70000.00" "S18 conserva el dato legado de 70,000 sin usarlo como regla"
 
     # ---------- Cotizar ----------
     cot Q1 "$LINEAS_EJEMPLO" @cli 3400 6
@@ -162,8 +206,8 @@ SQL
     err "ERROR: EL PAGO INICIAL REGISTRADO NO COINCIDE CON LA INICIAL." "S11 sin la inicial registrada no hay contrato"
     chk "$SIN" "S11 el rechazo no deja contrato"
     printf "CALL 24_SP_REGISTRAR_PAGO(@v1, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
-    try "$(printf "$CREAR" "'MENSUAL'" "12.000000" "@ok6")"
-    err "ERROR: LAS CONDICIONES CAMBIARON; VUELVA A COTIZAR." "S19 una tasa distinta a la cotizada se rechaza"
+    try "$(printf "$CREAR" "'MENSUAL'" "25.000000" "@ok6")"
+    err "ERROR: LA TASA PROPUESTA ESTA FUERA DE LA BANDA PERMITIDA." "S18 se rechaza tasa fuera de banda aunque difiera de la recomendada"
     try "$(printf "$CREAR" "'SEMANAL'" "12.375" "@ok6")"
     err "ERROR: LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL." "S5 frecuencia invalida"
     try "$(printf "$CREAR" "'QUINCENAL'" "12.375" "@ok6")"
@@ -191,7 +235,7 @@ SQL
     try "$(printf "$CREAR" "'MENSUAL'" "12.375" "@ok6")"
     chk "@err IS NULL" "S11 alta del contrato del ejemplo"
     printf "SET @f1 = (SELECT ID_FINANCIAMIENTO FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1)//\n"
-    chk "(SELECT CONCAT_WS('|', ESTADO, PRECIO_TOTAL, INICIAL, CAPITAL, TASA_ANUAL, FRECUENCIA, PLAZO_MESES, IFNULL(ID_EMPLEADO_APRUEBA, 'NULL')) FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f1) = 'ACTIVO|32000.00|3400.00|28600.00|12.375000|MENSUAL|6|NULL'" "S19 contrato con tasa ponderada 12.375 y sin aprobacion (28,600 < 70,000)"
+    chk "(SELECT CONCAT_WS('|', ESTADO, PRECIO_TOTAL, INICIAL, CAPITAL, TASA_ANUAL, FRECUENCIA, PLAZO_MESES, IFNULL(ID_EMPLEADO_APRUEBA, 'NULL')) FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f1) = 'ACTIVO|32000.00|3400.00|28600.00|12.375000|MENSUAL|6|NULL'" "S19 contrato con tasa ponderada 12.375 y sin aprobacion porque cabe en capacidad"
     chk "(SELECT GROUP_CONCAT(CONCAT_WS(':', P.NOMBRE, IFNULL(L.ID_PROMOCION = @promo, 0), L.INICIAL_MINIMA_PCT, L.TASA_ANUAL) ORDER BY P.NOMBRE) FROM FINANCIAMIENTO_LINEAS L JOIN DETALLES_VENTA D ON D.ID_DETALLE_VENTA = L.ID_DETALLE_VENTA JOIN PRODUCTOS P ON P.ID_PRODUCTO = D.ID_PRODUCTO WHERE L.ID_FINANCIAMIENTO = @f1) = 'ZZ CARGADOR:0:20.00:18.000000,ZZ CELULAR:1:10.00:12.000000'" "S19 la promo solo aplica al celular; el cargador va normal"
     chk "(SELECT CONCAT(COUNT(*), '|', SUM(CAPITAL), '|', SUM(INTERES)) FROM CUOTAS WHERE ID_FINANCIAMIENTO = @f1) = '6|28600.00|1041.12'" "S4/S11 seis cuotas amortizadas al 12.375 % que suman el capital"
     chk "(SELECT JSON_VALID(CONDICIONES) AND JSON_VALUE(CONDICIONES, '\$.tasa_anual') = 12.375 AND JSON_LENGTH(CONDICIONES, '\$.lineas') = 2 FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f1)" "S6 el contrato guarda la copia de las condiciones"
@@ -207,43 +251,68 @@ SQL
     cot Q11 "$LINEAS_EJEMPLO" @cli 3400 6
     printf "UPDATE CUOTAS SET VENCIMIENTO = CURDATE() - INTERVAL 4 DAY WHERE ID_FINANCIAMIENTO = @f1 AND NUMERO = 1//\n"
     cot Q12 "JSON_ARRAY(JSON_OBJECT('producto', @CAR, 'monto', '2000.00'))" @cli 400 6
+    cot Q13 "$LINEAS_EJEMPLO" @cli_bajo 3400 6
+    cot Q14 "$LINEAS_EJEMPLO" @cli_corto 3400 6
+    tasa R1 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 20000 12 15.000000
+    tasa R2 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 20000 12 23.000000
+    tasa R3 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 20000 12 14.999999
+    tasa R4 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 20000 12 23.000001
+    # Pago completo exactamente al quinto dia de gracia: historial favorable.
+    printf "SET @cuota_hist = (SELECT ID_CUOTA FROM CUOTAS WHERE ID_FINANCIAMIENTO = @f1 AND NUMERO = 1)//\nSET @hist_cap = (SELECT CAPITAL FROM CUOTAS WHERE ID_CUOTA = @cuota_hist)//\nSET @hist_int = (SELECT INTERES FROM CUOTAS WHERE ID_CUOTA = @cuota_hist)//\nUPDATE CUOTAS SET VENCIMIENTO = CURDATE() - INTERVAL 10 DAY WHERE ID_CUOTA = @cuota_hist//\nINSERT INTO PAGOS (ID_VENTA, ID_METODO_PAGO, ID_EMPLEADO, MONTO, MONTO_RECIBIDO, CLAVE_IDEMPOTENCIA, FECHA) VALUES (@v1, @met, @emp_v, @hist_cap + @hist_int, @hist_cap + @hist_int, UUID(), DATE_SUB(CURDATE(), INTERVAL 5 DAY))//\nSET @pago_hist = LAST_INSERT_ID()//\nINSERT INTO APLICACIONES_PAGO (ID_PAGO, ID_CUOTA, CAPITAL_APLICADO, INTERES_APLICADO) VALUES (@pago_hist, @cuota_hist, @hist_cap, @hist_int)//\nUPDATE CUOTAS SET ESTADO = 'PAGADA' WHERE ID_CUOTA = @cuota_hist//\n"
+    tasa R5 "$LINEAS_EJEMPLO" @cli 3400 6 12.375000
+    tasa R5LOW "$LINEAS_EJEMPLO" @cli 3400 6 8.375000
+    tasa R5HIGH "$LINEAS_EJEMPLO" @cli 3400 6 14.375000
+    # A payment outside the rolling 12-month window no longer influences the band.
+    printf "UPDATE CUOTAS SET VENCIMIENTO = DATE_SUB(CURDATE(), INTERVAL 14 MONTH) WHERE ID_CUOTA = @cuota_hist//\nUPDATE PAGOS SET FECHA = DATE_SUB(CURDATE(), INTERVAL 13 MONTH) WHERE ID_PAGO = @pago_hist//\n"
+    tasa R6 "$LINEAS_EJEMPLO" @cli 3400 6 12.375000
+
+    # La tasa candidata B+5 supera la cuota base: cotizar/evaluar pasa, el alta exacta falla.
+    cot Q15 "$LINEAS_EJEMPLO" @cli_limite 3400 6
+    tasa RE1 "$LINEAS_EJEMPLO" @cli_limite 3400 6 17.375000
+    tasa_freq FM1 "$LINEAS_EJEMPLO" @cli_quincenal 3400 6 MENSUAL 12.375000
+    tasa_freq FQ1 "$LINEAS_EJEMPLO" @cli_quincenal 3400 6 QUINCENAL 12.375000
+    tasa_freq F_BAD "$LINEAS_EJEMPLO" @cli_quincenal 3400 6 SEMANAL 12.375000
+    # La tasa baja lleva el pago por debajo de capacidad aunque la base no quepa.
+    tasa RL1 "$LINEAS_EJEMPLO" @cli_tasa_baja 3400 6 9.375000
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_tasa_baja, 0.00, 'ZZCRA-V-TASA-BAJA', NOW())//\nSET @v_tasa_baja = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_tasa_baja, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_tasa_baja, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v_tasa_baja, @met, 3400.00, @emp_v, 3400.00, UUID())//\nSET @ok9375 = %s//\n" "$(cuotas $V9375)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_tasa_baja, 3400, 6, 'MENSUAL', 9.375, @ok9375, NULL, @emp_v)"
+    chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v_tasa_baja) = 1" "S18 la tasa candidata que cabe en capacidad se aprueba"
+
+    # Dos cuotas quincenales sumadas por mes caben aunque la mensual recomendada no.
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_quincenal, 0.00, 'ZZCRA-V-QUINCENAL', NOW())//\nSET @v_quincenal = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_quincenal, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_quincenal, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v_quincenal, @met, 3400.00, @emp_v, 3400.00, UUID())//\nSET @okq = %s//\n" "$(cuotas_quincenal $VQ)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_quincenal, 3400, 6, 'QUINCENAL', 12.375, @okq, NULL, @emp_v)"
+    chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v_quincenal AND FRECUENCIA = 'QUINCENAL') = 1" "S18 alta quincenal con suma mensual dentro de capacidad"
+    chk "(SELECT MAX(TOTAL_MENSUAL) FROM (SELECT SUM(C.CAPITAL + C.INTERES) AS TOTAL_MENSUAL FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = @v_quincenal GROUP BY YEAR(C.VENCIMIENTO), MONTH(C.VENCIMIENTO)) M) <= 4929.00" "S18 capacidad suma ambas cuotas quincenales del mes"
+
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_limite, 0.00, 'ZZCRA-V-LIMITE', NOW())//\nSET @v_limite = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_limite, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_limite, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v_limite, @met, 3400.00, @emp_v, 3400.00, UUID())//\nSET @ok17 = %s//\n" "$(cuotas $V17)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_limite, 3400, 6, 'MENSUAL', 17.375, @ok17, NULL, @emp_v)"
+    err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 el alta revalida la cuota exacta de la tasa candidata"
+    chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v_limite) = 0" "S18 el rechazo de cuota exacta no deja contrato"
 
     # ---------- Aprobacion (S18) ----------
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli2, 0.00, 'ZZCRA-V2', NOW())//\nSET @v2 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v2, @TV, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v2, @met, 20000.00, @emp_v, 20000.00, UUID())//\n"
     printf "SET @ok12 = %s//\n" "$(cuotas $V2)"
     CREAR2='CALL 45_SP_CREAR_FINANCIAMIENTO(@v2, 20000, 12, '"'MENSUAL'"', 18, @ok12, %s, @emp_v)'
     try "$(printf "$CREAR2" "NULL")"
-    err "ERROR: ESTE CREDITO SUPERA EL MONTO DE APROBACION Y REQUIERE LA CLAVE DE UN SUPERVISOR." "S18 80,000 > 70,000 sin clave se rechaza"
+    chk "@err IS NULL" "S18 80,000 se aprueba si cabe en capacidad; no existe umbral fijo"
+    chk "(SELECT ID_EMPLEADO_APRUEBA IS NULL AND FECHA_APROBACION IS NULL FROM FINANCIAMIENTOS WHERE ID_VENTA = @v2)" "S18 aprobacion automatica sin aprobador gerencial"
+    # Pago 6 dias despues del vencimiento: fuera de la gracia de 5 dias.
+    printf "SET @cuota_tardia = (SELECT ID_CUOTA FROM CUOTAS WHERE ID_FINANCIAMIENTO = (SELECT ID_FINANCIAMIENTO FROM FINANCIAMIENTOS WHERE ID_VENTA = @v2) AND NUMERO = 1)//\nSET @late_cap = (SELECT CAPITAL FROM CUOTAS WHERE ID_CUOTA = @cuota_tardia)//\nSET @late_int = (SELECT INTERES FROM CUOTAS WHERE ID_CUOTA = @cuota_tardia)//\nUPDATE CUOTAS SET VENCIMIENTO = CURDATE() - INTERVAL 10 DAY WHERE ID_CUOTA = @cuota_tardia//\nINSERT INTO PAGOS (ID_VENTA, ID_METODO_PAGO, ID_EMPLEADO, MONTO, MONTO_RECIBIDO, CLAVE_IDEMPOTENCIA, FECHA) VALUES (@v2, @met, @emp_v, @late_cap + @late_int, @late_cap + @late_int, UUID(), DATE_SUB(CURDATE(), INTERVAL 4 DAY))//\nSET @pago_tardio = LAST_INSERT_ID()//\nINSERT INTO APLICACIONES_PAGO (ID_PAGO, ID_CUOTA, CAPITAL_APLICADO, INTERES_APLICADO) VALUES (@pago_tardio, @cuota_tardia, @late_cap, @late_int)//\nUPDATE CUOTAS SET ESTADO = 'PAGADA' WHERE ID_CUOTA = @cuota_tardia//\n"
+    tasa R7 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 18.000000
+    tasa R8 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 17.999999
+    tasa R9 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 23.000000
+    tasa R10 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 23.000001
     aut A1 zzcra_ger dk-otra
     aut A2 zzcra_vend dk-zzcra
     aut A3 zzcra_ger dk-zzcra
     printf "SET @tok = (SELECT TOKEN FROM AUTORIZACIONES_CREDITO WHERE ID_EMPLEADO = @emp_g ORDER BY FECHA DESC LIMIT 1)//\n"
-    printf "SET @t2 = JSON_SET(@ok12, '\$[11].interes', 1)//\n"
-    try "$(printf "$CREAR2" "'no-existe'")"
-    err "ERROR: LA AUTORIZACION DEL SUPERVISOR NO ES VALIDA, VENCIO O YA SE USO." "S18 una autorizacion inventada no sirve"
-    try "$(printf "$CREAR2" "@tok")"
-    chk "@err IS NULL" "S18 con la clave del gerente se crea"
-    chk "(SELECT ID_EMPLEADO_APRUEBA = @emp_g AND FECHA_APROBACION IS NOT NULL FROM FINANCIAMIENTOS WHERE ID_VENTA = @v2)" "S18 queda registrado quien aprobo"
-    chk "(SELECT ID_FINANCIAMIENTO IS NOT NULL FROM AUTORIZACIONES_CREDITO WHERE TOKEN = @tok)" "S18 la autorizacion queda consumida"
-    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli2, 0.00, 'ZZCRA-V3', NOW())//\nSET @v3 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CEL, 1, @emp_v, 0.00)//\n"
-    printf "SET @lim = (SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE ID_POLITICA = @pol)//\nUPDATE POLITICAS_CREDITO SET LIMITE_CLIENTE = 500000, MONTO_APROBACION = 1000 WHERE ID_POLITICA = @pol//\n"
-    printf "CALL 24_SP_REGISTRAR_PAGO(@v3, @met, 3000.00, @emp_v, 3000.00, UUID())//\n"
-    printf "SET @ok3 = %s//\n" "$(cuotas $V3)"
-    CREAR3='CALL 45_SP_CREAR_FINANCIAMIENTO(@v3, 3000, 6, '"'MENSUAL'"', 12, @ok3, %s, @emp_v)'
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_bajo, 0.00, 'ZZCRA-V3', NOW())//\nSET @v3 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v3, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
+    CREAR3='CALL 45_SP_CREAR_FINANCIAMIENTO(@v3, 3400, 6, '"'MENSUAL'"', 12.375, @ok6, %s, @emp_v)'
+    try "$(printf "$CREAR3" "NULL")"
+    err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 no se crea sin resolver excepcion de capacidad"
     try "$(printf "$CREAR3" "@tok")"
-    err "ERROR: LA AUTORIZACION DEL SUPERVISOR NO ES VALIDA, VENCIO O YA SE USO." "S18 la autorizacion es de un solo uso"
-    printf "INSERT INTO AUTORIZACIONES_CREDITO (TOKEN, ID_USUARIO, ID_EMPLEADO, EXPIRA) VALUES (REPEAT('e', 64), (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO = 'zzcra_ger'), @emp_g, NOW() - INTERVAL 1 MINUTE)//\n"
-    try "$(printf "$CREAR3" "REPEAT('e', 64)")"
-    err "ERROR: LA AUTORIZACION DEL SUPERVISOR NO ES VALIDA, VENCIO O YA SE USO." "S18 una autorizacion vencida no sirve"
-    aut A5 zzcra_ger dk-zzcra
-    printf "SET @tok2 = (SELECT TOKEN FROM AUTORIZACIONES_CREDITO WHERE ID_EMPLEADO = @emp_g AND ID_FINANCIAMIENTO IS NULL AND EXPIRA > NOW() ORDER BY FECHA DESC LIMIT 1)//\n"
-    printf "UPDATE USUARIOS SET ESTADO = 'INACTIVO' WHERE USUARIO = 'zzcra_ger'//\n"
-    try "$(printf "$CREAR3" "@tok2")"
-    err "ERROR: LA AUTORIZACION DEL SUPERVISOR NO ES VALIDA, VENCIO O YA SE USO." "S18 la clave de un supervisor desactivado despues ya no sirve"
-    printf "UPDATE USUARIOS SET ESTADO = 'ACTIVO' WHERE USUARIO = 'zzcra_ger'//\n"
-    chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v3) = 0" "S18 los rechazos no dejan contrato"
-    try "$(printf "$CREAR3" "@tok2")"
-    chk "@err IS NULL" "S18 con el supervisor activo de nuevo, la misma clave sirve"
+    err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 un token generico no puede aprobar una excepcion"
+    chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v3) = 0" "S18 rechazos de excepcion no dejan contrato"
     printf "DO SLEEP(1.2)//\n"
     for n in 1 2 3 4 5; do aut "AF$n" zzcra_ger dk-mal; done
     aut A4 zzcra_ger dk-zzcra
@@ -268,14 +337,34 @@ espera Q1 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0
 espera Q2 "NO_FINANCIABLE${T}LA INICIAL MINIMA ES 3400.00.${T}32000.00${T}3400.00${T}28600.01${T}NULL${T}12${T}0" "S19 un centavo menos de inicial no se financia"
 espera Q3 "NO_FINANCIABLE${T}EL PLAZO MAXIMO ES 12 MESES.${T}32000.00${T}3400.00${T}28600.00${T}NULL${T}12${T}0" "S6 el plazo maximo es 12 meses"
 espera Q4 "NO_FINANCIABLE${T}EL CLIENTE NECESITA CEDULA PARA COMPRAR FIADO.${T}32000.00${T}NULL${T}28600.00${T}NULL${T}NULL${T}0" "S9 sin cedula no hay fiado"
-espera Q5 "OK${T}NULL${T}100000.00${T}20000.00${T}80000.00${T}18.000000${T}12${T}1" "S18 80,000 a financiar pide aprobacion"
+espera Q5 "OK${T}NULL${T}100000.00${T}20000.00${T}80000.00${T}18.000000${T}12${T}0" "S18 80,000 se aprueba por capacidad y no por el umbral fijo de 70,000"
 espera Q6 "NO_FINANCIABLE${T}SUPERA EL LIMITE DE CREDITO DEL CLIENTE (DISPONIBLE: 100000.00).${T}130000.00${T}NULL${T}104000.00${T}NULL${T}NULL${T}0" "S6 el limite de RD\$100,000 por cliente"
 espera Q7 "NO_FINANCIABLE${T}LA INICIAL CUBRE TODO EL PRECIO: ES UNA VENTA DE CONTADO.${T}32000.00${T}NULL${T}0.00${T}NULL${T}NULL${T}0" "inicial igual al precio es contado"
 espera Q8 "OK${T}NULL${T}32000.00${T}1900.00${T}30100.00${T}18.000000${T}12${T}0" "S19 la promo del producto gana a la de la categoria; sin matriz propia usa la de la politica"
 espera Q9 "NO_FINANCIABLE${T}HAY DOS PROMOCIONES VIGENTES DEL MISMO NIVEL PARA ZZ CELULAR; CORRIJA LAS PROMOCIONES.${T}32000.00${T}NULL${T}28600.00${T}NULL${T}NULL${T}0" "S19 dos promos del mismo nivel no se adivinan"
 espera Q10 "NO_FINANCIABLE${T}SUPERA EL LIMITE DE CREDITO DEL CLIENTE (DISPONIBLE: 71400.00).${T}100000.00${T}NULL${T}80000.00${T}NULL${T}NULL${T}0" "S6 el limite descuenta la deuda viva (28,600)"
-espera Q11 "NO_FINANCIABLE${T}EL CLIENTE TIENE CUOTAS VENCIDAS.${T}32000.00${T}NULL${T}28600.00${T}NULL${T}NULL${T}0" "S6 cuota vencida hace 10 dias (gracia 5) bloquea"
+espera Q11 "OK${T}REQUIERE EXCEPCION: EL CLIENTE TIENE CUOTAS VENCIDAS.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}1" "S18 mora actual requiere excepcion, no bloqueo absoluto"
 espera Q12 "OK${T}NULL${T}2000.00${T}400.00${T}1600.00${T}18.000000${T}12${T}0" "S6 vencida hace 4 dias esta dentro de la gracia"
+espera Q13 "OK${T}REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}1" "S18 el 30% del ingreso menos obligaciones limita la cuota"
+espera Q14 "OK${T}REQUIERE EXCEPCION: EL EMPLEO NO ALCANZA SEIS MESES.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}1" "S18 menos de seis meses requiere excepcion"
+espera Q15 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S18 la tasa recomendada cabe antes de evaluar candidato"
+espera R1 "APLICA${T}NULL${T}ESTANDAR${T}18.000000${T}15.000000${T}23.000000${T}150000.00${T}0${T}NULL" "S18 tasa base menos tres puntos aplica en banda estandar"
+espera R2 "APLICA${T}NULL${T}ESTANDAR${T}18.000000${T}15.000000${T}23.000000${T}150000.00${T}0${T}NULL" "S18 tasa base mas cinco puntos aplica en banda estandar"
+espera R3 "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.${T}ESTANDAR${T}18.000000${T}15.000000${T}23.000000${T}150000.00${T}0${T}NULL" "S18 no se acepta tasa bajo banda aunque haya gerente"
+espera R4 "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.${T}ESTANDAR${T}18.000000${T}15.000000${T}23.000000${T}150000.00${T}0${T}NULL" "S18 no se acepta tasa sobre banda aunque haya gerente"
+espera R5 "APLICA${T}NULL${T}FAVORABLE${T}12.375000${T}8.375000${T}14.375000${T}19059.78${T}0${T}NULL" "S18 pago dentro de gracia obtiene banda favorable"
+espera R5LOW "APLICA${T}NULL${T}FAVORABLE${T}12.375000${T}8.375000${T}14.375000${T}19059.78${T}0${T}NULL" "S18 tasa minima favorable B-4 aplica"
+espera R5HIGH "APLICA${T}NULL${T}FAVORABLE${T}12.375000${T}8.375000${T}14.375000${T}19059.78${T}0${T}NULL" "S18 tasa maxima favorable B+2 aplica"
+espera R6 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}19059.78${T}0${T}NULL" "S18 el historial fuera de 12 meses vuelve a banda estandar"
+espera R7 "APLICA${T}NULL${T}ELEVADO${T}18.000000${T}18.000000${T}23.000000${T}142665.60${T}0${T}NULL" "S18 pago seis dias tarde obtiene banda elevada"
+espera R8 "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.${T}ELEVADO${T}18.000000${T}18.000000${T}23.000000${T}142665.60${T}0${T}NULL" "S18 tasa inferior a banda elevada no aplica"
+espera R9 "APLICA${T}NULL${T}ELEVADO${T}18.000000${T}18.000000${T}23.000000${T}142665.60${T}0${T}NULL" "S18 tasa maxima elevada B+5 aplica"
+espera R10 "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.${T}ELEVADO${T}18.000000${T}18.000000${T}23.000000${T}142665.60${T}0${T}NULL" "S18 tasa sobre banda elevada no aplica"
+espera RE1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}5000.00${T}1${T}REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL." "S18 la tasa alta requiere excepcion por su cuota candidata"
+espera FM1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4929.00${T}1${T}REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL." "S18 evaluacion mensual aplica capacidad de su cuota"
+espera FQ1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4929.00${T}0${T}NULL" "S18 evaluacion quincenal suma ambas cuotas al mes"
+espera F_BAD "##ERROR|ERROR: LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL." "S18 el evaluador rechaza frecuencia invalida"
+espera RL1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4900.00${T}0${T}NULL" "S18 la tasa baja se evalua por su cuota candidata"
 espera A1 "CLAVE${T}0${T}NULL" "S18 clave erronea del supervisor"
 espera A2 "SIN_PERMISO${T}0${T}NULL" "S18 un vendedor no puede autorizar"
 printf '%s\n' "$(fila A3)" | grep -qE "^OK${T}0${T}[0-9a-f]{64}$" \

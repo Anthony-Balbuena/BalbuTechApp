@@ -59,6 +59,10 @@ BEGIN NOT ATOMIC DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDI
 SET @f$n = (SELECT ID_FINANCIAMIENTO FROM FINANCIAMIENTOS WHERE ID_VENTA = @v$n)//
 SQL
 }
+# S18: perfil elegible para que estos casos ejerciten abonos, no rechazo por perfil.
+perfil() {
+    printf 'INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA) VALUES (@c%s, 20000.00, DATE_SUB(CURDATE(), INTERVAL 12 MONTH), @emp_v)//\n' "$1"
+}
 
 SQL=$(cat <<'SQL'
 DELIMITER //
@@ -132,6 +136,7 @@ SQL
 )
 {
     printf '%s\n' "$SQL"
+    for n in 1 2 3 4 5; do perfil "$n"; done
     contrato 1
     contrato 2
     contrato 3
@@ -291,6 +296,7 @@ SQL
 
     # ---------- R3-001: inicial anulada y vuelta a registrar (S11) ----------
     printf "CALL SP_INSERTAR_CLIENTES('ZZ CAB CLIENTE 6', '8097780027', 'zzcab-cli6@test.local', NULL, '00288800007')//\nSET @c6 = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00288800007')//\n"
+    perfil 6
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @c6, 0.00, 'ZZCAB-V6', NOW())//\nSET @v6 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v6, @prod, 1, @emp_v, 0.00)//\n"
     printf "SET @kI6a = UUID()//\nSET @kI6b = UUID()//\nCALL 24_SP_REGISTRAR_PAGO(@v6, @met, 6000.00, @emp_v, 6000.00, @kI6a)//\nSET @pI6 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kI6a)//\nCALL SP_ANULAR_PAGO(@pI6, @emp_v)//\n"
     chk "(SELECT ESTADO FROM PAGOS WHERE ID_PAGO = @pI6) = 'ANULADO'" "R3-001 la inicial anulada queda ANULADO antes de volver a registrarla"
@@ -302,6 +308,7 @@ SQL
 
     # ---------- R3-002: replay del abono que liquido el contrato (S12, receipt) ----------
     printf "CALL SP_INSERTAR_CLIENTES('ZZ CAB CLIENTE 7', '8097780028', 'zzcab-cli7@test.local', NULL, '00288800008')//\nSET @c7 = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00288800008')//\n"
+    perfil 7
     printf "%s\n" "$(contrato 7)"
     chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v7) = 1" "R3-002 contrato 7 (base para el liquidado)"
     printf "SET @kLq = UUID()//\nSET @nLq = (SELECT COUNT(*) FROM PAGOS WHERE ID_VENTA = @v7)//\n"
@@ -318,6 +325,7 @@ SQL
     # posterior paga el resto y liquida el contrato. Al reversar el temprano, todas las cuotas
     # siguen PAGADA: el contrato debe quedar LIQUIDADO y la venta REALIZADA, con su bono.
     printf "CALL SP_INSERTAR_CLIENTES('ZZ CAB CLIENTE 8', '8097780029', 'zzcab-cli8@test.local', NULL, '00288800009')//\nSET @c8 = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00288800009')//\n"
+    perfil 8
     printf "%s\n" "$(contrato 8)"
     chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v8) = 1" "R3-001 contrato 8 creado (base del reverso)"
     printf "UPDATE FINANCIAMIENTOS SET FECHA_INICIO = CURDATE() - INTERVAL 40 DAY WHERE ID_FINANCIAMIENTO = @f8//\n"
@@ -410,6 +418,7 @@ SQL
 
     # 9c: la inicial existe pero esta toda ANULADA: el alta del contrato no la acepta.
     printf "CALL SP_INSERTAR_CLIENTES('ZZ CAB CLIENTE 9', '8097780030', 'zzcab-cli9@test.local', NULL, '00288800010')//\nSET @c9 = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00288800010')//\n"
+    perfil 9
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @c9, 0.00, 'ZZCAB-V9', NOW())//\nSET @v9 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v9, @prod, 1, @emp_v, 0.00)//\n"
     printf "SET @kI9 = UUID()//\nCALL 24_SP_REGISTRAR_PAGO(@v9, @met, 6000.00, @emp_v, 6000.00, @kI9)//\nSET @pI9 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kI9)//\nCALL SP_ANULAR_PAGO(@pI9, @emp_v)//\n"
     try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v9, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp_v)"
