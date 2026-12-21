@@ -317,6 +317,12 @@ else
 fi
 escribir '0\n0\n0\n'; cerrar_app
 igual "$(N "SELECT CONCAT(INGRESO_NETO_MENSUAL, '|', FECHA_INICIO_EMPLEO) FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE=$cli2;")" '100000.00|2020-01-01' "perfil elegido queda guardado al cancelar"
+# S27: al guardar el perfil se ve el cliente, su capacidad, el limite y cuanto se le puede fiar.
+ced2="$(N "SELECT CEDULA FROM CLIENTES WHERE ID_CLIENTE=$cli2;")"
+p4="$(sed 's/\x1b\[[0-9;]*m//g' "$out4")"
+printf '%s\n' "$p4" | grep -qF "Cliente #$cli2 | Cedula $ced2 | ZZ POSCRED DOS" && ok "S27 muestra ID, cedula y nombre al guardar el perfil" || fallo "S27 perfil" "no mostro ID, cedula y nombre"
+printf '%s\n' "$p4" | grep -qF "Capacidad mensual: RD\$30000.00 | Limite disponible: RD\$100000.00" && ok "S27 muestra capacidad y limite disponible" || fallo "S27 perfil" "no mostro capacidad y limite"
+printf '%s\n' "$p4" | grep -qE "^(Se le puede fiar hasta: RD\\$[0-9]+00\.00|No se puede calcular el monto a fiar: .+)$" && ok "S27 muestra el monto a fiar (multiplo de 500) o el motivo" || fallo "S27 perfil" "no mostro el monto a fiar"
 
 # Una candidata rechazada no sustituye la recomendada.
 out5="$TMP/rechazada.txt"

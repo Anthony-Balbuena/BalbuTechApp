@@ -140,6 +140,36 @@ bool cargarCedula(int idCliente, bool confirmar = false)
     return false;
 }
 
+// S27: despues de guardar el perfil, cuanto se le puede fiar al cliente
+// (la base ya lo redondea hacia abajo a multiplo de 500). Solo informa.
+void mostrarMontoMaximo(int idCliente)
+{
+    try {
+        unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
+            "CALL 45_SP_MONTO_MAXIMO_FIAR(?)"));
+        p->setInt(1, idCliente);
+        unique_ptr<sql::ResultSet> r(p->executeQuery());
+        if (r->next()) {
+            cout << "Cliente #" << idCliente << " | Cedula " << columna(r.get(), "CEDULA")
+                 << " | " << columna(r.get(), "NOMBRE") << endl;
+            const string capacidad = columna(r.get(), "CAPACIDAD_MENSUAL");
+            const string disponible = columna(r.get(), "DISPONIBLE_LIMITE");
+            if (!capacidad.empty() && !disponible.empty())
+                cout << "Capacidad mensual: RD$" << capacidad << " | Limite disponible: RD$"
+                     << disponible << endl;
+            const string monto = columna(r.get(), "MONTO_MAXIMO");
+            if (!monto.empty())
+                cout << VERDE << "Se le puede fiar hasta: RD$" << monto << RESET << endl;
+            else
+                cout << "No se puede calcular el monto a fiar: " << columna(r.get(), "MOTIVO") << endl;
+        }
+        r.reset();
+        drenarResultados(p.get());
+    } catch (const sql::SQLException &e) {
+        cout << ROJO << "No se pudo calcular el monto a fiar: " << e.what() << RESET << endl;
+    }
+}
+
 void mostrarCotizacion(const Cotizacion &q)
 {
     cout << "\n--- CONDICIONES ---" << endl;
@@ -313,7 +343,10 @@ bool seleccionarClienteCredito(int &idCliente)
         bool ok = r->next() && columna(r.get(), "RESULTADO") == "OK";
         r.reset();
         drenarResultados(p.get());
-        if (ok) cout << "Perfil de credito guardado." << endl;
+        if (ok) {
+            cout << "Perfil de credito guardado." << endl;
+            mostrarMontoMaximo(idCliente);
+        }
         return ok;
     } catch (const sql::SQLException &e) {
         cout << ROJO << e.what() << RESET << endl;
