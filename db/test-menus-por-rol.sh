@@ -1319,7 +1319,7 @@ else
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Venta rapida (carrito)" "Ver venta con IVA" "Cancelar venta" \
-                 "Anular pago" "Devolucion de venta" "Cierre de caja" "Cobrar venta" \
+                 "Anular pago" "Devolucion de venta" "Resumen de ventas del dia" "Cobrar venta" \
                  "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_ven_gest" | grep -Fq "$label"; then
             echo "FALLO $ROL_VEN: falta la opcion '$label'"
@@ -1420,7 +1420,7 @@ else
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Venta rapida (carrito)" "Ver venta con IVA" "Cancelar venta" \
-                 "Anular pago" "Devolucion de venta" "Cierre de caja" \
+                 "Anular pago" "Devolucion de venta" "Resumen de ventas del dia" \
                  "Cobrar venta" "Historial de venta" "Garantias" \
                  "Cobrar cuota (credito)" "Reimprimir recibo" \
                  "Cartera de credito" "Estado de cuenta" "Cotizar financiamiento" \

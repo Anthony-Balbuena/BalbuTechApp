@@ -412,7 +412,7 @@ El submenú conserva el orden histórico y agrega la cotización de crédito ant
 | 4 | Anular pago | `GESTIONAR_VENTAS` |
 | 5 | Devolucion de venta | `GESTIONAR_VENTAS` |
 | 6 | Reporte por rango | `CONSULTAR_REPORTES` |
-| 7 | Cierre de caja | `GESTIONAR_VENTAS` |
+| 7 | Resumen de ventas del dia (antes "Cierre de caja"; no es el cuadre del turno, que está en Caja) | `GESTIONAR_VENTAS` |
 | 8 | Ganancias | `CONSULTAR_REPORTES` |
 | 9 | Cobrar venta | `GESTIONAR_VENTAS` |
 | 10 | Reporte por periodo | `CONSULTAR_REPORTES` |

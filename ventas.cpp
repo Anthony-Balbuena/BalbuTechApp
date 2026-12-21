@@ -72,7 +72,7 @@ static const vector<OpcionVenta>& opcionesVentas() {
         {"Anular pago",                  {"GESTIONAR_VENTAS"},   AccionVenta::AnularPago},
         {"Devolucion de venta",          {"GESTIONAR_VENTAS"},   AccionVenta::Devolucion},
         {"Reporte por rango",            {"CONSULTAR_REPORTES"}, AccionVenta::ReporteRango},
-        {"Cierre de caja",               {"GESTIONAR_VENTAS"},   AccionVenta::CierreCaja},
+        {"Resumen de ventas del dia",    {"GESTIONAR_VENTAS"},   AccionVenta::CierreCaja},
         {"Ganancias",                    {"CONSULTAR_REPORTES"}, AccionVenta::Ganancias},
         {"Cobrar venta",                 {"GESTIONAR_VENTAS"},   AccionVenta::CobrarVenta},
         {"Reporte por periodo",          {"CONSULTAR_REPORTES"}, AccionVenta::ReportePeriodo},
@@ -1056,7 +1056,7 @@ static bool fechaValida(const string &s) {
 }
 
 static void cierreCajaUI() {
-    cout << "\n--- CIERRE DE CAJA ---" << endl;
+    cout << "\n--- RESUMEN DE VENTAS DEL DIA ---" << endl;
     try {
         string fecha = leerDatoSeguro("Fecha (AAAA-MM-DD): ");
         if (!fechaValida(fecha)) {
