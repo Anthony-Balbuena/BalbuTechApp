@@ -80,15 +80,16 @@ string lineasJson(const vector<LineaFiado> &lineas)
     return out + "]";
 }
 
-bool cotizar(const string &json, int idCliente, Centavos inicial, int plazo, Cotizacion &q)
+bool cotizar(const string &json, int idCliente, Centavos inicial, int plazo, const string &frecuencia, Cotizacion &q)
 {
     try {
         unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
-            "CALL 45_SP_COTIZAR_FINANCIAMIENTO(?, ?, ?, ?)"));
+            "CALL 45_SP_COTIZAR_FINANCIAMIENTO(?, ?, ?, ?, ?)"));
         p->setString(1, json);
         p->setInt(2, idCliente);
         p->setString(3, formatearMonto(inicial));
         p->setInt(4, plazo);
+        p->setString(5, frecuencia);
         unique_ptr<sql::ResultSet> r(p->executeQuery());
         bool hay = r->next();
         if (hay) {
@@ -376,10 +377,10 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
             if (f != "1" && f != "2") { cout << "Frecuencia invalida." << endl; continue; }
             frecuencia = f == "1" ? "MENSUAL" : "QUINCENAL";
             frec = f == "1" ? Frecuencia::Mensual : Frecuencia::Quincenal;
-            if (!cotizar(json, idCliente, inicial, plazo, elegida)) return false;
+            if (!cotizar(json, idCliente, inicial, plazo, frecuencia, elegida)) return false;
             if (elegida.estado == "NO_FINANCIABLE" && elegida.motivo == MOTIVO_SIN_CEDULA) {
                 cout << elegida.motivo << endl;
-                if (!cargarCedula(idCliente, true) || !cotizar(json, idCliente, inicial, plazo, elegida)) return false;
+                if (!cargarCedula(idCliente, true) || !cotizar(json, idCliente, inicial, plazo, frecuencia, elegida)) return false;
             }
             if (elegida.estado == "OK") break;
             cout << ROJO << "No se puede financiar: " << elegida.motivo << RESET << endl;
@@ -394,7 +395,7 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
         // S26: la tabla va de 1 mes hasta el plazo elegido.
         for (int mes = 1; mes <= maximo && mes <= plazo; ++mes) {
             Cotizacion q = elegida;
-            if (mes != plazo && !cotizar(json, idCliente, inicial, mes, q)) return false;
+            if (mes != plazo && !cotizar(json, idCliente, inicial, mes, frecuencia, q)) return false;
             if (q.estado != "OK") continue;
             Centavos capital = 0;
             TasaMicro tasa = 0;

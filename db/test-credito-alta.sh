@@ -43,9 +43,9 @@ chk() {
 }
 # err "<mensaje exacto>" "<descripcion>": el ultimo try fallo con ese mensaje.
 err() { chk "@err = '$1'" "$2"; }
-# cot <etiqueta> <lineas json> <cliente> <inicial> <plazo>: deja la fila marcada.
+# cot <etiqueta> <lineas json> <cliente> <inicial> <plazo> [frecuencia]: deja la fila marcada.
 cot() {
-    printf "SELECT '##%s'//\nCALL 45_SP_COTIZAR_FINANCIAMIENTO(%s, %s, %s, %s)//\n" "$1" "$2" "$3" "$4" "$5"
+    printf "SELECT '##%s'//\nCALL 45_SP_COTIZAR_FINANCIAMIENTO(%s, %s, %s, %s, '%s')//\n" "$1" "$2" "$3" "$4" "$5" "${6:-MENSUAL}"
 }
 # tasa <label> <lineas> <cliente> <inicial> <plazo> <tasa>: valida banda sin escribir.
 tasa() {
@@ -208,9 +208,9 @@ SQL
     printf "INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, ID_CATEGORIA) VALUES ('ZZCRA OTRA CEL', CURDATE(), CURDATE(), 15, @cat_cel)//\nSET @promo_dup = LAST_INSERT_ID()//\n"
     cot Q9 "$LINEAS_EJEMPLO" @cli 3400 6
     printf "UPDATE PROMOCIONES_CREDITO SET ESTADO = 'INACTIVA' WHERE ID_PROMOCION = @promo_dup//\n"
-    try "CALL 45_SP_COTIZAR_FINANCIAMIENTO('[{\"producto\": 0, \"monto\": \"10\"}]', @cli, 0, 6)"
+    try "CALL 45_SP_COTIZAR_FINANCIAMIENTO('[{\"producto\": 0, \"monto\": \"10\"}]', @cli, 0, 6, 'MENSUAL')"
     err "ERROR: CADA LINEA NECESITA UN PRODUCTO EXISTENTE Y UN MONTO MAYOR QUE CERO." "cotizar rechaza un producto inexistente"
-    try "CALL 45_SP_COTIZAR_FINANCIAMIENTO('no es json', @cli, 0, 6)"
+    try "CALL 45_SP_COTIZAR_FINANCIAMIENTO('no es json', @cli, 0, 6, 'MENSUAL')"
     err "ERROR: LAS LINEAS DEBEN SER UN JSON VALIDO." "cotizar rechaza un JSON invalido"
 
     # ---------- Venta de contado (regresion de la vista) ----------
@@ -289,6 +289,18 @@ SQL
     # La tasa candidata B+5 supera la cuota base: cotizar/evaluar pasa, el alta exacta falla.
     cot Q15 "$LINEAS_EJEMPLO" @cli_limite 3400 6
     tasa RE1 "$LINEAS_EJEMPLO" @cli_limite 3400 6 17.375000
+    # S33: incremento S29 en cero, tasa ponderada 12.375%; sin contratos de estos clientes aun.
+    printf "SET @s33_ventas = (SELECT COUNT(*) FROM VENTAS), @s33_contratos = (SELECT COUNT(*) FROM FINANCIAMIENTOS), @s33_cuotas = (SELECT COUNT(*) FROM CUOTAS), @s33_pagos = (SELECT COUNT(*) FROM PAGOS)//\n"
+    cot S33Q "$LINEAS_EJEMPLO" @cli_quincenal 3400 6 QUINCENAL
+    cot S33EX "$LINEAS_EJEMPLO" @cli_tasa_baja 3400 6 QUINCENAL
+    cot S33BAD "$LINEAS_EJEMPLO" @cli_quincenal 3400 6 SEMANAL
+    cot S33M "$LINEAS_EJEMPLO" @cli_quincenal 3400 6 MENSUAL
+    printf "SELECT '##S33NULL'//\nCALL 45_SP_COTIZAR_FINANCIAMIENTO(%s, @cli_quincenal, 3400, 6, NULL)//\n" "$LINEAS_EJEMPLO"
+    chk "(SELECT COUNT(*) FROM VENTAS) = @s33_ventas AND (SELECT COUNT(*) FROM FINANCIAMIENTOS) = @s33_contratos AND (SELECT COUNT(*) FROM CUOTAS) = @s33_cuotas AND (SELECT COUNT(*) FROM PAGOS) = @s33_pagos" "S33 cotizaciones no crean ventas, contratos, cuotas ni pagos"
+    # Con tasa cero se redondea cada cuota antes de duplicarla: 2383.33 * 2.
+    printf "UPDATE TASAS_CREDITO SET TASA_ANUAL = 0 WHERE ID_POLITICA = @pol OR ID_PROMOCION = @promo//\n"
+    cot S33ZERO "$LINEAS_EJEMPLO" @cli_bajo 3400 6 QUINCENAL
+    printf "UPDATE TASAS_CREDITO SET TASA_ANUAL = 18 WHERE ID_POLITICA = @pol//\nUPDATE TASAS_CREDITO SET TASA_ANUAL = 12 WHERE ID_PROMOCION = @promo//\n"
     tasa_freq FM1 "$LINEAS_EJEMPLO" @cli_quincenal 3400 6 MENSUAL 12.375000
     tasa_freq FQ1 "$LINEAS_EJEMPLO" @cli_quincenal 3400 6 QUINCENAL 12.375000
     tasa_freq F_BAD "$LINEAS_EJEMPLO" @cli_quincenal 3400 6 SEMANAL 12.375000
@@ -490,6 +502,12 @@ espera R8 "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O
 espera R9 "APLICA${T}NULL${T}ELEVADO${T}18.000000${T}18.000000${T}23.000000${T}142665.60${T}0${T}NULL" "S18 tasa maxima elevada B+5 aplica"
 espera R10 "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.${T}ELEVADO${T}18.000000${T}18.000000${T}23.000000${T}142665.60${T}0${T}NULL" "S18 tasa sobre banda elevada no aplica"
 espera RE1 "NO_APLICA${T}LA CUOTA ESTIMADA (RD\$5011.12) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$5000.00). AUMENTE LA INICIAL O EL PLAZO.${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}5000.00${T}0${T}NULL" "S24 la cuota candidata sobre capacidad se rechaza"
+espera S33Q "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S33 cotizacion quincenal cabe en capacidad"
+espera S33EX "NO_FINANCIABLE${T}LA CUOTA ESTIMADA (RD\$4927.94) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4900.00). AUMENTE LA INICIAL O EL PLAZO.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S33 cotizacion quincenal sobre capacidad"
+espera S33BAD "NO_FINANCIABLE${T}LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL.${T}NULL${T}NULL${T}NULL${T}NULL${T}NULL${T}0" "S33 frecuencia invalida"
+espera S33M "NO_FINANCIABLE${T}LA CUOTA ESTIMADA (RD\$4940.18) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4929.00). AUMENTE LA INICIAL O EL PLAZO.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S33 cotizacion mensual sin cambios"
+espera S33NULL "NO_FINANCIABLE${T}LA CUOTA ESTIMADA (RD\$4940.18) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4929.00). AUMENTE LA INICIAL O EL PLAZO.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S33 frecuencia NULL conserva mensual"
+espera S33ZERO "NO_FINANCIABLE${T}LA CUOTA ESTIMADA (RD\$4766.66) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4500.00). AUMENTE LA INICIAL O EL PLAZO.${T}32000.00${T}3400.00${T}28600.00${T}0.000000${T}12${T}0" "S33 tasa cero redondea antes de duplicar"
 espera FM1 "NO_APLICA${T}LA CUOTA ESTIMADA (RD\$4940.18) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4929.00). AUMENTE LA INICIAL O EL PLAZO.${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4929.00${T}0${T}NULL" "S24 evaluacion mensual rechaza cuota sobre capacidad"
 espera FQ1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4929.00${T}0${T}NULL" "S18 evaluacion quincenal suma ambas cuotas al mes"
 espera F_BAD "##ERROR|ERROR: LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL." "S18 el evaluador rechaza frecuencia invalida"

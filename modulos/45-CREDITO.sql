@@ -715,6 +715,7 @@ CREATE PROCEDURE 45_SP_CONDICIONES_CREDITO(
     IN P_ID_CLIENTE INT,
     IN P_INICIAL DECIMAL(12, 2),
     IN P_PLAZO INT,
+    IN P_FRECUENCIA VARCHAR(10),
     IN P_FECHA DATE,
     OUT P_ID_POLITICA INT,
     OUT P_PRECIO DECIMAL(12, 2),
@@ -754,6 +755,11 @@ proc_label: BEGIN
         P_PLAZO_MAXIMO = NULL, P_REQUIERE_APROBACION = 0, P_PERFIL_RIESGO = NULL,
         P_TASA_MINIMA = NULL, P_TASA_MAXIMA = NULL, P_CAPACIDAD_MENSUAL = NULL,
         P_MOTIVO_EXCEPCION = NULL, P_MOTIVO = NULL;
+
+    IF P_FRECUENCIA IS NOT NULL AND P_FRECUENCIA NOT IN ('MENSUAL', 'QUINCENAL') THEN
+        SET P_MOTIVO = 'LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL.';
+        LEAVE proc_label;
+    END IF;
 
     SELECT ID_POLITICA, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, DIAS_GRACIA,
            INCREMENTO_TASA_PUNTOS, INCREMENTO_TASA_MESES
@@ -965,12 +971,22 @@ proc_label: BEGIN
            GROUP BY YEAR(C.VENCIMIENTO), MONTH(C.VENCIMIENTO)
       ) M;
     SET P_CAPACIDAD_MENSUAL = GREATEST(ROUND(v_ingreso * 0.30, 2) - v_obligacion, 0);
-    SET v_tasa_mensual = P_TASA / 1200;
-    IF v_tasa_mensual = 0 THEN
-        SET v_cuota_estimada = ROUND((P_PRECIO - P_INICIAL) / P_PLAZO, 2);
+    IF P_FRECUENCIA = 'QUINCENAL' THEN
+        SET v_tasa_mensual = P_TASA / 2400;
+        IF v_tasa_mensual = 0 THEN
+            SET v_cuota_estimada = ROUND(2 * ROUND((P_PRECIO - P_INICIAL) / (2 * P_PLAZO), 2), 2);
+        ELSE
+            SET v_factor = POW(1 + v_tasa_mensual, 2 * P_PLAZO);
+            SET v_cuota_estimada = ROUND(2 * ROUND((P_PRECIO - P_INICIAL) * v_tasa_mensual * v_factor / (v_factor - 1), 2), 2);
+        END IF;
     ELSE
-        SET v_factor = POW(1 + v_tasa_mensual, P_PLAZO);
-        SET v_cuota_estimada = ROUND((P_PRECIO - P_INICIAL) * v_tasa_mensual * v_factor / (v_factor - 1), 2);
+        SET v_tasa_mensual = P_TASA / 1200;
+        IF v_tasa_mensual = 0 THEN
+            SET v_cuota_estimada = ROUND((P_PRECIO - P_INICIAL) / P_PLAZO, 2);
+        ELSE
+            SET v_factor = POW(1 + v_tasa_mensual, P_PLAZO);
+            SET v_cuota_estimada = ROUND((P_PRECIO - P_INICIAL) * v_tasa_mensual * v_factor / (v_factor - 1), 2);
+        END IF;
     END IF;
 
     -- 9. Los riesgos personales piden excepcion (nunca amplian el tope global).
@@ -1013,7 +1029,8 @@ CREATE PROCEDURE 45_SP_COTIZAR_FINANCIAMIENTO(
     IN P_LINEAS LONGTEXT,
     IN P_ID_CLIENTE INT,
     IN P_INICIAL DECIMAL(12, 2),
-    IN P_PLAZO INT
+    IN P_PLAZO INT,
+    IN P_FRECUENCIA VARCHAR(10)
 )
 BEGIN
     DECLARE v_pol INT;
@@ -1053,7 +1070,7 @@ BEGIN
             SET MESSAGE_TEXT = 'ERROR: CADA LINEA NECESITA UN PRODUCTO EXISTENTE Y UN MONTO MAYOR QUE CERO.';
     END IF;
 
-    CALL 45_SP_CONDICIONES_CREDITO(P_ID_CLIENTE, P_INICIAL, P_PLAZO, CURDATE(),
+    CALL 45_SP_CONDICIONES_CREDITO(P_ID_CLIENTE, P_INICIAL, P_PLAZO, P_FRECUENCIA, CURDATE(),
          v_pol, v_precio, v_inicial_min, v_tasa, v_plazo_max, v_requiere,
          v_riesgo, v_tasa_min, v_tasa_max, v_capacidad, v_motivo_excepcion, v_motivo);
     DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_LINEAS;
@@ -1131,7 +1148,7 @@ BEGIN
             SET MESSAGE_TEXT = 'ERROR: CADA LINEA NECESITA UN PRODUCTO EXISTENTE Y UN MONTO MAYOR QUE CERO.';
     END IF;
 
-    CALL 45_SP_CONDICIONES_CREDITO(P_ID_CLIENTE, P_INICIAL, P_PLAZO, CURDATE(),
+    CALL 45_SP_CONDICIONES_CREDITO(P_ID_CLIENTE, P_INICIAL, P_PLAZO, P_FRECUENCIA, CURDATE(),
          v_pol, v_precio, v_inicial_min, v_tasa, v_plazo_max, v_requiere,
          v_riesgo, v_tasa_min, v_tasa_max, v_capacidad, v_motivo_excepcion, v_motivo);
     -- La capacidad se juzga con la cuota de la tasa candidata, no la recomendada.
@@ -1462,7 +1479,7 @@ BEGIN
     SELECT ID_DETALLE_VENTA, ID_PRODUCTO, SUBTOTAL + MONTO_ITBIS
       FROM DETALLES_VENTA WHERE ID_VENTA = P_ID_VENTA;
 
-    CALL 45_SP_CONDICIONES_CREDITO(v_cliente, P_INICIAL, P_PLAZO, CURDATE(),
+    CALL 45_SP_CONDICIONES_CREDITO(v_cliente, P_INICIAL, P_PLAZO, P_FRECUENCIA, CURDATE(),
          v_pol, v_precio, v_inicial_min, v_tasa, v_plazo_max, v_requiere,
          v_riesgo, v_tasa_min, v_tasa_max, v_capacidad, v_motivo_excepcion, v_motivo);
     -- S24: la capacidad se revisa abajo con las cuotas reales del contrato.

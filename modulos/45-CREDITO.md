@@ -130,7 +130,11 @@ excepción. Superar la capacidad **no** admite excepción (T7b, S24): la cotizac
 `NO_FINANCIABLE`, la tasa candidata `NO_APLICA` y el alta falla, aun con autorización gerencial,
 con `LA CUOTA ESTIMADA (RD$<cuota>) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD$<capacidad>).
 AUMENTE LA INICIAL O EL PLAZO.` (el alta, sin el monto de la cuota). La tasa candidata se comprueba con su propio calendario, no solo
-con `B`. Para cotización quincenal se estiman dos periodos por mes; al confirmar, el alta suma
+con `B`. Para cotización quincenal se calcula la cuota periódica con tasa anual / 2400 y
+2 × plazo períodos, redondeada al centavo; la carga mensual es dos veces esa cuota.
+Con tasa cero se divide el capital entre 2 × plazo y se redondea antes de duplicar.
+Mensual (o frecuencia NULL) conserva la estimación mensual. Una frecuencia distinta devuelve
+`LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL.`. Al confirmar, el alta suma
 las cuotas reales por mes calendario.
 
 `45_SP_EVALUAR_TASA_CANDIDATA(lineas, cliente, inicial, plazo, frecuencia, tasa)` es de solo
@@ -240,7 +244,7 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
 
 ### Reglas de cada línea (S19)
 
-`45_SP_CONDICIONES_CREDITO` es interno y es la única copia de las reglas:
+`45_SP_CONDICIONES_CREDITO(cliente, inicial, plazo, frecuencia, fecha, ... salidas)` es interno y es la única copia de las reglas:
 - **Promoción:** cada producto toma su promoción vigente más específica
   (producto > categoría > general). Dos al mismo nivel son un error de
   configuración. Si no tiene promoción, va con la política.
@@ -259,7 +263,7 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
 
 | SP | Qué hace |
 |---|---|
-| `45_SP_COTIZAR_FINANCIAMIENTO(lineas JSON, cliente, inicial, plazo)` | Solo lee. `lineas` = `[ {"producto": id, "monto": "total con ITBIS"} ]`. Devuelve `ESTADO` (`OK`/`NO_FINANCIABLE`), `MOTIVO`, `PRECIO_TOTAL`, `INICIAL_MINIMA`, `CAPITAL`, `TASA_ANUAL`, `PLAZO_MAXIMO` y `REQUIERE_APROBACION`. |
+| `45_SP_COTIZAR_FINANCIAMIENTO(lineas JSON, cliente, inicial, plazo, frecuencia)` | Solo lee. `lineas` = `[ {"producto": id, "monto": "total con ITBIS"} ]`. Devuelve `ESTADO` (`OK`/`NO_FINANCIABLE`), `MOTIVO`, `PRECIO_TOTAL`, `INICIAL_MINIMA`, `CAPITAL`, `TASA_ANUAL`, `PLAZO_MAXIMO` y `REQUIERE_APROBACION`. |
 | `45_SP_EVALUAR_TASA_CANDIDATA(lineas, cliente, inicial, plazo, frecuencia, tasa)` | Solo lee/no reserva; devuelve `APLICA`/`NO_APLICA`, perfil, recomendada/mínima/máxima, capacidad y motivo de excepción. La tasa candidata usa su propia cuota; quincenal estima dos periodos por mes. |
 | `45_SP_MONTO_MAXIMO_FIAR(cliente)` | T7b, S27. Exige `CREDITO_VENDER` (lee el ingreso). Cuánto se le puede fiar al cliente, para mostrarlo al guardar su perfil: lo menor entre el límite por cliente menos lo que ya debe (`DISPONIBLE_LIMITE`) y el capital cuya cuota entra en la capacidad al plazo máximo de la política, con la tasa base de la política para la inicial mínima más el aumento por plazo, sin promociones (`CAPITAL_POR_CAPACIDAD`). `MONTO_MAXIMO` se redondea hacia abajo a múltiplo de 500 (8813.51 → 8500.00). Sin perfil o sin tasa base devuelve `MONTO_MAXIMO` NULL y el `MOTIVO`. Devuelve también `ID_CLIENTE`, `CEDULA`, `NOMBRE`, `CAPACIDAD_MENSUAL`, `TASA_REFERENCIA` y `PLAZO_REFERENCIA`. |
 | `45_SP_GUARDAR_PERFIL_CREDITO(cliente, ingreso, fecha_inicio_empleo)` | Guarda/actualiza el perfil; exige sesión `CREDITO_VENDER`, ingreso > 0 y fecha laboral no futura; el actor se toma de la sesión y queda auditado. |
