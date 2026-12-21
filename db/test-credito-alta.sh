@@ -306,7 +306,8 @@ SQL
 
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_limite, 0.00, 'ZZCRA-V-LIMITE', NOW())//\nSET @v_limite = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_limite, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_limite, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v_limite, @met, 3400.00, @emp_v, 3400.00, UUID())//\nSET @ok17 = %s//\n" "$(cuotas $V17)"
     try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_limite, 3400, 6, 'MENSUAL', 17.375, @ok17, NULL, @emp_v)"
-    err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 el alta revalida la cuota exacta de la tasa candidata"
+    CAP_LIMITE="ERROR: LA CUOTA ESTIMADA SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$5000.00). AUMENTE LA INICIAL O EL PLAZO."
+    err "$CAP_LIMITE" "S24 el alta rechaza la cuota exacta que pasa la capacidad"
     chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v_limite) = 0" "S18 el rechazo de cuota exacta no deja contrato"
 
     # ---------- Aprobacion (S18) ----------
@@ -325,6 +326,9 @@ SQL
     M="'ZZCRA cliente con garantia'"
     BAD="ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA)."
     SOLO_CEL="JSON_ARRAY(JSON_OBJECT('producto', @CEL, 'monto', '30000.00'))"
+    # S24: la capacidad ya no es excepcion; @cli_bajo pasa a requerir gerente por
+    # antiguedad laboral (< 6 meses) con ingreso holgado, para seguir probando el token.
+    printf "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL = 100000.00, FECHA_INICIO_EMPLEO = CURDATE() - INTERVAL 2 MONTH WHERE ID_CLIENTE = @cli_bajo//\n"
     # aut3 <etiqueta> <usuario> <credencial> <motivo>: la propuesta exacta de la venta @v3.
     aut3() { aut "$1" "$2" "$3" @cli_bajo "$LINEAS_EJEMPLO" 3400 6 MENSUAL 12.375 "$4"; }
     printf "SET @vistos = ''//\n"
@@ -352,7 +356,7 @@ SQL
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_bajo, 0.00, 'ZZCRA-V3', NOW())//\nSET @v3 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v3, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
     CREAR3='CALL 45_SP_CREAR_FINANCIAMIENTO(@v3, 3400, 6, '"'MENSUAL'"', 12.375, @ok6, %s, @emp_v)'
     try "$(printf "$CREAR3" "NULL")"
-    err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 no se crea sin resolver excepcion de capacidad"
+    err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 no se crea sin resolver la excepcion (empleo menor a seis meses)"
     for t in cli:cliente cart:carrito ini:inicial pla:plazo fre:frecuencia tas:tasa exp:vencida; do
         try "$(printf "$CREAR3" "@t_${t%%:*}")"
         err "$BAD" "S18 se rechaza autorizacion ${t#*:} distinta o invalida"
@@ -394,6 +398,12 @@ SQL
     aut A_ORD zzcra_ger dk-zzcra @cli_bajo "JSON_ARRAY(JSON_OBJECT('producto', @CAR, 'monto', '2000'), JSON_OBJECT('producto', @CEL, 'monto', '30000.0'))" 3400.0 6 MENSUAL 12.375000 "$M"; toma t_ord
     try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3c, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_ord, @emp_v)"
     chk "@err IS NULL AND (SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO A JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = A.ID_FINANCIAMIENTO WHERE A.TOKEN = @t_ord AND F.ID_VENTA = @v3c) = 1" "S18 el mismo carrito en otro orden y formato decimal se consume una vez"
+    # S24 (al final de los tokens, para no alterar sus conteos): ni una autorizacion gerencial valida para esa propuesta pasa la capacidad.
+    aut A_LIM zzcra_ger dk-zzcra @cli_limite "$LINEAS_EJEMPLO" 3400 6 MENSUAL 17.375 "'ZZCRA capacidad'"; toma t_lim
+    chk "@t_lim IS NOT NULL" "S24 se emite la autorizacion para la propuesta sobre capacidad"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_limite, 3400, 6, 'MENSUAL', 17.375, @ok17, @t_lim, @emp_v)"
+    err "$CAP_LIMITE" "S24 con autorizacion gerencial tampoco se pasa la capacidad"
+    chk "(SELECT ID_FINANCIAMIENTO IS NULL FROM AUTORIZACIONES_CREDITO WHERE TOKEN = @t_lim) AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v_limite) = 0" "S24 el rechazo por capacidad no consume la autorizacion"
     printf "DO SLEEP(1.2)//\n"
     for n in 1 2 3 4 5; do aut3 "AF$n" zzcra_ger dk-mal "$M"; done
     aut3 A4 zzcra_ger dk-zzcra "$M"
@@ -435,7 +445,7 @@ espera Q9 "NO_FINANCIABLE${T}HAY DOS PROMOCIONES VIGENTES DEL MISMO NIVEL PARA Z
 espera Q10 "NO_FINANCIABLE${T}SUPERA EL LIMITE DE CREDITO DEL CLIENTE (DISPONIBLE: 71400.00).${T}100000.00${T}NULL${T}80000.00${T}NULL${T}NULL${T}0" "S6 el limite descuenta la deuda viva (28,600)"
 espera Q11 "OK${T}REQUIERE EXCEPCION: EL CLIENTE TIENE CUOTAS VENCIDAS.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}1" "S18 mora actual requiere excepcion, no bloqueo absoluto"
 espera Q12 "OK${T}NULL${T}2000.00${T}400.00${T}1600.00${T}18.000000${T}12${T}0" "S6 vencida hace 4 dias esta dentro de la gracia"
-espera Q13 "OK${T}REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}1" "S18 el 30% del ingreso menos obligaciones limita la cuota"
+espera Q13 "NO_FINANCIABLE${T}LA CUOTA ESTIMADA (RD\$4940.18) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4500.00). AUMENTE LA INICIAL O EL PLAZO.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S24 el 30% del ingreso menos obligaciones bloquea la cuota"
 espera Q14 "OK${T}REQUIERE EXCEPCION: EL EMPLEO NO ALCANZA SEIS MESES.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}1" "S18 menos de seis meses requiere excepcion"
 espera Q15 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S18 la tasa recomendada cabe antes de evaluar candidato"
 espera R1 "APLICA${T}NULL${T}ESTANDAR${T}18.000000${T}15.000000${T}23.000000${T}150000.00${T}0${T}NULL" "S18 tasa base menos tres puntos aplica en banda estandar"
@@ -450,8 +460,8 @@ espera R7 "APLICA${T}NULL${T}ELEVADO${T}18.000000${T}18.000000${T}23.000000${T}1
 espera R8 "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.${T}ELEVADO${T}18.000000${T}18.000000${T}23.000000${T}142665.60${T}0${T}NULL" "S18 tasa inferior a banda elevada no aplica"
 espera R9 "APLICA${T}NULL${T}ELEVADO${T}18.000000${T}18.000000${T}23.000000${T}142665.60${T}0${T}NULL" "S18 tasa maxima elevada B+5 aplica"
 espera R10 "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.${T}ELEVADO${T}18.000000${T}18.000000${T}23.000000${T}142665.60${T}0${T}NULL" "S18 tasa sobre banda elevada no aplica"
-espera RE1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}5000.00${T}1${T}REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL." "S18 la tasa alta requiere excepcion por su cuota candidata"
-espera FM1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4929.00${T}1${T}REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL." "S18 evaluacion mensual aplica capacidad de su cuota"
+espera RE1 "NO_APLICA${T}LA CUOTA ESTIMADA (RD\$5011.12) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$5000.00). AUMENTE LA INICIAL O EL PLAZO.${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}5000.00${T}0${T}NULL" "S24 la cuota candidata sobre capacidad se rechaza"
+espera FM1 "NO_APLICA${T}LA CUOTA ESTIMADA (RD\$4940.18) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4929.00). AUMENTE LA INICIAL O EL PLAZO.${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4929.00${T}0${T}NULL" "S24 evaluacion mensual rechaza cuota sobre capacidad"
 espera FQ1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4929.00${T}0${T}NULL" "S18 evaluacion quincenal suma ambas cuotas al mes"
 espera F_BAD "##ERROR|ERROR: LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL." "S18 el evaluador rechaza frecuencia invalida"
 espera RL1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4900.00${T}0${T}NULL" "S18 la tasa baja se evalua por su cuota candidata"

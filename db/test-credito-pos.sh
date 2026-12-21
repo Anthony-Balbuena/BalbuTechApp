@@ -329,8 +329,29 @@ fi
 escribir '0\n0\n0\n'; cerrar_app
 igual "$(N "SELECT TASA_ANUAL FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2;")" '13.000000' "candidata rechazada conserva recomendada"
 
-# Excepcion: perfil de baja capacidad, motivo vacio rechazado y autorizacion admin.
+# S24: la capacidad no se salta con gerente; la app muestra el motivo y vuelve a la inicial.
 N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=1000 WHERE ID_CLIENTE=$cli2;" >/dev/null
+out10="$TMP/capacidad.txt"
+abrir_app "$out10"
+escribir '\n13\n20\n'
+if esperar "$out10" "ID cliente: "; then
+    escribir "$cli2\n"
+    esperar "$out10" "Actualizar perfil" && escribir 'n\n'
+    esperar "$out10" "Producto: " && escribir "$prod\n1\n\n\n\n"
+    esperar "$out10" "Inicial (RD\$): " && escribir '3000\n6\n1\n'
+    esperar "$out10" "SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE" || fallo "S24 capacidad" "no mostro el motivo de capacidad"
+    for _ in $(seq 1 50); do [ "$(grep -o 'Inicial (RD\$): ' "$out10" | wc -l)" -ge 2 ] && break; sleep 0.2; done
+    igual "$(grep -o 'Inicial (RD\$): ' "$out10" | wc -l)" 2 "S24 sobre capacidad vuelve a pedir la inicial"
+    grep -qF "Usuario del gerente" "$out10" && fallo "S24 capacidad" "pidio gerente" || ok "S24 sobre capacidad no pide gerente"
+else
+    fallo "S24 capacidad" "no llego a cliente"
+fi
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE = $cli2 AND ESTADO = 'EN_PROCESO' AND ID_VENTA NOT IN (SELECT ID_VENTA FROM FINANCIAMIENTOS);")" 0 "S24 rechazo por capacidad no deja venta"
+
+# Excepcion: empleo de menos de seis meses (con ingreso holgado), motivo vacio
+# rechazado y autorizacion admin.
+N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=100000, FECHA_INICIO_EMPLEO=CURDATE() - INTERVAL 2 MONTH WHERE ID_CLIENTE=$cli2;" >/dev/null
 # Cancelar en "Confirmar la venta fiada?" no deja venta ni autorizacion:
 # la clave del gerente se pide recien despues de confirmar.
 tok0="$(N "SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO;")"

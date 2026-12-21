@@ -869,8 +869,12 @@ proc_label: BEGIN
     ) THEN
         SET v_excepcion = CONCAT_WS('; ', v_excepcion, 'EL CLIENTE TIENE CUOTAS VENCIDAS.');
     END IF;
-    IF v_cuota_estimada > P_CAPACIDAD_MENSUAL THEN
-        SET v_excepcion = CONCAT_WS('; ', v_excepcion, 'LA CUOTA SUPERA LA CAPACIDAD MENSUAL.');
+    -- S24: pasar la capacidad no es una excepcion gerencial: se rechaza y el
+    -- vendedor ajusta inicial o plazo.
+    IF v_cuota_estimada > P_CAPACIDAD_MENSUAL AND P_MOTIVO IS NULL THEN
+        SET P_MOTIVO = CONCAT('LA CUOTA ESTIMADA (RD$', v_cuota_estimada,
+            ') SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD$', P_CAPACIDAD_MENSUAL,
+            '). AUMENTE LA INICIAL O EL PLAZO.');
     END IF;
     IF v_excepcion IS NOT NULL THEN
         SET P_REQUIERE_APROBACION = 1;
@@ -982,7 +986,6 @@ BEGIN
     DECLARE v_cuota_candidata DECIMAL(14, 2);
     DECLARE v_periodos INT;
     DECLARE v_multiplicador DECIMAL(2, 0);
-    DECLARE v_motivo_capacidad VARCHAR(80) DEFAULT 'REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL.';
 
     IF P_FRECUENCIA IS NULL OR P_FRECUENCIA NOT IN ('MENSUAL', 'QUINCENAL') THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL.';
@@ -1014,8 +1017,9 @@ BEGIN
     CALL 45_SP_CONDICIONES_CREDITO(P_ID_CLIENTE, P_INICIAL, P_PLAZO, CURDATE(),
          v_pol, v_precio, v_inicial_min, v_tasa, v_plazo_max, v_requiere,
          v_riesgo, v_tasa_min, v_tasa_max, v_capacidad, v_motivo_excepcion, v_motivo);
-    IF v_motivo_excepcion = v_motivo_capacidad THEN
-        SET v_requiere = 0, v_motivo_excepcion = NULL;
+    -- La capacidad se juzga con la cuota de la tasa candidata, no la recomendada.
+    IF v_motivo LIKE 'LA CUOTA ESTIMADA (RD$%' THEN
+        SET v_motivo = NULL;
     END IF;
     DROP TEMPORARY TABLE IF EXISTS TMP_CREDITO_LINEAS;
 
@@ -1044,15 +1048,14 @@ BEGIN
             SET v_cuota_candidata = ROUND(v_cuota_periodica * v_multiplicador, 2);
         END IF;
         IF v_cuota_candidata > v_capacidad THEN
-            SET v_requiere = 1;
-            IF v_motivo_excepcion IS NULL THEN
-                SET v_motivo_excepcion = v_motivo_capacidad;
-            ELSEIF LOCATE(v_motivo_capacidad, v_motivo_excepcion) = 0 THEN
-                SET v_motivo_excepcion = CONCAT(v_motivo_excepcion, '; ', v_motivo_capacidad);
-            END IF;
+            SET v_resultado = 'NO_APLICA';
+            SET v_mensaje = CONCAT('LA CUOTA ESTIMADA (RD$', v_cuota_candidata,
+                ') SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD$', v_capacidad,
+                '). AUMENTE LA INICIAL O EL PLAZO.');
+        ELSE
+            SET v_resultado = 'APLICA';
+            SET v_mensaje = NULL;
         END IF;
-        SET v_resultado = 'APLICA';
-        SET v_mensaje = NULL;
     END IF;
 
     SELECT v_resultado AS RESULTADO, v_mensaje AS MOTIVO,
@@ -1345,8 +1348,9 @@ BEGIN
     CALL 45_SP_CONDICIONES_CREDITO(v_cliente, P_INICIAL, P_PLAZO, CURDATE(),
          v_pol, v_precio, v_inicial_min, v_tasa, v_plazo_max, v_requiere,
          v_riesgo, v_tasa_min, v_tasa_max, v_capacidad, v_motivo_excepcion, v_motivo);
-    IF v_motivo_excepcion = 'REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL.' THEN
-        SET v_requiere = 0, v_motivo_excepcion = NULL;
+    -- S24: la capacidad se revisa abajo con las cuotas reales del contrato.
+    IF v_motivo LIKE 'LA CUOTA ESTIMADA (RD$%' THEN
+        SET v_motivo = NULL;
     END IF;
     IF v_motivo IS NOT NULL THEN
         SET v_msg = CONCAT('ERROR: ', v_motivo);
@@ -1460,11 +1464,11 @@ BEGIN
            GROUP BY YEAR(C.VENCIMIENTO), MONTH(C.VENCIMIENTO)
       ) A ON A.ANO = N.ANO AND A.MES = N.MES
      WHERE N.NUEVO + IFNULL(A.ACTUAL, 0) > ROUND(v_ingreso * 0.30, 2);
+    -- S24: ni con autorizacion gerencial se pasa la capacidad.
     IF v_sobre_capacidad > 0 THEN
-        SET v_requiere = 1;
-        IF v_motivo_excepcion IS NULL THEN
-            SET v_motivo_excepcion = 'REQUIERE EXCEPCION: LA CUOTA SUPERA LA CAPACIDAD MENSUAL.';
-        END IF;
+        SET v_msg = CONCAT('ERROR: LA CUOTA ESTIMADA SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD$',
+            v_capacidad, '). AUMENTE LA INICIAL O EL PLAZO.');
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
     END IF;
     -- T6a2b: la excepcion solo pasa con la autorizacion ligada a esta propuesta.
     IF v_requiere = 1 THEN
