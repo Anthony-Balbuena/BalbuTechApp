@@ -408,6 +408,19 @@ SQL
     for n in 1 2 3 4 5; do aut3 "AF$n" zzcra_ger dk-mal "$M"; done
     aut3 A4 zzcra_ger dk-zzcra "$M"
 
+    # ---------- S27: monto maximo a fiar (al guardar el perfil) ----------
+    # Matriz de prueba: politica 18 % de 1 a 13 meses; plazo maximo 12 => +3 (S29) = 21 %.
+    printf "CALL SP_INSERTAR_CLIENTES('ZZ CRA CLIENTE FIAR', '8097770029', 'zzcra-cli9@test.local', NULL, '00277700009')//\nSET @cli_fiar = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700009')//\n"
+    printf "INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA) VALUES (@cli_fiar, 2735.53, CURDATE() - INTERVAL 24 MONTH, @emp_v)//\n"
+    # El monto lee el ingreso: exige CREDITO_VENDER con una sesion real (vendedor).
+    printf "CALL SP_LOGIN_AUTENTICAR('zzcra_vend', 'dk-zzcra')//\nSET @id_u = (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO = 'zzcra_vend')//\nSET @TOKEN_SESION = (SELECT TOKEN FROM SESIONES WHERE ID_USUARIO = @id_u AND EXPIRA > NOW() ORDER BY EXPIRA DESC LIMIT 1)//\nSET @ID_USUARIO_ACTUAL = @id_u//\nSET @ID_EMPLEADO_ACTUAL = @emp_v//\n"
+    # S18 dejo el incremento en 0; S27 usa el valor real de la politica (S29).
+    printf "UPDATE POLITICAS_CREDITO SET INCREMENTO_TASA_PUNTOS = @s29_puntos WHERE ID_POLITICA = @pol//\n"
+    printf "SELECT '##F1'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli_fiar)//\n"
+    printf "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL = 1000000.00 WHERE ID_CLIENTE = @cli_fiar//\nSELECT '##F2'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli_fiar)//\n"
+    printf "DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = @cli_fiar//\nSELECT '##F3'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli_fiar)//\n"
+    # Sin tasa base: la matriz cubre 1 a 12 meses (hasta 13 exclusivo); con plazo maximo 13 no hay fila.
+    printf "UPDATE POLITICAS_CREDITO SET PLAZO_MAXIMO_MESES = 13 WHERE ID_POLITICA = @pol//\nSELECT '##F4'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli2)//\n"
     printf "SELECT '##FIN'//\nROLLBACK//\n"
 } > /tmp/test-credito-alta.$$.sql
 
@@ -423,6 +436,11 @@ espera() { # etiqueta, fila esperada (tabs), descripcion
     local f; f=$(fila "$1")
     if [ "$f" = "$2" ]; then echo "OK: $3"; else echo "FALLO: $3 (obtenido: $f)" >&2; fallos=$((fallos + 1)); fi
 }
+# espera_sin_id: igual que espera, sin la primera columna (el ID generado).
+espera_sin_id() {
+    local f; f=$(fila "$1" | cut -f2-)
+    if [ "$f" = "$2" ]; then echo "OK: $3"; else echo "FALLO: $3 (obtenido: $f)" >&2; fallos=$((fallos + 1)); fi
+}
 T=$'\t'
 espera S29Q3 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S29 cotizacion tres meses base"
 espera S29Q6 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}13.375000${T}12${T}0" "S29 cotizacion seis meses suma uno"
@@ -433,6 +451,11 @@ espera S29R12 "APLICA${T}NULL${T}ESTANDAR${T}15.375000${T}12.375000${T}20.375000
 espera S29BAJA "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.${T}ESTANDAR${T}13.375000${T}10.375000${T}18.375000${T}24000.00${T}0${T}NULL" "S29 rechaza bajo el minimo incrementado"
 espera S29CERO "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}24000.00${T}0${T}NULL" "S29 incremento cero conserva banda anterior"
 espera S29TOPE "APLICA${T}NULL${T}ESTANDAR${T}999.999999${T}999.999999${T}999.999999${T}24000.00${T}0${T}NULL" "S29 el incremento se topa en 999.999999 sin desbordar"
+espera_sin_id F1 "00277700009${T}ZZ CRA CLIENTE FIAR${T}820.66${T}100000.00${T}21.000000${T}12${T}8813.51${T}8500.00${T}NULL" "S27 capital por capacidad 8813.51 se redondea hacia abajo a 8500.00"
+espera_sin_id F2 "00277700009${T}ZZ CRA CLIENTE FIAR${T}300000.00${T}100000.00${T}21.000000${T}12${T}3221864.90${T}100000.00${T}NULL" "S27 con ingreso alto manda el limite por cliente"
+espera_sin_id F3 "00277700009${T}ZZ CRA CLIENTE FIAR${T}NULL${T}NULL${T}NULL${T}12${T}NULL${T}NULL${T}EL CLIENTE NO TIENE PERFIL DE CREDITO COMPLETO." "S27 sin perfil no hay monto"
+F4="$(fila F4 | cut -f9,10)"
+if [ "$F4" = "NULL${T}NO HAY TASA BASE EN LA POLITICA PARA CALCULAR EL MONTO." ]; then echo "OK: S27 sin tasa base no inventa un monto"; else echo "FALLO: S27 sin tasa base (obtenido: $F4)" >&2; fallos=$((fallos + 1)); fi
 espera Q1 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S19 ejemplo: inicial minima 3,400 y tasa 12.375 %"
 espera Q2 "NO_FINANCIABLE${T}LA INICIAL MINIMA ES 3400.00.${T}32000.00${T}3400.00${T}28600.01${T}NULL${T}12${T}0" "S19 un centavo menos de inicial no se financia"
 espera Q3 "NO_FINANCIABLE${T}EL PLAZO MAXIMO ES 12 MESES.${T}32000.00${T}3400.00${T}28600.00${T}NULL${T}12${T}0" "S6 el plazo maximo es 12 meses"

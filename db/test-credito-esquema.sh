@@ -95,6 +95,10 @@ igual "$(Q "SELECT COUNT(*) FROM information_schema.COLUMNS
                AND COLUMN_NAME = 'INCREMENTO_TASA_MESES' AND DATA_TYPE IN ('int', 'smallint', 'tinyint')
                AND CAST(COLUMN_DEFAULT AS UNSIGNED) = 3;")" "1" \
     "S29 tramo configurable de tres meses por defecto"
+igual "$(Q "SELECT COUNT(*) FROM information_schema.ROUTINES
+             WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE'
+               AND ROUTINE_NAME = '45_SP_MONTO_MAXIMO_FIAR';")" "1" \
+    "S27 existe el procedimiento publico de monto maximo"
 
 CUENTA_POL="SELECT COUNT(*) FROM POLITICAS_CREDITO;"
 espera_error "INSERT INTO POLITICAS_CREDITO (NOMBRE, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, VIGENTE)
