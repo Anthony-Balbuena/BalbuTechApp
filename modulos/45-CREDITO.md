@@ -121,6 +121,8 @@ prevalece; si no, una cuota completa pagada dentro de gracia permite `FAVORABLE`
 antecedentes se usa `ESTANDAR`. Las bandas son inclusivas: `FAVORABLE` `[B−4, B+2]`,
 `ESTANDAR` `[B−3, B+5]` y `ELEVADO` `[B, B+5]` puntos porcentuales.
 
+S29 suma a la recomendada y a ambos límites `((plazo − 1) DIV INCREMENTO_TASA_MESES) × INCREMENTO_TASA_PUNTOS`. La política configura los valores (por defecto 3 meses y 1.000000 punto); con cero puntos no hay incremento. Con los valores iniciales los plazos 1–3, 4–6, 7–9 y 10–12 suman 0, 1, 2 y 3 puntos respectivamente. El plazo máximo no cambia. Cotización, evaluación y alta usan la misma resolución de condiciones.
+
 La capacidad mensual máxima es el 30 % del ingreso neto menos la mayor obligación mensual
 activa durante el plazo. La deuda activa más el capital nuevo no puede superar RD$100,000; ese
 tope global no admite excepción. Menos de seis meses de antigüedad, mora actual o superar la

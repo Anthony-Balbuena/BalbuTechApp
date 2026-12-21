@@ -180,6 +180,16 @@ SQL
     printf '%s\n' "$SQL"
     chk "(SELECT MONTO_APROBACION FROM POLITICAS_CREDITO WHERE ID_POLITICA = @pol) = 70000.00" "S18 conserva el dato legado de 70,000 sin usarlo como regla"
 
+    # S29: misma matriz y perfil, distintos plazos; cero restaura la banda anterior.
+    for plazo in 3 6 12; do
+        cot "S29Q$plazo" "$LINEAS_EJEMPLO" @cli 3400 "$plazo"
+        tasa "S29R$plazo" "$LINEAS_EJEMPLO" @cli 3400 "$plazo" 13.375000
+    done
+    tasa S29BAJA "$LINEAS_EJEMPLO" @cli 3400 6 10.374999
+    printf "SET @s29_puntos = (SELECT INCREMENTO_TASA_PUNTOS FROM POLITICAS_CREDITO WHERE ID_POLITICA = @pol)//\nUPDATE POLITICAS_CREDITO SET INCREMENTO_TASA_PUNTOS = 0 WHERE ID_POLITICA = @pol//\n"
+    tasa S29CERO "$LINEAS_EJEMPLO" @cli 3400 6 12.375000
+    # S18 queda aislado de S29: el incremento sigue en 0 hasta el ROLLBACK final.
+
     # ---------- Cotizar ----------
     cot Q1 "$LINEAS_EJEMPLO" @cli 3400 6
     cot Q2 "$LINEAS_EJEMPLO" @cli 3399.99 6
@@ -400,6 +410,14 @@ espera() { # etiqueta, fila esperada (tabs), descripcion
     if [ "$f" = "$2" ]; then echo "OK: $3"; else echo "FALLO: $3 (obtenido: $f)" >&2; fallos=$((fallos + 1)); fi
 }
 T=$'\t'
+espera S29Q3 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S29 cotizacion tres meses base"
+espera S29Q6 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}13.375000${T}12${T}0" "S29 cotizacion seis meses suma uno"
+espera S29Q12 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}15.375000${T}12${T}0" "S29 cotizacion doce meses suma tres"
+espera S29R3 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}24000.00${T}0${T}NULL" "S29 banda tres meses base"
+espera S29R6 "APLICA${T}NULL${T}ESTANDAR${T}13.375000${T}10.375000${T}18.375000${T}24000.00${T}0${T}NULL" "S29 banda seis meses incrementada"
+espera S29R12 "APLICA${T}NULL${T}ESTANDAR${T}15.375000${T}12.375000${T}20.375000${T}24000.00${T}0${T}NULL" "S29 banda doce meses incrementada"
+espera S29BAJA "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.${T}ESTANDAR${T}13.375000${T}10.375000${T}18.375000${T}24000.00${T}0${T}NULL" "S29 rechaza bajo el minimo incrementado"
+espera S29CERO "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}24000.00${T}0${T}NULL" "S29 incremento cero conserva banda anterior"
 espera Q1 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S19 ejemplo: inicial minima 3,400 y tasa 12.375 %"
 espera Q2 "NO_FINANCIABLE${T}LA INICIAL MINIMA ES 3400.00.${T}32000.00${T}3400.00${T}28600.01${T}NULL${T}12${T}0" "S19 un centavo menos de inicial no se financia"
 espera Q3 "NO_FINANCIABLE${T}EL PLAZO MAXIMO ES 12 MESES.${T}32000.00${T}3400.00${T}28600.00${T}NULL${T}12${T}0" "S6 el plazo maximo es 12 meses"

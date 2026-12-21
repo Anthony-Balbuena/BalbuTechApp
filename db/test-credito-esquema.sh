@@ -84,6 +84,18 @@ igual "$(Q "SELECT COUNT(*) FROM POLITICAS_CREDITO WHERE NOMBRE = 'POLITICA BASE
     "S6 la politica base se siembra una sola vez"
 ID_POL=$(Q "SELECT ID_POLITICA FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")
 
+# S29: los valores por defecto pertenecen al esquema, no a una politica editada.
+igual "$(Q "SELECT COUNT(*) FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'POLITICAS_CREDITO'
+               AND COLUMN_NAME = 'INCREMENTO_TASA_PUNTOS' AND DATA_TYPE = 'decimal'
+               AND NUMERIC_SCALE = 6 AND CAST(COLUMN_DEFAULT AS DECIMAL(9,6)) = 1.000000;")" "1" \
+    "S29 incremento configurable de un punto por defecto"
+igual "$(Q "SELECT COUNT(*) FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'POLITICAS_CREDITO'
+               AND COLUMN_NAME = 'INCREMENTO_TASA_MESES' AND DATA_TYPE IN ('int', 'smallint', 'tinyint')
+               AND CAST(COLUMN_DEFAULT AS UNSIGNED) = 3;")" "1" \
+    "S29 tramo configurable de tres meses por defecto"
+
 CUENTA_POL="SELECT COUNT(*) FROM POLITICAS_CREDITO;"
 espera_error "INSERT INTO POLITICAS_CREDITO (NOMBRE, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, VIGENTE)
               VALUES ('ZZCRE DOBLE', 10, 6, 5000, 1);" \

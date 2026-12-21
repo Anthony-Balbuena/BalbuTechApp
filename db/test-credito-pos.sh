@@ -181,9 +181,9 @@ fiado() {
     fi
     escribir 'c\n'
     if [ -n "$candidata" ]; then
-        esperar "$out" "Se aplica la tasa recomendada: 12.000000 %" || { fallo "S30 tasa recomendada" "no aviso que usa la recomendada"; return 1; }
+        esperar "$out" "Se aplica la tasa recomendada: 13.000000 %" || { fallo "S30 tasa recomendada" "no aviso que usa la recomendada"; return 1; }
     fi
-    esperar "$out" "Tasa seleccionada: 12.000000 %" || { fallo "tasa seleccionada" "no uso recomendada"; return 1; }
+    esperar "$out" "Tasa seleccionada: 13.000000 %" || { fallo "tasa seleccionada" "no uso recomendada"; return 1; }
     esperar "$out" "SIMULACION DE CUOTAS" || { fallo "simulacion" "no mostro las cuotas"; return 1; }
     esperar "$out" "ID metodo para la inicial: " && escribir "$met\n"
     esperar "$out" "Confirmar la venta fiada? (s/n): " || { fallo "confirmacion" "no pidio confirmar"; return 1; }
@@ -227,9 +227,9 @@ venta1="$(N "SELECT MAX(ID_VENTA) FROM VENTAS WHERE ID_CLIENTE = $cli1;")"
 igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE = $cli1;")" "1" "S10 una sola venta (la fiada no crea ventas extra)"
 igual "$(N "SELECT ESTADO FROM VENTAS WHERE ID_VENTA = ${venta1:-0};")" "EN_PROCESO" "S10 la venta fiada queda EN_PROCESO"
 igual "$(N "SELECT CONCAT_WS('|', ESTADO, PRECIO_TOTAL, INICIAL, CAPITAL, TASA_ANUAL, FRECUENCIA, PLAZO_MESES) FROM FINANCIAMIENTOS WHERE ID_VENTA = ${venta1:-0};")" \
-      "ACTIVO|30000.00|3000.00|27000.00|12.000000|MENSUAL|6" "S2/S19 contrato con la tasa de la promocion"
+      "ACTIVO|30000.00|3000.00|27000.00|13.000000|MENSUAL|6" "S2/S19 contrato con la tasa de la promocion"
 igual "$(N "SELECT CONCAT(COUNT(*), '|', SUM(C.CAPITAL), '|', SUM(C.INTERES)) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = ${venta1:-0};")" \
-      "6|27000.00|952.83" "S4/S11 seis cuotas amortizadas al 12 % que suman el capital"
+      "6|27000.00|1032.93" "S4/S11 seis cuotas amortizadas al 13 % (12 % + 1 por plazo 6, S29) que suman el capital"
 igual "$(N "SELECT CONCAT(COUNT(*), '|', IFNULL(SUM(MONTO), 0)) FROM PAGOS WHERE ID_VENTA = ${venta1:-0};")" "1|3000.00" "S11 la inicial cobrada una vez"
 igual "$(N "SELECT ID_PROMOCION FROM FINANCIAMIENTO_LINEAS L JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = L.ID_FINANCIAMIENTO WHERE F.ID_VENTA = ${venta1:-0};")" "$promo" "S19 la linea guarda la promocion aplicada"
 igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")" "9" "S10 el stock baja una sola vez"
@@ -327,7 +327,7 @@ else
     fallo "tasa rechazada" "no llego a confirmar"
 fi
 escribir '0\n0\n0\n'; cerrar_app
-igual "$(N "SELECT TASA_ANUAL FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2;")" '12.000000' "candidata rechazada conserva recomendada"
+igual "$(N "SELECT TASA_ANUAL FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2;")" '13.000000' "candidata rechazada conserva recomendada"
 
 # Excepcion: perfil de baja capacidad, motivo vacio rechazado y autorizacion admin.
 N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=1000 WHERE ID_CLIENTE=$cli2;" >/dev/null
