@@ -232,6 +232,27 @@ BEGIN
     DECLARE v_ok TINYINT DEFAULT 0;
     DECLARE v_pepper VARCHAR(255) DEFAULT NULL;
     DECLARE v_token CHAR(64) DEFAULT NULL;
+    DECLARE v_lock INT DEFAULT NULL;
+    DECLARE v_propia TINYINT DEFAULT 0;
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        IF v_propia = 1 THEN ROLLBACK; END IF;
+        RESIGNAL;
+    END;
+
+    -- (T8d, S36) Intentos del mismo usuario de a uno: se toma su fila hasta
+    -- registrar el intento, asi dos logins en paralelo no leen el mismo
+    -- conteo de fallos y no se saltean el bloqueo de 5 (mismo patron que
+    -- 45_SP_AUTORIZAR_CREDITO). Si el llamador ya abrio una transaccion,
+    -- se usa la suya y no se confirma aca.
+    IF @@in_transaction = 0 THEN
+        START TRANSACTION;
+        SET v_propia = 1;
+    END IF;
+    SELECT ID_USUARIO INTO v_lock
+      FROM USUARIOS WHERE USUARIO = P_USUARIO COLLATE utf8mb4_unicode_ci
+       FOR UPDATE;
 
     -- 1) Bloqueo: cuenta los fallos posteriores al ultimo EXITOSO.
     SELECT IFNULL(MAX(FECHA_ACCESO), v_desde) INTO v_desde
@@ -338,6 +359,7 @@ BEGIN
             END IF;
         END IF;
     END IF;
+    IF v_propia = 1 THEN COMMIT; END IF;
 END//
 DELIMITER ;
 

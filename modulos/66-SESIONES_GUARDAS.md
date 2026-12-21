@@ -62,7 +62,7 @@ permiso renombrado arrastra el mapeo en vez de romperlo.
 | `FN_USUARIO_SESION()` | `ID_USUARIO` de `@TOKEN_SESION`, o `NULL` si vencio o la cuenta no esta `ACTIVO` |
 | `SP_EXIGIR_PERMISO(P_RUTINA)` | punto unico de control |
 | `SP_CERRAR_SESION_SERVIDOR()` | borra el token de la conexion |
-| `SP_LOGIN_AUTENTICAR(...)` | **reemplaza** la version del 65 y agrega `TOKEN` |
+| `SP_LOGIN_AUTENTICAR(...)` | **reemplaza** la version del 65 y agrega `TOKEN`; toma la fila del usuario antes de contar fallos (T8d), así los intentos en paralelo no se saltean el bloqueo de 5 en 15 minutos (`db/test-login-concurrencia.sh`) |
 
 ### Trigger `TR_INVALIDAR_SESION_EMPLEADO_INACTIVO`
 
