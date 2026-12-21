@@ -235,11 +235,12 @@ proc_label: BEGIN
     SET P_TASA_MAXIMA = P_TASA + CASE P_PERFIL_RIESGO
         WHEN 'FAVORABLE' THEN 2.000000
         ELSE 5.000000 END;
-    -- S29: sumar al final conserva el minimo base truncado a cero.
+    -- S29: sumar al final conserva el minimo base truncado a cero. Las tasas
+    -- son DECIMAL(9,6): el resultado se topa en 999.999999 para no desbordar.
     SET v_incremento = ((P_PLAZO - 1) DIV v_incremento_meses) * v_incremento_puntos;
-    SET P_TASA = P_TASA + v_incremento,
-        P_TASA_MINIMA = P_TASA_MINIMA + v_incremento,
-        P_TASA_MAXIMA = P_TASA_MAXIMA + v_incremento;
+    SET P_TASA = LEAST(P_TASA + v_incremento, 999.999999),
+        P_TASA_MINIMA = LEAST(P_TASA_MINIMA + v_incremento, 999.999999),
+        P_TASA_MAXIMA = LEAST(P_TASA_MAXIMA + v_incremento, 999.999999);
 
     -- 8. Capacidad mensual conservadora: 30% neto menos la mayor obligacion
     -- mensual activa dentro del plazo solicitado.
