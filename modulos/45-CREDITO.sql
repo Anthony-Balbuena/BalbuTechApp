@@ -1174,7 +1174,8 @@ BEGIN
             SET v_multiplicador = 1;
         END IF;
         IF v_tasa_periodica = 0 THEN
-            SET v_cuota_candidata = ROUND((v_precio - P_INICIAL) / P_PLAZO, 2);
+            -- S33: como la cotizacion, se redondea cada cuota antes de multiplicar.
+            SET v_cuota_candidata = ROUND(ROUND((v_precio - P_INICIAL) / v_periodos, 2) * v_multiplicador, 2);
         ELSE
             SET v_cuota_periodica = ROUND(
                 (v_precio - P_INICIAL) * v_tasa_periodica /
