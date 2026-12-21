@@ -648,7 +648,9 @@ proc_label: BEGIN
         -- Misma capacidad que el paso 8, sobre el plazo maximo.
         SELECT IFNULL(MAX(M.TOTAL_MENSUAL), 0) INTO v_obligacion
           FROM (
-              SELECT SUM(GREATEST(C.CAPITAL + C.INTERES - IFNULL(PG.PAGADO, 0), 0)) AS TOTAL_MENSUAL
+              -- S34: lo vencido y su mora pendiente cuentan en el mes actual.
+              SELECT SUM(GREATEST(C.CAPITAL + C.INTERES - IFNULL(PG.PAGADO, 0), 0)
+                         + IFNULL(VS.PENDIENTE_MORA, 0)) AS TOTAL_MENSUAL
                 FROM CUOTAS C
                 JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
                 LEFT JOIN (
@@ -657,10 +659,11 @@ proc_label: BEGIN
                       JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
                      GROUP BY A.ID_CUOTA
                 ) PG ON PG.ID_CUOTA = C.ID_CUOTA
+                LEFT JOIN VW_CUOTA_SALDO VS ON VS.ID_CUOTA = C.ID_CUOTA
                WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'ACTIVO'
                  AND C.ESTADO <> 'PAGADA'
-                 AND C.VENCIMIENTO BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL v_plazo MONTH)
-               GROUP BY YEAR(C.VENCIMIENTO), MONTH(C.VENCIMIENTO)
+                 AND C.VENCIMIENTO <= DATE_ADD(CURDATE(), INTERVAL v_plazo MONTH)
+               GROUP BY YEAR(GREATEST(C.VENCIMIENTO, CURDATE())), MONTH(GREATEST(C.VENCIMIENTO, CURDATE()))
           ) M;
         SET v_capacidad = GREATEST(ROUND(v_ingreso * 0.30, 2) - v_obligacion, 0);
 
@@ -954,8 +957,10 @@ proc_label: BEGIN
     -- mensual activa dentro del plazo solicitado.
     SELECT IFNULL(MAX(M.TOTAL_MENSUAL), 0) INTO v_obligacion
       FROM (
-          SELECT YEAR(C.VENCIMIENTO) AS ANO, MONTH(C.VENCIMIENTO) AS MES,
-                 SUM(GREATEST(C.CAPITAL + C.INTERES - IFNULL(PG.PAGADO, 0), 0)) AS TOTAL_MENSUAL
+          -- S34: lo vencido (capital, interes y mora pendientes) cuenta en el mes actual.
+          SELECT YEAR(GREATEST(C.VENCIMIENTO, P_FECHA)) AS ANO, MONTH(GREATEST(C.VENCIMIENTO, P_FECHA)) AS MES,
+                 SUM(GREATEST(C.CAPITAL + C.INTERES - IFNULL(PG.PAGADO, 0), 0)
+                     + IFNULL(VS.PENDIENTE_MORA, 0)) AS TOTAL_MENSUAL
             FROM CUOTAS C
             JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
             LEFT JOIN (
@@ -965,10 +970,11 @@ proc_label: BEGIN
                   JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
                  GROUP BY A.ID_CUOTA
             ) PG ON PG.ID_CUOTA = C.ID_CUOTA
+            LEFT JOIN VW_CUOTA_SALDO VS ON VS.ID_CUOTA = C.ID_CUOTA
            WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'ACTIVO'
              AND C.ESTADO <> 'PAGADA'
-             AND C.VENCIMIENTO BETWEEN P_FECHA AND DATE_ADD(P_FECHA, INTERVAL P_PLAZO MONTH)
-           GROUP BY YEAR(C.VENCIMIENTO), MONTH(C.VENCIMIENTO)
+             AND C.VENCIMIENTO <= DATE_ADD(P_FECHA, INTERVAL P_PLAZO MONTH)
+           GROUP BY YEAR(GREATEST(C.VENCIMIENTO, P_FECHA)), MONTH(GREATEST(C.VENCIMIENTO, P_FECHA))
       ) M;
     SET P_CAPACIDAD_MENSUAL = GREATEST(ROUND(v_ingreso * 0.30, 2) - v_obligacion, 0);
     IF P_FRECUENCIA = 'QUINCENAL' THEN
@@ -1412,6 +1418,7 @@ BEGIN
     DECLARE v_msg VARCHAR(255);
     DECLARE v_ingreso DECIMAL(12, 2);
     DECLARE v_sobre_capacidad INT DEFAULT 0;
+    DECLARE v_primer_venc DATE DEFAULT NULL;
     DECLARE v_pagado DECIMAL(12, 2);
     DECLARE v_n INT;
     DECLARE v_cuotas INT;
@@ -1575,6 +1582,7 @@ BEGIN
     END WHILE;
 
     -- 5. Revalidacion exacta de capacidad por mes, con CLIENTES bloqueado.
+    SELECT MIN(VENCIMIENTO) INTO v_primer_venc FROM TMP_CREDITO_CUOTAS;
     SELECT COUNT(*) INTO v_sobre_capacidad
       FROM (
           SELECT YEAR(Q.VENCIMIENTO) AS ANO, MONTH(Q.VENCIMIENTO) AS MES,
@@ -1583,8 +1591,12 @@ BEGIN
            GROUP BY YEAR(Q.VENCIMIENTO), MONTH(Q.VENCIMIENTO)
       ) N
       LEFT JOIN (
-          SELECT YEAR(C.VENCIMIENTO) AS ANO, MONTH(C.VENCIMIENTO) AS MES,
-                 SUM(GREATEST(C.CAPITAL + C.INTERES - IFNULL(PG.PAGADO, 0), 0)) AS ACTUAL
+          -- S34: lo vencido (capital, interes y mora pendientes) se suma al primer mes
+          -- del contrato nuevo; la mora pendiente de cada cuota cuenta en su mes.
+          SELECT YEAR(GREATEST(C.VENCIMIENTO, v_primer_venc)) AS ANO,
+                 MONTH(GREATEST(C.VENCIMIENTO, v_primer_venc)) AS MES,
+                 SUM(GREATEST(C.CAPITAL + C.INTERES - IFNULL(PG.PAGADO, 0), 0)
+                     + IFNULL(VS.PENDIENTE_MORA, 0)) AS ACTUAL
             FROM CUOTAS C
             JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
             LEFT JOIN (
@@ -1594,9 +1606,10 @@ BEGIN
                   JOIN PAGOS P ON P.ID_PAGO = A.ID_PAGO AND P.ESTADO = 'ACTIVO'
                  GROUP BY A.ID_CUOTA
             ) PG ON PG.ID_CUOTA = C.ID_CUOTA
+            LEFT JOIN VW_CUOTA_SALDO VS ON VS.ID_CUOTA = C.ID_CUOTA
            WHERE F.ID_CLIENTE = v_cliente AND F.ESTADO = 'ACTIVO'
              AND C.ESTADO <> 'PAGADA'
-           GROUP BY YEAR(C.VENCIMIENTO), MONTH(C.VENCIMIENTO)
+           GROUP BY YEAR(GREATEST(C.VENCIMIENTO, v_primer_venc)), MONTH(GREATEST(C.VENCIMIENTO, v_primer_venc))
       ) A ON A.ANO = N.ANO AND A.MES = N.MES
      WHERE N.NUEVO + IFNULL(A.ACTUAL, 0) > ROUND(v_ingreso * 0.30, 2);
     -- S24: ni con autorizacion gerencial se pasa la capacidad.

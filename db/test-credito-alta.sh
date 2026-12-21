@@ -340,6 +340,13 @@ SQL
     tasa R8 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 17.999999
     tasa R9 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 23.000000
     tasa R10 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 23.000001
+    # S34: una cuota vencida sin pagar pasa al mes actual con su mora pendiente; la
+    # capacidad baja exactamente en esa mora (las demas cuotas son iguales mes a mes).
+    tasa S34A "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 18.000000
+    printf "SET @cuota_s34 = (SELECT ID_CUOTA FROM CUOTAS WHERE ID_FINANCIAMIENTO = (SELECT ID_FINANCIAMIENTO FROM FINANCIAMIENTOS WHERE ID_VENTA = @v2) AND NUMERO = 2)//\nSET @venc_s34 = (SELECT VENCIMIENTO FROM CUOTAS WHERE ID_CUOTA = @cuota_s34)//\nUPDATE CUOTAS SET VENCIMIENTO = CURDATE() - INTERVAL 20 DAY WHERE ID_CUOTA = @cuota_s34//\n"
+    tasa S34B "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 80000 12 18.000000
+    printf "SELECT '##S34D'//\nSELECT PENDIENTE_MORA FROM VW_CUOTA_SALDO WHERE ID_CUOTA = @cuota_s34//\n"
+    printf "UPDATE CUOTAS SET VENCIMIENTO = @venc_s34 WHERE ID_CUOTA = @cuota_s34//\n"
     M="'ZZCRA cliente con garantia'"
     BAD="ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA)."
     SOLO_CEL="JSON_ARRAY(JSON_OBJECT('producto', @CEL, 'monto', '30000.00'))"
@@ -514,6 +521,12 @@ espera S33M "NO_FINANCIABLE${T}LA CUOTA ESTIMADA (RD\$4940.18) SUPERA LA CAPACID
 espera S33NULL "NO_FINANCIABLE${T}LA CUOTA ESTIMADA (RD\$4940.18) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4929.00). AUMENTE LA INICIAL O EL PLAZO.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S33 frecuencia NULL conserva mensual"
 espera S33ZERO "NO_FINANCIABLE${T}LA CUOTA ESTIMADA (RD\$4766.66) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4500.00). AUMENTE LA INICIAL O EL PLAZO.${T}32000.00${T}3400.00${T}28600.00${T}0.000000${T}12${T}0" "S33 tasa cero redondea antes de duplicar"
 espera S33ZC "APLICA${T}NULL${T}ESTANDAR${T}0.000000${T}0.000000${T}5.000000${T}4766.66${T}0${T}NULL" "S33 tasa candidata cero quincenal redondea antes de duplicar"
+s34a="$(fila S34A | cut -f7)"; s34b="$(fila S34B | cut -f7)"; s34d="$(fila S34D)"
+if [ -n "$s34a" ] && [ -n "$s34d" ] && awk -v a="$s34a" -v b="$s34b" -v d="$s34d" 'BEGIN { exit !(d > 0 && (a - b) - d < 0.005 && d - (a - b) < 0.005) }'; then
+    echo "OK: S34 la cuota vencida suma su mora pendiente al mes actual (capacidad $s34a -> $s34b, mora $s34d)"
+else
+    echo "FALLO: S34 capacidad con cuota vencida (antes $s34a, despues $s34b, mora pendiente $s34d)" >&2; fallos=$((fallos + 1))
+fi
 espera FM1 "NO_APLICA${T}LA CUOTA ESTIMADA (RD\$4940.18) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4929.00). AUMENTE LA INICIAL O EL PLAZO.${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4929.00${T}0${T}NULL" "S24 evaluacion mensual rechaza cuota sobre capacidad"
 espera FQ1 "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}4929.00${T}0${T}NULL" "S18 evaluacion quincenal suma ambas cuotas al mes"
 espera F_BAD "##ERROR|ERROR: LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL." "S18 el evaluador rechaza frecuencia invalida"
