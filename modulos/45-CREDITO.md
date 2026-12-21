@@ -117,7 +117,7 @@ antigüedad. No se consulta un buró externo.
 
 `45_SP_CONDICIONES_CREDITO` determina la recomendación `B` y el perfil a partir del historial
 móvil de 12 meses (con la gracia vigente de 5 días): un pago fuera de gracia da `ELEVADO` y
-prevalece; si no, una cuota completa pagada dentro de gracia permite `FAVORABLE`; sin esos
+prevalece; si no, `FAVORABLE` exige un contrato `LIQUIDADO` con todas sus cuotas cubiertas dentro de la gracia y pagos en los últimos 12 meses (T8c, S35; una cuota suelta a tiempo no alcanza); sin esos
 antecedentes se usa `ESTANDAR`. Las bandas son inclusivas: `FAVORABLE` `[B−4, B+2]`,
 `ESTANDAR` `[B−3, B+5]` y `ELEVADO` `[B, B+5]` puntos porcentuales.
 

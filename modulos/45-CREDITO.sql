@@ -920,21 +920,29 @@ proc_label: BEGIN
            AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY)
            AND DATE(PG.FECHA) > DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)
     ) INTO v_tarde;
+    -- S35: FAVORABLE solo con un contrato LIQUIDADO, con pagos dentro de los
+    -- ultimos 12 meses, cuyas cuotas se cubrieron todas dentro de la gracia.
+    -- Una cuota suelta a tiempo en un contrato activo no alcanza.
     SELECT EXISTS (
-        SELECT 1 FROM (
-            SELECT C.ID_CUOTA, C.CAPITAL, C.VENCIMIENTO,
-                   SUM(A.CAPITAL_APLICADO) AS CAPITAL_PAGADO, MAX(PG.FECHA) AS ULTIMO_PAGO
-              FROM APLICACIONES_PAGO A
-              JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
-              JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
-              JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
-             WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO IN ('ACTIVO', 'LIQUIDADO')
-               AND PG.FECHA >= DATE_SUB(P_FECHA, INTERVAL 12 MONTH)
-               AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY)
-             GROUP BY C.ID_CUOTA, C.CAPITAL, C.VENCIMIENTO
-            HAVING CAPITAL_PAGADO >= C.CAPITAL
-               AND DATE(ULTIMO_PAGO) <= DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)
-        ) H
+        SELECT 1 FROM FINANCIAMIENTOS F
+         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'LIQUIDADO'
+           AND EXISTS (
+               SELECT 1
+                 FROM APLICACIONES_PAGO A
+                 JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+                 JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
+                WHERE C.ID_FINANCIAMIENTO = F.ID_FINANCIAMIENTO
+                  AND PG.FECHA >= DATE_SUB(P_FECHA, INTERVAL 12 MONTH)
+                  AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY))
+           AND NOT EXISTS (
+               SELECT 1 FROM CUOTAS C
+                WHERE C.ID_FINANCIAMIENTO = F.ID_FINANCIAMIENTO
+                  AND C.CAPITAL > IFNULL((
+                      SELECT SUM(A.CAPITAL_APLICADO)
+                        FROM APLICACIONES_PAGO A
+                        JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+                       WHERE A.ID_CUOTA = C.ID_CUOTA
+                         AND DATE(PG.FECHA) <= DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)), 0))
     ) INTO v_historia_buena;
     SET P_PERFIL_RIESGO = CASE WHEN v_tarde = 1 THEN 'ELEVADO'
                                WHEN v_historia_buena = 1 THEN 'FAVORABLE'
