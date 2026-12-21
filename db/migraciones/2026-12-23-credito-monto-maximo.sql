@@ -59,7 +59,8 @@ proc_label: BEGIN
           FROM CUOTAS C
           JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
          WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'ACTIVO';
-        SET v_disponible = GREATEST(v_limite - v_deuda, 0);
+        -- Nunca mas que el limite (deuda negativa por redondeos o pagos de mas) ni menos que 0.
+        SET v_disponible = LEAST(GREATEST(v_limite - v_deuda, 0), v_limite);
 
         -- Misma capacidad que el paso 8, sobre el plazo maximo.
         SELECT IFNULL(MAX(M.TOTAL_MENSUAL), 0) INTO v_obligacion

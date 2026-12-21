@@ -421,6 +421,12 @@ SQL
     printf "DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = @cli_fiar//\nSELECT '##F3'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli_fiar)//\n"
     # Sin tasa base: la matriz cubre 1 a 12 meses (hasta 13 exclusivo); con plazo maximo 13 no hay fila.
     printf "UPDATE POLITICAS_CREDITO SET PLAZO_MAXIMO_MESES = 13 WHERE ID_POLITICA = @pol//\nSELECT '##F4'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli2)//\n"
+    # S27: sin CREDITO_VENDER (rol CONTABILIDAD) la base no entrega el monto.
+    printf "CALL SP_INSERTAR_EMPLEADO('ZZ CRA CONTABILIDAD', '00177700003', 'CONTABILIDAD', 18000.00, '8097770013', 'zzcra-cont@test.local', NULL)//\nSET @emp_c = (SELECT ID_EMPLEADO FROM EMPLEADOS WHERE CEDULA = '00177700003')//\n"
+    printf "INSERT INTO USUARIOS (USUARIO, CONTRASENA, ID_EMPLEADO, ID_ROL) VALUES ('zzcra_cont', 'x', @emp_c, (SELECT ID_ROL FROM ROLES WHERE NOMBRE_ROL = 'CONTABILIDAD'))//\nUPDATE USUARIOS SET CLAVE_SERVIDOR = SHA2(CONCAT(IFNULL(@pepper, ''), 'dk-zzcra'), 256) WHERE USUARIO = 'zzcra_cont'//\n"
+    printf "CALL SP_LOGIN_AUTENTICAR('zzcra_cont', 'dk-zzcra')//\nSET @id_u = (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO = 'zzcra_cont')//\nSET @TOKEN_SESION = (SELECT TOKEN FROM SESIONES WHERE ID_USUARIO = @id_u AND EXPIRA > NOW() ORDER BY EXPIRA DESC LIMIT 1)//\nSET @ID_USUARIO_ACTUAL = @id_u//\n"
+    try "CALL 45_SP_MONTO_MAXIMO_FIAR(@cli2)"
+    err "ERROR: SIN PERMISO PARA ESTA OPERACION." "S27 sin CREDITO_VENDER la base rechaza el monto a fiar"
     printf "SELECT '##FIN'//\nROLLBACK//\n"
 } > /tmp/test-credito-alta.$$.sql
 
