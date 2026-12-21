@@ -181,14 +181,17 @@ bool elegirContrato(int idCliente, ContratoActivo &elegido)
         cout << ROJO << "El cliente no tiene contratos activos." << RESET << endl;
         return false;
     }
+    auto mostrar = [](const ContratoActivo &c) {
+        cout << "Contrato #" << c.id << " | venta #" << c.venta << " | capital RD$" << c.capital
+             << " | tasa " << c.tasa << " % | " << c.plazo << " meses " << c.frecuencia << endl;
+    };
     if (lista.size() == 1) {
         elegido = lista[0];
+        mostrar(elegido);
         return true;
     }
     cout << "\n--- CONTRATOS ACTIVOS ---" << endl;
-    for (const ContratoActivo &c : lista)
-        cout << "Contrato #" << c.id << " | venta #" << c.venta << " | capital RD$" << c.capital
-             << " | " << c.plazo << " meses " << c.frecuencia << endl;
+    for (const ContratoActivo &c : lista) mostrar(c);
     const int id = (int)leerNumeroConIntentos("ID del contrato: ", 1, 999999999);
     for (const ContratoActivo &c : lista) {
         if (c.id == id) {

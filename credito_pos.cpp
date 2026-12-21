@@ -329,25 +329,37 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
     try {
         const string json = lineasJson(lineas);
         Centavos inicial = 0;
-        if (!leerMonto("Inicial (RD$): ", inicial)) return false;
-        int plazo = (int)leerNumeroConIntentos("Plazo en meses: ", 1, 12);
-        string f = leerDatoSeguro("Frecuencia: 1 = mensual, 2 = quincenal: ");
-        if (f != "1" && f != "2") { cout << "Frecuencia invalida." << endl; return false; }
-        string frecuencia = f == "1" ? "MENSUAL" : "QUINCENAL";
-        Frecuencia frec = f == "1" ? Frecuencia::Mensual : Frecuencia::Quincenal;
+        int plazo = 0;
+        string frecuencia;
+        Frecuencia frec = Frecuencia::Mensual;
         Cotizacion elegida;
-        if (!cotizar(json, idCliente, inicial, plazo, elegida)) return false;
-        if (elegida.estado == "NO_FINANCIABLE" && elegida.motivo == MOTIVO_SIN_CEDULA) {
-            cout << elegida.motivo << endl;
-            if (!cargarCedula(idCliente, true) || !cotizar(json, idCliente, inicial, plazo, elegida)) return false;
+        // Si la cotizacion no aplica (limite, inicial, capacidad...), se muestra
+        // el motivo y se vuelve a pedir la inicial de la misma compra (S25).
+        for (int intento = 1;; ++intento) {
+            if (intento > MAX_INTENTOS) { cout << "Cotizacion cancelada." << endl; return false; }
+            if (!leerMonto("Inicial (RD$): ", inicial)) return false;
+            plazo = (int)leerNumeroConIntentos("Plazo en meses: ", 1, 12);
+            string f = leerDatoSeguro("Frecuencia: 1 = mensual, 2 = quincenal: ");
+            if (f != "1" && f != "2") { cout << "Frecuencia invalida." << endl; continue; }
+            frecuencia = f == "1" ? "MENSUAL" : "QUINCENAL";
+            frec = f == "1" ? Frecuencia::Mensual : Frecuencia::Quincenal;
+            if (!cotizar(json, idCliente, inicial, plazo, elegida)) return false;
+            if (elegida.estado == "NO_FINANCIABLE" && elegida.motivo == MOTIVO_SIN_CEDULA) {
+                cout << elegida.motivo << endl;
+                if (!cargarCedula(idCliente, true) || !cotizar(json, idCliente, inicial, plazo, elegida)) return false;
+            }
+            if (elegida.estado == "OK") break;
+            cout << ROJO << "No se puede financiar: " << elegida.motivo << RESET << endl;
+            cout << "Pruebe otra inicial, plazo o frecuencia (intento " << intento << " de "
+                 << MAX_INTENTOS << ")." << endl;
         }
-        if (elegida.estado != "OK") { cout << "No se puede financiar: " << elegida.motivo << endl; return false; }
         mostrarCotizacion(elegida);
         struct Alternativa { int plazo; Centavos cuota; Centavos interes; };
         vector<Alternativa> alternativas;
         int maximo = 0;
         try { maximo = stoi(elegida.plazoMaximo); } catch (const exception &) { return false; }
-        for (int mes = 1; mes <= maximo && mes <= 12; ++mes) {
+        // S26: la tabla va de 1 mes hasta el plazo elegido.
+        for (int mes = 1; mes <= maximo && mes <= plazo; ++mes) {
             Cotizacion q = elegida;
             if (mes != plazo && !cotizar(json, idCliente, inicial, mes, q)) return false;
             if (q.estado != "OK") continue;
@@ -373,6 +385,7 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
                  << (a.plazo == plazo ? "—" : "RD$" + formatearMonto(interesElegido - a.interes)) << endl;
 
         bool aplica = false, requiere = elegida.requiereAprobacion;
+        string recomendada = elegida.tasa;
         auto evaluar = [&](const string &tasa, bool mostrarBanda) -> bool {
             unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
                 "CALL 45_SP_EVALUAR_TASA_CANDIDATA(?, ?, ?, ?, ?, ?)"));
@@ -384,15 +397,29 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
             aplica = resultado == "APLICA";
             bool requiereEvaluacion = columna(r.get(), "REQUIERE_APROBACION") == "1";
             if (aplica) requiere = elegida.requiereAprobacion || requiereEvaluacion;
+            const string minima = columna(r.get(), "TASA_MINIMA");
+            const string maxima = columna(r.get(), "TASA_MAXIMA");
             if (mostrarBanda) {
-                cout << "Tasa recomendada: " << columna(r.get(), "TASA_RECOMENDADA") << " %\n"
-                     << "Tasa minima: " << columna(r.get(), "TASA_MINIMA") << " %\n"
-                     << "Tasa maxima: " << columna(r.get(), "TASA_MAXIMA") << " %" << endl;
+                recomendada = columna(r.get(), "TASA_RECOMENDADA");
+                cout << "Tasa recomendada: " << recomendada << " %\n"
+                     << "Tasa minima: " << minima << " %\n"
+                     << "Tasa maxima: " << maxima << " %" << endl;
             } else if (resultado == "APLICA") {
                 cout << "este cliente se le puede aplicar esa tasa" << endl;
                 if (columna(r.get(), "REQUIERE_APROBACION") == "1")
                     cout << "Requiere excepcion gerencial: " << columna(r.get(), "MOTIVO_EXCEPCION") << endl;
-            } else cout << "no aplica, use la recomendada o pruebe otra dentro de la banda" << endl;
+            } else {
+                TasaMicro valor = 0, minimo = 0, maximo = 0;
+                const bool fuera = parsearDecimal(tasa, 6, valor) && parsearDecimal(minima, 6, minimo)
+                                   && parsearDecimal(maxima, 6, maximo) && (valor < minimo || valor > maximo);
+                if (fuera)
+                    cout << ROJO << "Esta tasa no esta dentro del rango del cliente y no se puede aplicar ("
+                         << minima << " % a " << maxima << " %)." << RESET << endl
+                         << "Se usara una que si aplique: la recomendada (" << recomendada
+                         << " %) o pruebe otra dentro del rango." << endl;
+                else
+                    cout << ROJO << "Esta tasa no se puede aplicar: " << columna(r.get(), "MOTIVO") << RESET << endl;
+            }
             r.reset(); drenarResultados(p.get());
             return true;
         };
@@ -401,7 +428,14 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
         while (true) {
             string tasa = leerDatoSeguro("Tasa candidata (Enter = cancelar, c = confirmar): ");
             if (tasa.empty()) { cout << "Cotizacion cancelada." << endl; return false; }
-            if (tasa == "c" || tasa == "C") break;
+            if (tasa == "c" || tasa == "C") {
+                // S30: decir siempre que tasa queda, sobre todo si se rechazo una.
+                if (seleccionada == elegida.tasa)
+                    cout << "Se aplica la tasa recomendada: " << seleccionada << " %" << endl;
+                else
+                    cout << "Se aplica la tasa elegida: " << seleccionada << " %" << endl;
+                break;
+            }
             TasaMicro valor = 0;
             if (!parsearDecimal(tasa, 6, valor) || valor < 0) { cout << "Tasa invalida." << endl; continue; }
             if (!evaluar(tasa, false)) return false;

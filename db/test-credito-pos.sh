@@ -177,9 +177,12 @@ fiado() {
     cotizacion "$out" "$cli" existente || return 1
     if [ -n "$candidata" ]; then
         escribir "$candidata\n"
-        esperar "$out" "no aplica, use la recomendada o pruebe otra dentro de la banda" || return 1
+        esperar "$out" "Esta tasa no esta dentro del rango del cliente y no se puede aplicar" || return 1
     fi
     escribir 'c\n'
+    if [ -n "$candidata" ]; then
+        esperar "$out" "Se aplica la tasa recomendada: 12.000000 %" || { fallo "S30 tasa recomendada" "no aviso que usa la recomendada"; return 1; }
+    fi
     esperar "$out" "Tasa seleccionada: 12.000000 %" || { fallo "tasa seleccionada" "no uso recomendada"; return 1; }
     esperar "$out" "SIMULACION DE CUOTAS" || { fallo "simulacion" "no mostro las cuotas"; return 1; }
     esperar "$out" "ID metodo para la inicial: " && escribir "$met\n"
@@ -264,7 +267,7 @@ if cotizacion "$out3" "$cli2" existente; then
     escribir '12\n'
     esperar "$out3" "este cliente se le puede aplicar esa tasa" || fallo "tasa aplicable" "no mostro mensaje"
     escribir '50\n'
-    esperar "$out3" "no aplica, use la recomendada o pruebe otra dentro de la banda" || fallo "tasa fuera de banda" "no mostro mensaje"
+    esperar "$out3" "Esta tasa no esta dentro del rango del cliente y no se puede aplicar" || fallo "tasa fuera de banda" "no mostro mensaje"
     escribir '\n'
     esperar "$out3" "Cotizacion cancelada" || fallo "cancelacion" "no informo cancelacion"
 else
@@ -274,6 +277,31 @@ escribir '0\n0\n0\n'; cerrar_app
 for mensaje in 'TABLA DE ALTERNATIVAS' 'Tasa recomendada:' 'Tasa minima:' 'Tasa maxima:'; do
     grep -qF "$mensaje" "$out3" && ok "$mensaje" || fallo "cotizacion" "falta $mensaje"
 done
+# S26: eligiendo 6 meses, la tabla muestra solo 1..6.
+tabla3="$(sed 's/\x1b\[[0-9;]*m//g' "$out3" | sed -n '/TABLA DE ALTERNATIVAS/,/Tasa recomendada:/p')"
+igual "$(printf '%s\n' "$tabla3" | grep -cE '^[* ] [0-9]+ \| RD\$')" 6 "S26 tabla con 6 filas al elegir 6 meses"
+igual "$(printf '%s\n' "$tabla3" | grep -cE '^[* ] (7|8|9|10|11|12) \| RD\$')" 0 "S26 tabla sin plazos mayores al elegido"
+
+# S25: si la cotizacion no aplica, vuelve a pedir la inicial de la misma compra.
+out9="$TMP/reintento-inicial.txt"
+abrir_app "$out9"
+escribir '\n13\n20\n'
+if esperar "$out9" "ID cliente: "; then
+    escribir "$cli2\n"
+    esperar "$out9" "Actualizar perfil" && escribir 'n\n'
+    esperar "$out9" "Producto: " && escribir "$prod\n1\n\n\n\n"
+    esperar "$out9" "Inicial (RD\$): " && escribir '0\n6\n1\n'
+    esperar "$out9" "No se puede financiar" || fallo "S25 inicial" "no informo el motivo"
+    for _ in $(seq 1 50); do [ "$(grep -o 'Inicial (RD\$): ' "$out9" | wc -l)" -ge 2 ] && break; sleep 0.2; done
+    igual "$(grep -o 'Inicial (RD\$): ' "$out9" | wc -l)" 2 "S25 vuelve a pedir la inicial"
+    escribir '3000\n6\n1\n'
+    esperar "$out9" "Tasa candidata" && escribir '\n'
+    esperar "$out9" "Cotizacion cancelada" || fallo "S25 inicial" "no siguio la misma cotizacion"
+else
+    fallo "S25 inicial" "no llego a cliente"
+fi
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE = $cli2;")" 0 "S25 reintentar no crea venta"
 igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE = $cli2;")" 0 "cancelar no crea venta"
 igual "$(N "SELECT COUNT(*) FROM PAGOS P JOIN VENTAS V ON V.ID_VENTA=P.ID_VENTA WHERE V.ID_CLIENTE=$cli2;")" 0 "cancelar no crea pago"
 igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2;")" 0 "cancelar no crea contrato"

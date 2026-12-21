@@ -314,6 +314,8 @@ base_a="$(desplazamiento "$out")"
 if elegir_en_ventas "$out" 'Cobrar cuota \(credito\)'; then
     esperar_desde "$out" "$base_a" "Cedula (11 digitos) o ID del cliente: " >/dev/null && escribir '00577700001\n'
     esperar_desde "$out" "$base_a" "Monto a cobrar" >/dev/null && escribir '1000.00\n'
+    sed 's/\x1b\[[0-9;]*m//g' "$out" | grep -Fq "| tasa 12.000000 % |" && ok "S28 Cobrar cuota muestra la tasa del contrato" \
+        || fallo "S28 tasa" "Cobrar cuota no muestra la tasa"
     esperar_desde "$out" "$base_a" "ID metodo para el abono: " >/dev/null && escribir "$met\n"
     esperar_desde "$out" "$base_a" "Confirmar el abono de RD\$1000.00? (s/n): " >/dev/null && escribir 's\n'
     esperar_desde "$out" "$base_a" "Recibo guardado" >/dev/null && ok "la app guardo el recibo del abono" \
