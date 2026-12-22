@@ -1562,6 +1562,32 @@ BEGIN
             WHERE X.ANTERIOR IS NOT NULL AND X.VENCIMIENTO <= X.ANTERIOR) > 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LOS VENCIMIENTOS DEBEN SER FUTUROS Y CRECIENTES.';
     END IF;
+    -- S37: admite tanto el calendario original como el dia elegido. Se usa
+    -- el mayor dia observado como ancla y LAG para revisar periodos consecutivos.
+    IF (SELECT VENCIMIENTO FROM TMP_CREDITO_CUOTAS WHERE NUMERO = 1) > CURDATE() + INTERVAL 47 DAY
+       OR (P_FRECUENCIA = 'MENSUAL' AND
+           (SELECT VENCIMIENTO FROM TMP_CREDITO_CUOTAS WHERE NUMERO = 1) < CURDATE() + INTERVAL 15 DAY)
+       OR EXISTS (
+           SELECT 1 FROM (
+               SELECT VENCIMIENTO,
+                      LAG(VENCIMIENTO) OVER (ORDER BY NUMERO) AS ANTERIOR,
+                      MAX(DAY(VENCIMIENTO)) OVER () AS ANCLA
+                 FROM TMP_CREDITO_CUOTAS
+           ) X
+           WHERE (P_FRECUENCIA = 'MENSUAL' AND
+                  (DAY(X.VENCIMIENTO) <> LEAST(X.ANCLA, DAY(LAST_DAY(X.VENCIMIENTO)))
+                   OR (X.ANTERIOR IS NOT NULL AND
+                       YEAR(X.VENCIMIENTO) * 12 + MONTH(X.VENCIMIENTO)
+                       - YEAR(X.ANTERIOR) * 12 - MONTH(X.ANTERIOR) <> 1)))
+              OR (P_FRECUENCIA = 'QUINCENAL' AND
+                  (DAY(X.VENCIMIENTO) <> 15 AND X.VENCIMIENTO <> LAST_DAY(X.VENCIMIENTO)
+                   OR (X.ANTERIOR IS NOT NULL AND X.VENCIMIENTO <>
+                       IF(DAY(X.ANTERIOR) = 15, LAST_DAY(X.ANTERIOR),
+                          DATE_ADD(LAST_DAY(X.ANTERIOR), INTERVAL 15 DAY)))))
+       ) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS.';
+    END IF;
     -- Calendario con la regla de calculadora_credito (C1), en centavos y
     -- aritmetica entera exacta: interes = saldo x tasa / (100 % x periodos)
     -- half-up; todas las cuotas iguales salvo la ultima, que liquida el saldo

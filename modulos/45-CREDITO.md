@@ -22,8 +22,8 @@ mensuales, con interés opcional.
   elegirlo conserva el calendario anterior; mensual elige la primera fecha del
   día indicado al menos 15 días después de la venta y ajusta meses cortos al
   último día. Quincenal empieza el 15 del mes siguiente y alterna con fin de
-  mes. El interés sigue por período normal. Esta opción es solo de la
-  calculadora por ahora; la app y la validación del alta aún no la integran.
+  mes. El interés sigue por período normal. La app ofrece la opción y el alta
+  valida la forma del calendario. Migración incremental: `db/migraciones/2026-12-24-credito-calendario.sql`; rollback: `db/migraciones/2026-12-24-credito-calendario-rollback.sql`.
 
 ## Principios
 
@@ -286,6 +286,11 @@ Este SP no confía en la pantalla:
   - cantidad según la frecuencia y numeración 1..n;
   - capital > 0 e interés ≥ 0;
   - vencimientos futuros y crecientes;
+  - S37: primera fecha a no más de 47 días; en mensual también a por lo menos
+    15 días, meses consecutivos y día igual al máximo observado, ajustado al
+    último día del mes. En quincenal solo días 15 y fin de mes, alternados;
+    admite tanto el calendario original como el día elegido. La forma inválida
+    devuelve `ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS.`;
   - la suma del capital igual al capital financiado.
   - **el calendario tiene que ser el de la calculadora de C1:** el interés de
     cada cuota es `saldo × tasa / (100 % × periodos)`, redondeado half-up en

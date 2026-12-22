@@ -252,6 +252,46 @@ SQL
     err "ERROR: LAS CUOTAS (SALVO LA ULTIMA) DEBEN SER IGUALES." "S4 cuotas iguales salvo la ultima"
     chk "$SIN" "S11 ningun rechazo dejo contrato"
 
+    # S37: reloj fijo en enero para cubrir febrero sin depender de la fecha real.
+    # La venta y su inicial ya existen; cada alta aceptada se revierte al savepoint.
+    printf "SAVEPOINT s37_inicio//\nSET timestamp = UNIX_TIMESTAMP(CONCAT(YEAR(CURDATE()), '-01-01 12:00:00'))//\nUPDATE PROMOCIONES_CREDITO SET FECHA_INICIO = CURDATE() - INTERVAL 1 YEAR, FECHA_FIN = CURDATE() + INTERVAL 1 YEAR WHERE ID_PROMOCION = @promo//\nUPDATE PERFIL_CREDITO_CLIENTE SET FECHA_INICIO_EMPLEO = CURDATE() - INTERVAL 24 MONTH WHERE ID_CLIENTE = @cli//\nSAVEPOINT s37_venta//\n"
+    # Cada expresion parte de la misma cuota financiera valida; solo cambia la fecha.
+    for caso in corto salto ancla lejano limite15 limite47 febrero; do
+        case "$caso" in
+            corto) primero="CURDATE() + INTERVAL 10 DAY" ;;
+            lejano) primero="CURDATE() + INTERVAL 60 DAY" ;;
+            limite15) primero="CURDATE() + INTERVAL 15 DAY" ;;
+            limite47) primero="CURDATE() + INTERVAL 47 DAY" ;;
+            *) primero="CURDATE() + INTERVAL 29 DAY" ;;
+        esac
+        printf "SET @s37_fecha = %s, @s37_json = @ok6//\n" "$primero"
+        for n in 0 1 2 3 4 5; do
+            mes=$n
+            [ "$caso" = salto ] && [ "$n" -ge 2 ] && mes=$((n + 1))
+            fecha="DATE_ADD(@s37_fecha, INTERVAL $mes MONTH)"
+            [ "$caso" = ancla ] && [ "$n" -eq 2 ] && fecha="DATE_ADD(DATE_ADD(LAST_DAY(DATE_ADD(@s37_fecha, INTERVAL 1 MONTH)), INTERVAL 1 DAY), INTERVAL 14 DAY)"
+            printf "SET @s37_json = JSON_SET(@s37_json, '\$[%s].vencimiento', %s)//\n" "$n" "$fecha"
+        done
+        try "$(printf "$CREAR" "'MENSUAL'" "12.375" "@s37_json")"
+        if [ "$caso" = febrero ]; then
+            chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1) = 1 AND (SELECT GROUP_CONCAT(DAY(C.VENCIMIENTO) ORDER BY C.NUMERO) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = @v1) = CONCAT('30,', DAY(LAST_DAY(DATE_ADD(@s37_fecha, INTERVAL 1 MONTH))), ',30,30,30,30')" "S37 mensual dia 30 cruza febrero"
+            printf "ROLLBACK TO SAVEPOINT s37_venta//\n"
+        elif [ "$caso" = limite15 ] || [ "$caso" = limite47 ]; then
+            chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1) = 1" "S37 mensual acepta $caso"
+            printf "ROLLBACK TO SAVEPOINT s37_venta//\n"
+        else
+            err "ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS." "S37 mensual rechaza $caso"
+            chk "$SIN" "S37 mensual $caso no deja contrato"
+        fi
+    done
+    printf "SET @s37_q = %s//\nSET @s37_q20 = JSON_SET(@s37_q, '\$[0].vencimiento', DATE_ADD(DATE_ADD(LAST_DAY(CURDATE()), INTERVAL 1 DAY), INTERVAL 19 DAY))//\n" "$(cuotas_quincenal $VQ)"
+    try "$(printf "$CREAR" "'QUINCENAL'" "12.375" "@s37_q20")"
+    err "ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS." "S37 quincenal rechaza dia 20"
+    chk "$SIN" "S37 quincenal dia 20 no deja contrato"
+    try "$(printf "$CREAR" "'QUINCENAL'" "12.375" "@s37_q")"
+    chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1 AND FRECUENCIA = 'QUINCENAL') = 1 AND (SELECT MIN(C.VENCIMIENTO) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = @v1) = DATE_ADD(DATE_ADD(LAST_DAY(CURDATE()), INTERVAL 1 DAY), INTERVAL 14 DAY)" "S37 quincenal empieza el 15 del mes siguiente"
+    printf "ROLLBACK TO SAVEPOINT s37_inicio//\nSET timestamp = 0//\n"
+
     try "$(printf "$CREAR" "'MENSUAL'" "12.375" "@ok6")"
     chk "@err IS NULL" "S11 alta del contrato del ejemplo"
     printf "SET @f1 = (SELECT ID_FINANCIAMIENTO FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1)//\n"
