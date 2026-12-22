@@ -89,6 +89,19 @@ cuotas_quincenal() {
     done
     printf 'JSON_ARRAY(%s)' "$out"
 }
+# Calendario quincenal sin opcion: @q_inicio es el primer 15 o fin de mes.
+cuotas_quincenal_default() {
+    local n=0 out="" par paso mes fecha
+    for par in "$@"; do
+        paso="($n + IF(DAY(@q_inicio) = 15, 0, 1))"
+        mes="DATE_ADD(DATE_SUB(@q_inicio, INTERVAL (DAY(@q_inicio) - 1) DAY), INTERVAL FLOOR($paso / 2) MONTH)"
+        fecha="IF(MOD($paso, 2) = 0, $mes + INTERVAL 14 DAY, LAST_DAY($mes))"
+        n=$((n + 1))
+        [ -n "$out" ] && out="$out, "
+        out="${out}JSON_OBJECT('numero', $n, 'vencimiento', $fecha, 'capital', ${par%/*}, 'interes', ${par#*/})"
+    done
+    printf 'JSON_ARRAY(%s)' "$out"
+}
 # Calendarios de calculadora_credito (C1) para los contratos del test.
 V1="4645.24/294.94 4693.15/247.03 4741.54/198.64 4790.44/149.74 4839.84/100.34 4889.79/50.43"
 V2="6134.40/1200.00 6226.42/1107.98 6319.81/1014.59 6414.61/919.79 6510.83/823.57 6608.49/725.91 6707.62/626.78 6808.23/526.17 6910.36/424.04 7014.01/320.39 7119.22/215.18 7226.00/108.39"
@@ -220,7 +233,8 @@ SQL
     # ---------- Alta: venta del ejemplo ----------
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli, 0.00, 'ZZCRA-V1', NOW())//\nSET @v1 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v1, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v1, @CAR, 1, @emp_v, 0.00)//\n"
     printf "SET @ok6 = %s//\n" "$(cuotas $V1)"
-    CREAR='CALL 45_SP_CREAR_FINANCIAMIENTO(@v1, 3400, 6, %s, %s, %s, NULL, @emp_v)'
+    CREAR='CALL 45_SP_CREAR_FINANCIAMIENTO(@v1, 3400, 6, %s, %s, %s, NULL, @emp_v, 0)'
+    CREAR_DIA='CALL 45_SP_CREAR_FINANCIAMIENTO(@v1, 3400, 6, %s, %s, %s, NULL, @emp_v, %s)'
     SIN="(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1) = 0"
     try "$(printf "$CREAR" "'MENSUAL'" "12.375" "@ok6")"
     err "ERROR: EL PAGO INICIAL REGISTRADO NO COINCIDE CON LA INICIAL." "S11 sin la inicial registrada no hay contrato"
@@ -272,13 +286,23 @@ SQL
             [ "$caso" = ancla ] && [ "$n" -eq 2 ] && fecha="DATE_ADD(DATE_ADD(LAST_DAY(DATE_ADD(@s37_fecha, INTERVAL 1 MONTH)), INTERVAL 1 DAY), INTERVAL 14 DAY)"
             printf "SET @s37_json = JSON_SET(@s37_json, '\$[%s].vencimiento', %s)//\n" "$n" "$fecha"
         done
-        try "$(printf "$CREAR" "'MENSUAL'" "12.375" "@s37_json")"
+        case "$caso" in
+            corto) dia=11 ;;
+            lejano) dia=1 ;;
+            limite15) dia=16 ;;
+            limite47) dia=17 ;;
+            *) dia=30 ;;
+        esac
+        try "$(printf "$CREAR_DIA" "'MENSUAL'" "12.375" "@s37_json" "$dia")"
         if [ "$caso" = febrero ]; then
             chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1) = 1 AND (SELECT GROUP_CONCAT(DAY(C.VENCIMIENTO) ORDER BY C.NUMERO) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = @v1) = CONCAT('30,', DAY(LAST_DAY(DATE_ADD(@s37_fecha, INTERVAL 1 MONTH))), ',30,30,30,30')" "S37 mensual dia 30 cruza febrero"
             printf "ROLLBACK TO SAVEPOINT s37_venta//\n"
-        elif [ "$caso" = limite15 ] || [ "$caso" = limite47 ]; then
+        elif [ "$caso" = limite15 ]; then
             chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1) = 1" "S37 mensual acepta $caso"
             printf "ROLLBACK TO SAVEPOINT s37_venta//\n"
+        elif [ "$caso" = limite47 ]; then
+            err "ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS." "S37 limite 47 dias defensivo: ninguna primera fecha exacta valida lo alcanza"
+            chk "$SIN" "S37 limite47 no deja contrato"
         else
             err "ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS." "S37 mensual rechaza $caso"
             chk "$SIN" "S37 mensual $caso no deja contrato"
@@ -288,8 +312,50 @@ SQL
     try "$(printf "$CREAR" "'QUINCENAL'" "12.375" "@s37_q20")"
     err "ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS." "S37 quincenal rechaza dia 20"
     chk "$SIN" "S37 quincenal dia 20 no deja contrato"
+    try "$(printf "$CREAR_DIA" "'QUINCENAL'" "12.375" "@s37_q" "1")"
+    chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1 AND FRECUENCIA = 'QUINCENAL') = 1 AND (SELECT MIN(C.VENCIMIENTO) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = @v1) = DATE_ADD(LAST_DAY(CURDATE()), INTERVAL 15 DAY)" "S37 quincenal elegido empieza el 15 del mes siguiente"
+    printf "ROLLBACK TO SAVEPOINT s37_venta//\n"
     try "$(printf "$CREAR" "'QUINCENAL'" "12.375" "@s37_q")"
-    chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1 AND FRECUENCIA = 'QUINCENAL') = 1 AND (SELECT MIN(C.VENCIMIENTO) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = @v1) = DATE_ADD(DATE_ADD(LAST_DAY(CURDATE()), INTERVAL 1 DAY), INTERVAL 14 DAY)" "S37 quincenal empieza el 15 del mes siguiente"
+    err "ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS." "S37 sin opcion rechaza el calendario del mes siguiente"
+    chk "$SIN" "S37 rechazo quincenal sin opcion no deja contrato"
+    # Desde el 1 de enero: 15 de enero, 31 de enero, 15 de febrero...
+    printf "SET @q_inicio = CURDATE() + INTERVAL 14 DAY//\nSET @s37_default = %s//\n" "$(cuotas_quincenal_default $VQ)"
+    try "$(printf "$CREAR" "'QUINCENAL'" "12.375" "@s37_default")"
+    chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1) = 1 AND (SELECT MIN(C.VENCIMIENTO) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = @v1) = CURDATE() + INTERVAL 14 DAY" "S37 quincenal sin opcion empieza el 15 de enero"
+    printf "ROLLBACK TO SAVEPOINT s37_venta//\n"
+    try "$(printf "$CREAR_DIA" "'QUINCENAL'" "12.375" "@s37_default" "NULL")"
+    chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v1) = 1" "S37 NULL conserva el calendario quincenal sin opcion"
+    printf "ROLLBACK TO SAVEPOINT s37_venta//\n"
+    # Ejemplo R3-001: alternancia valida que omite el 15 de enero.
+    printf "SET @q_inicio = LAST_DAY(CURDATE())//\nSET @s37_fin = %s//\n" "$(cuotas_quincenal_default $VQ)"
+    try "$(printf "$CREAR" "'QUINCENAL'" "12.375" "@s37_fin")"
+    err "ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS." "S37 rechaza comenzar fin de enero cuando corresponde el 15"
+    chk "$SIN" "S37 rechazo R3-001 no deja contrato"
+    # Venta 15 de enero: el 30 de enero corresponde, pero febrero aun esta
+    # dentro de los 47 dias y conserva la forma mensual del dia 30.
+    printf "SET timestamp = UNIX_TIMESTAMP(CONCAT(YEAR(CURDATE()), '-01-15 12:00:00'))//\nSET @s37_tarde = @ok6//\n"
+    for n in 0 1 2 3 4 5; do
+        mes=$((n + 1))
+        printf "SET @s37_mes = DATE_ADD(DATE_SUB(CURDATE(), INTERVAL (DAY(CURDATE()) - 1) DAY), INTERVAL %s MONTH)//\nSET @s37_tarde = JSON_SET(@s37_tarde, '\$[%s].vencimiento', @s37_mes + INTERVAL (LEAST(30, DAY(LAST_DAY(@s37_mes))) - 1) DAY)//\n" "$mes" "$n"
+    done
+    try "$(printf "$CREAR_DIA" "'MENSUAL'" "12.375" "@s37_tarde" "30")"
+    err "ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS." "S37 dia 30 rechaza comenzar un mes tarde"
+    chk "$SIN" "S37 mensual tardio no deja contrato"
+    # Primer vencimiento correcto para dia 31, pero marzo cambia al dia 30.
+    printf "SET @s37_ancla = @ok6//\n"
+    for n in 0 1 2 3 4 5; do
+        printf "SET @s37_mes = DATE_ADD(DATE_SUB(CURDATE(), INTERVAL (DAY(CURDATE()) - 1) DAY), INTERVAL %s MONTH)//\nSET @s37_ancla = JSON_SET(@s37_ancla, '\$[%s].vencimiento', LAST_DAY(@s37_mes))//\n" "$n" "$n"
+    done
+    printf "SET @s37_ancla = JSON_SET(@s37_ancla, '\$[2].vencimiento', DATE_ADD(DATE_SUB(CURDATE(), INTERVAL (DAY(CURDATE()) - 1) DAY), INTERVAL 2 MONTH) + INTERVAL 29 DAY)//\n"
+    try "$(printf "$CREAR_DIA" "'MENSUAL'" "12.375" "@s37_ancla" "31")"
+    err "ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS." "S37 dia elegido exige el ancla en todas las cuotas"
+    chk "$SIN" "S37 ancla incorrecta no deja contrato"
+    try "$(printf "$CREAR_DIA" "'MENSUAL'" "12.375" "@ok6" "32")"
+    err "ERROR: EL DIA DE PAGO DEBE ESTAR ENTRE 1 Y 31." "S37 rechaza dia 32"
+    chk "$SIN" "S37 dia fuera de rango no deja contrato"
+    try "$(printf "$CREAR_DIA" "'MENSUAL'" "12.375" "@ok6" "-1")"
+    err "ERROR: EL DIA DE PAGO DEBE ESTAR ENTRE 1 Y 31." "S37 rechaza dia negativo"
+    chk "$SIN" "S37 dia negativo no deja contrato"
     printf "ROLLBACK TO SAVEPOINT s37_inicio//\nSET timestamp = 0//\n"
 
     try "$(printf "$CREAR" "'MENSUAL'" "12.375" "@ok6")"
@@ -356,17 +422,17 @@ SQL
     # La tasa baja lleva el pago por debajo de capacidad aunque la base no quepa.
     tasa RL1 "$LINEAS_EJEMPLO" @cli_tasa_baja 3400 6 9.375000
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_tasa_baja, 0.00, 'ZZCRA-V-TASA-BAJA', NOW())//\nSET @v_tasa_baja = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_tasa_baja, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_tasa_baja, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v_tasa_baja, @met, 3400.00, @emp_v, 3400.00, UUID())//\nSET @ok9375 = %s//\n" "$(cuotas $V9375)"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_tasa_baja, 3400, 6, 'MENSUAL', 9.375, @ok9375, NULL, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_tasa_baja, 3400, 6, 'MENSUAL', 9.375, @ok9375, NULL, @emp_v, 0)"
     chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v_tasa_baja) = 1" "S18 la tasa candidata que cabe en capacidad se aprueba"
 
     # Dos cuotas quincenales sumadas por mes caben aunque la mensual recomendada no.
-    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_quincenal, 0.00, 'ZZCRA-V-QUINCENAL', NOW())//\nSET @v_quincenal = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_quincenal, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_quincenal, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v_quincenal, @met, 3400.00, @emp_v, 3400.00, UUID())//\nSET @okq = %s//\n" "$(cuotas_quincenal $VQ)"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_quincenal, 3400, 6, 'QUINCENAL', 12.375, @okq, NULL, @emp_v)"
+    printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_quincenal, 0.00, 'ZZCRA-V-QUINCENAL', NOW())//\nSET @v_quincenal = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_quincenal, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_quincenal, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v_quincenal, @met, 3400.00, @emp_v, 3400.00, UUID())//\nSET @q_inicio = IF(DAY(CURDATE()) < 15, CURDATE() + INTERVAL (15 - DAY(CURDATE())) DAY, IF(CURDATE() = LAST_DAY(CURDATE()), LAST_DAY(CURDATE()) + INTERVAL 15 DAY, LAST_DAY(CURDATE())))//\nSET @okq = %s//\n" "$(cuotas_quincenal_default $VQ)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_quincenal, 3400, 6, 'QUINCENAL', 12.375, @okq, NULL, @emp_v, 0)"
     chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v_quincenal AND FRECUENCIA = 'QUINCENAL') = 1" "S18 alta quincenal con suma mensual dentro de capacidad"
     chk "(SELECT MAX(TOTAL_MENSUAL) FROM (SELECT SUM(C.CAPITAL + C.INTERES) AS TOTAL_MENSUAL FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = @v_quincenal GROUP BY YEAR(C.VENCIMIENTO), MONTH(C.VENCIMIENTO)) M) <= 4929.00" "S18 capacidad suma ambas cuotas quincenales del mes"
 
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_limite, 0.00, 'ZZCRA-V-LIMITE', NOW())//\nSET @v_limite = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_limite, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_limite, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v_limite, @met, 3400.00, @emp_v, 3400.00, UUID())//\nSET @ok17 = %s//\n" "$(cuotas $V17)"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_limite, 3400, 6, 'MENSUAL', 17.375, @ok17, NULL, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_limite, 3400, 6, 'MENSUAL', 17.375, @ok17, NULL, @emp_v, 0)"
     CAP_LIMITE="ERROR: LA CUOTA ESTIMADA SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$5000.00). AUMENTE LA INICIAL O EL PLAZO."
     err "$CAP_LIMITE" "S24 el alta rechaza la cuota exacta que pasa la capacidad"
     chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v_limite) = 0" "S18 el rechazo de cuota exacta no deja contrato"
@@ -374,7 +440,7 @@ SQL
     # ---------- Aprobacion (S18) ----------
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli2, 0.00, 'ZZCRA-V2', NOW())//\nSET @v2 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v2, @TV, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v2, @met, 20000.00, @emp_v, 20000.00, UUID())//\n"
     printf "SET @ok12 = %s//\n" "$(cuotas $V2)"
-    CREAR2='CALL 45_SP_CREAR_FINANCIAMIENTO(@v2, 20000, 12, '"'MENSUAL'"', 18, @ok12, %s, @emp_v)'
+    CREAR2='CALL 45_SP_CREAR_FINANCIAMIENTO(@v2, 20000, 12, '"'MENSUAL'"', 18, @ok12, %s, @emp_v, 0)'
     try "$(printf "$CREAR2" "NULL")"
     chk "@err IS NULL" "S18 80,000 se aprueba si cabe en capacidad; no existe umbral fijo"
     chk "(SELECT ID_EMPLEADO_APRUEBA IS NULL AND FECHA_APROBACION IS NULL FROM FINANCIAMIENTOS WHERE ID_VENTA = @v2)" "S18 aprobacion automatica sin aprobador gerencial"
@@ -422,7 +488,7 @@ SQL
     aut A_TOPE zzcra_ger dk-zzcra @cli2 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '200000.00'))" 40000 12 MENSUAL 18 "$M"; toma t_tope
 
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_bajo, 0.00, 'ZZCRA-V3', NOW())//\nSET @v3 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v3, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
-    CREAR3='CALL 45_SP_CREAR_FINANCIAMIENTO(@v3, 3400, 6, '"'MENSUAL'"', 12.375, @ok6, %s, @emp_v)'
+    CREAR3='CALL 45_SP_CREAR_FINANCIAMIENTO(@v3, 3400, 6, '"'MENSUAL'"', 12.375, @ok6, %s, @emp_v, 0)'
     try "$(printf "$CREAR3" "NULL")"
     err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 no se crea sin resolver la excepcion (empleo menor a seis meses)"
     for t in cli:cliente cart:carrito ini:inicial pla:plazo fre:frecuencia tas:tasa exp:vencida; do
@@ -433,10 +499,10 @@ SQL
     try "$(printf "$CREAR3" "@t_ina")"
     err "$BAD" "S18 se revalida al aprobador al consumir la autorizacion"
     printf "UPDATE USUARIOS SET ESTADO = 'ACTIVO' WHERE USUARIO = 'zzcra_ger'//\n"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3, 3400, 6, 'MENSUAL', 25.000, @ok6, @t_ban, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3, 3400, 6, 'MENSUAL', 25.000, @ok6, @t_ban, @emp_v, 0)"
     err "ERROR: LA TASA PROPUESTA ESTA FUERA DE LA BANDA PERMITIDA." "S15/S18 la excepcion no fuerza una tasa fuera de banda"
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli2, 0.00, 'ZZCRA-V-TOPE', NOW())//\nSET @v_tope = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_tope, @TV, 2, @emp_v, 0.00)//\n"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_tope, 40000, 12, 'MENSUAL', 18, @ok12, @t_tope, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_tope, 40000, 12, 'MENSUAL', 18, @ok12, @t_tope, @emp_v, 0)"
     chk "@err LIKE 'ERROR: SUPERA EL LIMITE DE CREDITO DEL CLIENTE%'" "S6/S18 la excepcion no supera el tope global"
     chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA IN (@v3, @v_tope)) = 0" "S18 rechazos de excepcion no dejan contrato"
     chk "(SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO WHERE ID_EMPLEADO = @emp_g AND ID_FINANCIAMIENTO IS NOT NULL) = 0" "S18 los rechazos no consumen autorizaciones"
@@ -447,29 +513,29 @@ SQL
     chk "(SELECT ID_EMPLEADO_APRUEBA = @emp_g AND FECHA_APROBACION IS NOT NULL AND JSON_VALUE(CONDICIONES, '\$.motivo_autorizacion') = 'ZZCRA cliente con garantia' FROM FINANCIAMIENTOS WHERE ID_FINANCIAMIENTO = @f3)" "S18 el contrato registra quien aprobo, cuando y el motivo"
     chk "(SELECT ID_FINANCIAMIENTO = @f3 FROM AUTORIZACIONES_CREDITO WHERE TOKEN = @t_ok)" "S18 la autorizacion queda consumida por ese contrato"
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_bajo, 0.00, 'ZZCRA-V3B', NOW())//\nSET @v3b = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3b, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3b, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v3b, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3b, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_ok, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3b, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_ok, @emp_v, 0)"
     err "$BAD" "S18 la autorizacion es de un solo uso"
     chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v3b) = 0" "S18 el reuso no deja contrato"
     # Token legado sin huella, carrito truncado por group_concat_max_len, y
     # mismo carrito en otro orden y con otro formato decimal.
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_bajo, 0.00, 'ZZCRA-V3C', NOW())//\nSET @v3c = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3c, @CAR, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3c, @CEL, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v3c, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
     printf "SET @t_legado = REPEAT('e', 64)//\nINSERT INTO AUTORIZACIONES_CREDITO (TOKEN, ID_USUARIO, ID_EMPLEADO, EXPIRA) SELECT @t_legado, ID_USUARIO, @emp_g, NOW() + INTERVAL 10 MINUTE FROM USUARIOS WHERE USUARIO = 'zzcra_ger'//\nSET @vistos = CONCAT_WS(',', @vistos, @t_legado)//\n"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3c, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_legado, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3c, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_legado, @emp_v, 0)"
     err "$BAD" "S18 un token legado sin huella no autoriza"
     aut3 A_TRU zzcra_ger dk-zzcra "$M"; toma t_tru
     printf "SET @gcml = @@SESSION.group_concat_max_len//\nSET SESSION group_concat_max_len = 4//\n"
     aut3 ATR zzcra_ger dk-zzcra "$M"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3c, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_tru, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3c, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_tru, @emp_v, 0)"
     err "$BAD" "S18 un carrito truncado no coincide con ninguna huella"
     printf "SET SESSION group_concat_max_len = @gcml//\n"
     chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v3c) = 0 AND (SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO WHERE TOKEN IN (@t_legado, @t_tru) AND ID_FINANCIAMIENTO IS NOT NULL) = 0" "S18 los rechazos no dejan contrato ni consumen tokens"
     aut A_ORD zzcra_ger dk-zzcra @cli_bajo "JSON_ARRAY(JSON_OBJECT('producto', @CAR, 'monto', '2000'), JSON_OBJECT('producto', @CEL, 'monto', '30000.0'))" 3400.0 6 MENSUAL 12.375000 "$M"; toma t_ord
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3c, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_ord, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v3c, 3400, 6, 'MENSUAL', 12.375, @ok6, @t_ord, @emp_v, 0)"
     chk "@err IS NULL AND (SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO A JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = A.ID_FINANCIAMIENTO WHERE A.TOKEN = @t_ord AND F.ID_VENTA = @v3c) = 1" "S18 el mismo carrito en otro orden y formato decimal se consume una vez"
     # S24 (al final de los tokens, para no alterar sus conteos): ni una autorizacion gerencial valida para esa propuesta pasa la capacidad.
     aut A_LIM zzcra_ger dk-zzcra @cli_limite "$LINEAS_EJEMPLO" 3400 6 MENSUAL 17.375 "'ZZCRA capacidad'"; toma t_lim
     chk "@t_lim IS NOT NULL" "S24 se emite la autorizacion para la propuesta sobre capacidad"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_limite, 3400, 6, 'MENSUAL', 17.375, @ok17, @t_lim, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_limite, 3400, 6, 'MENSUAL', 17.375, @ok17, @t_lim, @emp_v, 0)"
     err "$CAP_LIMITE" "S24 con autorizacion gerencial tampoco se pasa la capacidad"
     chk "(SELECT ID_FINANCIAMIENTO IS NULL FROM AUTORIZACIONES_CREDITO WHERE TOKEN = @t_lim) AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v_limite) = 0" "S24 el rechazo por capacidad no consume la autorizacion"
     printf "DO SLEEP(1.2)//\n"

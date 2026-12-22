@@ -583,7 +583,7 @@ bool registrarFiado(int idVenta, int idEmpleado, PlanFiado &plan)
 
         // 3. El contrato y sus cuotas. La base vuelve a validar todo.
         unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
-            "CALL 45_SP_CREAR_FINANCIAMIENTO(?, ?, ?, ?, ?, ?, ?, ?)"));
+            "CALL 45_SP_CREAR_FINANCIAMIENTO(?, ?, ?, ?, ?, ?, ?, ?, ?)"));
         p->setInt(1, idVenta);
         p->setString(2, formatearMonto(plan.inicial));
         p->setInt(3, plan.plazoMeses);
@@ -593,6 +593,7 @@ bool registrarFiado(int idVenta, int idEmpleado, PlanFiado &plan)
         if (plan.autorizacion.empty()) p->setNull(7, sql::DataType::VARCHAR);
         else p->setString(7, plan.autorizacion);
         p->setInt(8, idEmpleado);
+        p->setInt(9, plan.diaPago);
         unique_ptr<sql::ResultSet> r(p->executeQuery());
         string mensaje;
         if (r->next()) {

@@ -193,7 +193,7 @@ SET @cal = JSON_ARRAY(
     JSON_OBJECT('numero', 4, 'vencimiento', DATE_ADD(CURDATE(), INTERVAL 4 MONTH), 'capital', 4019.37, 'interes', 121.79),
     JSON_OBJECT('numero', 5, 'vencimiento', DATE_ADD(CURDATE(), INTERVAL 5 MONTH), 'capital', 4059.56, 'interes', 81.60),
     JSON_OBJECT('numero', 6, 'vencimiento', DATE_ADD(CURDATE(), INTERVAL 6 MONTH), 'capital', 4100.17, 'interes', 41.00));
-CALL 45_SP_CREAR_FINANCIAMIENTO(@v, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp);
+CALL 45_SP_CREAR_FINANCIAMIENTO(@v, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp, 0);
 INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA)
 VALUES ('EN_PROCESO', @emp, @cli, 0.00, 'ZZCOBRO-V2', NOW());
 SET @v2 = LAST_INSERT_ID();

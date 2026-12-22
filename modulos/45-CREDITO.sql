@@ -1403,7 +1403,8 @@ CREATE PROCEDURE 45_SP_CREAR_FINANCIAMIENTO(
     IN P_TASA_ESPERADA DECIMAL(9, 6),
     IN P_CUOTAS LONGTEXT,
     IN P_AUTORIZACION VARCHAR(64),
-    IN P_ID_EMPLEADO INT
+    IN P_ID_EMPLEADO INT,
+    IN P_DIA_PAGO INT
 )
 BEGIN
     DECLARE v_propia TINYINT DEFAULT 0;
@@ -1427,6 +1428,8 @@ BEGIN
     DECLARE v_ingreso DECIMAL(12, 2);
     DECLARE v_sobre_capacidad INT DEFAULT 0;
     DECLARE v_primer_venc DATE DEFAULT NULL;
+    DECLARE v_esperado DATE;
+    DECLARE v_minimo DATE;
     DECLARE v_pagado DECIMAL(12, 2);
     DECLARE v_n INT;
     DECLARE v_cuotas INT;
@@ -1458,6 +1461,9 @@ BEGIN
     -- 1260 = GROUP_CONCAT cortado (error en modo estricto, aviso si no).
     DECLARE CONTINUE HANDLER FOR 1260 SET v_lineas_cortadas = 1;
 
+    IF P_DIA_PAGO < 0 OR P_DIA_PAGO > 31 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL DIA DE PAGO DEBE ESTAR ENTRE 1 Y 31.';
+    END IF;
     IF @@in_transaction = 0 THEN
         START TRANSACTION;
         SET v_propia = 1;
@@ -1562,9 +1568,30 @@ BEGIN
             WHERE X.ANTERIOR IS NOT NULL AND X.VENCIMIENTO <= X.ANTERIOR) > 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LOS VENCIMIENTOS DEBEN SER FUTUROS Y CRECIENTES.';
     END IF;
-    -- S37: admite tanto el calendario original como el dia elegido. Se usa
-    -- el mayor dia observado como ancla y LAG para revisar periodos consecutivos.
-    IF (SELECT VENCIMIENTO FROM TMP_CREDITO_CUOTAS WHERE NUMERO = 1) > CURDATE() + INTERVAL 47 DAY
+    -- S37: reproducir la primera fecha de calcularVencimientos con la fecha
+    -- del servidor; NULL y cero representan la opcion no elegida.
+    IF P_FRECUENCIA = 'MENSUAL' THEN
+        IF COALESCE(P_DIA_PAGO, 0) = 0 THEN
+            SET v_esperado = DATE_ADD(CURDATE(), INTERVAL 1 MONTH);
+        ELSE
+            SET v_minimo = CURDATE() + INTERVAL 15 DAY;
+            SET v_esperado = DATE_SUB(v_minimo, INTERVAL (DAY(v_minimo) - 1) DAY)
+                             + INTERVAL (LEAST(P_DIA_PAGO, DAY(LAST_DAY(v_minimo))) - 1) DAY;
+            IF v_esperado < v_minimo THEN
+                SET v_minimo = LAST_DAY(v_minimo) + INTERVAL 1 DAY;
+                SET v_esperado = v_minimo + INTERVAL (LEAST(P_DIA_PAGO, DAY(LAST_DAY(v_minimo))) - 1) DAY;
+            END IF;
+        END IF;
+    ELSEIF COALESCE(P_DIA_PAGO, 0) <> 0 OR CURDATE() = LAST_DAY(CURDATE()) THEN
+        SET v_esperado = LAST_DAY(CURDATE()) + INTERVAL 15 DAY;
+    ELSEIF DAY(CURDATE()) < 15 THEN
+        SET v_esperado = CURDATE() + INTERVAL (15 - DAY(CURDATE())) DAY;
+    ELSE
+        SET v_esperado = LAST_DAY(CURDATE());
+    END IF;
+    -- Se conserva el ancla observada y LAG para revisar periodos consecutivos.
+    IF (SELECT VENCIMIENTO FROM TMP_CREDITO_CUOTAS WHERE NUMERO = 1) <> v_esperado
+       OR (SELECT VENCIMIENTO FROM TMP_CREDITO_CUOTAS WHERE NUMERO = 1) > CURDATE() + INTERVAL 47 DAY
        OR (P_FRECUENCIA = 'MENSUAL' AND
            (SELECT VENCIMIENTO FROM TMP_CREDITO_CUOTAS WHERE NUMERO = 1) < CURDATE() + INTERVAL 15 DAY)
        OR EXISTS (
@@ -1576,6 +1603,8 @@ BEGIN
            ) X
            WHERE (P_FRECUENCIA = 'MENSUAL' AND
                   (DAY(X.VENCIMIENTO) <> LEAST(X.ANCLA, DAY(LAST_DAY(X.VENCIMIENTO)))
+                   OR (COALESCE(P_DIA_PAGO, 0) <> 0 AND
+                       DAY(X.VENCIMIENTO) <> LEAST(P_DIA_PAGO, DAY(LAST_DAY(X.VENCIMIENTO))))
                    OR (X.ANTERIOR IS NOT NULL AND
                        YEAR(X.VENCIMIENTO) * 12 + MONTH(X.VENCIMIENTO)
                        - YEAR(X.ANTERIOR) * 12 - MONTH(X.ANTERIOR) <> 1)))

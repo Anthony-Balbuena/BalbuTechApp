@@ -55,7 +55,7 @@ CALL SP_AGREGAR_DETALLE_VENTA(@v$n, @prod, 1, @emp_v, 0.00)//
 CALL 24_SP_REGISTRAR_PAGO(@v$n, @met, 6000.00, @emp_v, 6000.00, UUID())//
 SET @err = NULL//
 BEGIN NOT ATOMIC DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 @err = MESSAGE_TEXT;
-  CALL 45_SP_CREAR_FINANCIAMIENTO(@v$n, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp_v); END//
+  CALL 45_SP_CREAR_FINANCIAMIENTO(@v$n, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp_v, 0); END//
 SET @f$n = (SELECT ID_FINANCIAMIENTO FROM FINANCIAMIENTOS WHERE ID_VENTA = @v$n)//
 SQL
 }
@@ -302,7 +302,7 @@ SQL
     chk "(SELECT ESTADO FROM PAGOS WHERE ID_PAGO = @pI6) = 'ANULADO'" "R3-001 la inicial anulada queda ANULADO antes de volver a registrarla"
     try "CALL 24_SP_REGISTRAR_PAGO(@v6, @met, 6000.00, @emp_v, 6000.00, @kI6b)"
     ok "R3-001 la inicial se vuelve a registrar despues de anular la primera"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v6, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v6, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp_v, 0)"
     ok "R3-001 con la inicial anulada no bloquea el alta del contrato"
     chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v6 AND ESTADO = 'ACTIVO') = 1" "R3-001 el contrato existe: la inicial cuenta solo los pagos ACTIVO"
 
@@ -421,7 +421,7 @@ SQL
     perfil 9
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @c9, 0.00, 'ZZCAB-V9', NOW())//\nSET @v9 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v9, @prod, 1, @emp_v, 0.00)//\n"
     printf "SET @kI9 = UUID()//\nCALL 24_SP_REGISTRAR_PAGO(@v9, @met, 6000.00, @emp_v, 6000.00, @kI9)//\nSET @pI9 = (SELECT ID_PAGO FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = @kI9)//\nCALL SP_ANULAR_PAGO(@pI9, @emp_v)//\n"
-    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v9, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp_v)"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v9, 6000.00, 6, 'MENSUAL', 12.000000, @cal, NULL, @emp_v, 0)"
     err "ERROR: EL PAGO INICIAL REGISTRADO NO COINCIDE CON LA INICIAL." "T4f-9c inicial solo anulada: el alta del contrato se rechaza"
     chk "(SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v9) = 0" "T4f-9c no queda contrato con una inicial anulada"
 

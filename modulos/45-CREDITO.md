@@ -275,7 +275,7 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
 | `45_SP_GUARDAR_PERFIL_CREDITO(cliente, ingreso, fecha_inicio_empleo)` | Guarda/actualiza el perfil; exige sesión `CREDITO_VENDER`, ingreso > 0 y fecha laboral no futura; el actor se toma de la sesión y queda auditado. |
 | `45_SP_OBTENER_PERFIL_CREDITO(cliente)` | Devuelve los datos sensibles solo con `CREDITO_VENDER`; sin perfil devuelve cero filas. `CREDITO_VER` se rechaza por la guarda de base. |
 | `45_SP_AUTORIZAR_CREDITO(usuario, credencial, cliente, lineas, inicial, plazo, frecuencia, tasa, motivo)` | Excepción gerencial (T6a2b). Sin motivo devuelve `MOTIVO` y con la propuesta incompleta `PROPUESTA`, sin intentar la clave. Clave del gerente: el derivado PBKDF2 de la app, igual que en el login, con su bloqueo de 5 fallos en 15 minutos. Bloquea la fila del usuario mientras cuenta y registra el intento, así los intentos en paralelo no se saltean el bloqueo. Exige `CREDITO_APROBAR`. Devuelve `RESULTADO` (`OK`, `CLAVE`, `BLOQUEADO`, `INACTIVO`, `SIN_PERMISO`, `MOTIVO`, `PROPUESTA`), `MINUTOS` y `TOKEN` ligado a la propuesta. |
-| `45_SP_CREAR_FINANCIAMIENTO(venta, inicial, plazo, frecuencia, tasa_cotizada, cuotas JSON, autorizacion, empleado)` | Corre dentro de la transacción del cierre (ver abajo). |
+| `45_SP_CREAR_FINANCIAMIENTO(venta, inicial, plazo, frecuencia, tasa_cotizada, cuotas JSON, autorizacion, empleado, dia_pago)` | Corre dentro de la transacción del cierre (ver abajo). |
 
 ### Lo que valida `45_SP_CREAR_FINANCIAMIENTO`
 
@@ -286,11 +286,7 @@ Este SP no confía en la pantalla:
   - cantidad según la frecuencia y numeración 1..n;
   - capital > 0 e interés ≥ 0;
   - vencimientos futuros y crecientes;
-  - S37: primera fecha a no más de 47 días; en mensual también a por lo menos
-    15 días, meses consecutivos y día igual al máximo observado, ajustado al
-    último día del mes. En quincenal solo días 15 y fin de mes, alternados;
-    admite tanto el calendario original como el día elegido. La forma inválida
-    devuelve `ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS.`;
+  - S37: `dia_pago` NULL o 0 omite la opción; 1–31 la elige, y fuera de rango devuelve `ERROR: EL DIA DE PAGO DEBE ESTAR ENTRE 1 Y 31.`. La primera fecha debe ser exactamente la calculada desde la fecha actual del servidor: mensual sin opción el mismo día del mes siguiente ajustado; con opción la primera fecha ajustada al día elegido al menos 15 días después; quincenal sin opción el próximo 15 o fin de mes estrictamente posterior, con opción el 15 del mes siguiente. Además se conserva el límite de 47 días, el mínimo mensual de 15 días, los meses consecutivos y el ancla mensual (con opción, el día elegido ajustado); quincenal alterna 15 y fin de mes. Un calendario inválido devuelve `ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS.`;
   - la suma del capital igual al capital financiado.
   - **el calendario tiene que ser el de la calculadora de C1:** el interés de
     cada cuota es `saldo × tasa / (100 % × periodos)`, redondeado half-up en
