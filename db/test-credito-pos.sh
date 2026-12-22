@@ -174,7 +174,7 @@ cerrar_app() { exec 3>&- 2>/dev/null || true; wait "$APP_PID" 2>/dev/null || tru
 # Deja la app esperando confirmacion, tras cotizar por el flujo independiente.
 fiado() {
     local out="$1" cli="$2" candidata="${3:-}"
-    cotizacion "$out" "$cli" existente || return 1
+    cotizacion "$out" "$cli" existente "${4:-1}" "${5:-}" || return 1
     if [ -n "$candidata" ]; then
         escribir "$candidata\n"
         esperar "$out" "Esta tasa no esta dentro del rango del cliente y no se puede aplicar" || return 1
@@ -190,7 +190,7 @@ fiado() {
 }
 
 cotizacion() {
-    local out="$1" cli="$2" perfil="$3"
+    local out="$1" cli="$2" perfil="$3" frecuencia="${4:-1}" opcion="${5:-}"
     abrir_app "$out"
     escribir '\n13\n20\n'
     esperar "$out" "ID cliente: " || return 1
@@ -205,7 +205,7 @@ cotizacion() {
     esperar "$out" "Producto: " || return 1
     escribir "$prod\n1\n\n\n\n"
     esperar "$out" "Inicial (RD\$): " || return 1
-    escribir '3000\n6\n1\n'
+    escribir "3000\n6\n$frecuencia\n$opcion\n"
     esperar "$out" "Tasa candidata" || return 1
 }
 
@@ -290,11 +290,11 @@ if esperar "$out9" "ID cliente: "; then
     escribir "$cli2\n"
     esperar "$out9" "Actualizar perfil" && escribir 'n\n'
     esperar "$out9" "Producto: " && escribir "$prod\n1\n\n\n\n"
-    esperar "$out9" "Inicial (RD\$): " && escribir '0\n6\n1\n'
+    esperar "$out9" "Inicial (RD\$): " && escribir '0\n6\n1\n\n'
     esperar "$out9" "No se puede financiar" || fallo "S25 inicial" "no informo el motivo"
     for _ in $(seq 1 50); do [ "$(grep -o 'Inicial (RD\$): ' "$out9" | wc -l)" -ge 2 ] && break; sleep 0.2; done
     igual "$(grep -o 'Inicial (RD\$): ' "$out9" | wc -l)" 2 "S25 vuelve a pedir la inicial"
-    escribir '3000\n6\n1\n'
+    escribir '3000\n6\n1\n\n'
     esperar "$out9" "Tasa candidata" && escribir '\n'
     esperar "$out9" "Cotizacion cancelada" || fallo "S25 inicial" "no siguio la misma cotizacion"
 else
@@ -344,7 +344,7 @@ if esperar "$out10" "ID cliente: "; then
     escribir "$cli2\n"
     esperar "$out10" "Actualizar perfil" && escribir 'n\n'
     esperar "$out10" "Producto: " && escribir "$prod\n1\n\n\n\n"
-    esperar "$out10" "Inicial (RD\$): " && escribir '3000\n6\n1\n'
+    esperar "$out10" "Inicial (RD\$): " && escribir '3000\n6\n1\n\n'
     esperar "$out10" "SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE" || fallo "S24 capacidad" "no mostro el motivo de capacidad"
     for _ in $(seq 1 50); do [ "$(grep -o 'Inicial (RD\$): ' "$out10" | wc -l)" -ge 2 ] && break; sleep 0.2; done
     igual "$(grep -o 'Inicial (RD\$): ' "$out10" | wc -l)" 2 "S24 sobre capacidad vuelve a pedir la inicial"
@@ -410,6 +410,65 @@ escribir "s\n$cli1\nn\n"
 esperar "$out6" "Queda EN_PROCESO para cobrar despues." || fallo "contado" "no conservo cierre sin pago"
 escribir '0\n0\n0\n'; cerrar_app
 igual "$(N "SELECT COUNT(*) FROM VENTAS V LEFT JOIN FINANCIAMIENTOS F ON F.ID_VENTA=V.ID_VENTA WHERE V.ID_CLIENTE=$cli1 AND F.ID_VENTA IS NULL AND V.ESTADO='EN_PROCESO';")" 1 "venta rapida conserva cierre sin pago"
+
+# S37: verificar las fechas de los contratos por la interfaz real.
+# date suma meses desde el dia 1 para evitar desbordes de fin de mes.
+fecha_clamp() {
+    local mes="$1" dia="$2" ultimo
+    ultimo="$(date -d "$mes +1 month -1 day" +%d)"
+    if (( 10#$dia > 10#$ultimo )); then dia="$ultimo"; fi
+    printf '%s-%02d\n' "${mes%-01}" "$((10#$dia))"
+}
+N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=1000000, FECHA_INICIO_EMPLEO=CURDATE() - INTERVAL 24 MONTH WHERE ID_CLIENTE=$cli2;" >/dev/null
+for caso in mensual quincenal normal; do
+    # Cada caso crea un contrato de RD$27,000: se dan por liquidados los anteriores
+    # para no chocar con el limite de RD$100,000 por cliente.
+    N "UPDATE FINANCIAMIENTOS SET ESTADO='LIQUIDADO' WHERE ID_CLIENTE=$cli2 AND ESTADO='ACTIVO';" >/dev/null
+    hoy="$(N 'SELECT CURDATE();')"
+    mes="${hoy%-*}-01"
+    siguiente="$(date -d "$mes +1 month" +%F)"
+    case "$caso" in
+        mensual)
+            frecuencia=1; opcion='s\n30'
+            limite="$(date -d "$hoy +15 days" +%F)"
+            primero="$(fecha_clamp "$mes" 30)"
+            if [[ "$primero" < "$limite" ]]; then mes="$siguiente"; primero="$(fecha_clamp "$mes" 30)"; fi
+            segundo="$(fecha_clamp "$(date -d "$mes +1 month" +%F)" 30)"
+            ;;
+        quincenal)
+            frecuencia=2; opcion='S'
+            primero="${siguiente%-01}-15"
+            segundo="$(date -d "$siguiente +1 month -1 day" +%F)"
+            ;;
+        normal)
+            frecuencia=1; opcion='n'
+            primero="$(fecha_clamp "$siguiente" "${hoy##*-}")"
+            ;;
+    esac
+    out="$TMP/s37-$caso.txt"
+    anterior="$(N "SELECT COALESCE(MAX(ID_VENTA),0) FROM VENTAS WHERE ID_CLIENTE=$cli2;")"
+    if fiado "$out" "$cli2" '' "$frecuencia" "$opcion"; then
+        if [ "$caso" != normal ]; then
+            grep -qF "Primera cuota: $primero" "$out" && ok "S37 $caso muestra primera cuota" || fallo "S37 $caso" "no mostro primera cuota $primero"
+        else
+            grep -qF 'Primera cuota:' "$out" && fallo "S37 normal" "mostro primera cuota elegida" || ok "S37 normal sin aviso de opcion"
+        fi
+        if [ "$caso" = quincenal ]; then
+            grep -qF 'Pagara los 15 y fin de mes desde el mes siguiente.' "$out" && ok 'S37 aviso quincenal' || fallo 'S37 aviso quincenal' 'no mostro aviso'
+            grep -qF 'Dia del mes en que paga' "$out" && fallo 'S37 quincenal' 'pidio dia' || ok 'S37 quincenal no pide dia'
+        fi
+        escribir 's\n'
+        esperar "$out" 'La venta queda EN_PROCESO hasta terminar de pagar.' || fallo "S37 $caso" 'no confirmo contrato'
+    else
+        fallo "S37 $caso" 'no llego a confirmar'
+    fi
+    escribir '0\n0\n0\n'; cerrar_app
+    venta="$(N "SELECT COALESCE(MAX(ID_VENTA),0) FROM VENTAS WHERE ID_CLIENTE=$cli2 AND ID_VENTA > $anterior;")"
+    igual "$(N "SELECT C.VENCIMIENTO FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO=C.ID_FINANCIAMIENTO WHERE F.ID_VENTA=$venta AND C.NUMERO=1;")" "$primero" "S37 $caso primer vencimiento guardado"
+    if [ "$caso" != normal ]; then
+        igual "$(N "SELECT C.VENCIMIENTO FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO=C.ID_FINANCIAMIENTO WHERE F.ID_VENTA=$venta AND C.NUMERO=2;")" "$segundo" "S37 $caso segundo vencimiento guardado"
+    fi
+done
 
 echo
 if [ "$fail" -eq 0 ]; then

@@ -33,6 +33,7 @@ struct PlanFiado {
     Centavos precio = 0;
     Centavos inicial = 0;
     int plazoMeses = 0;
+    int diaPago = 0;            // 0 = calendario normal
     std::string frecuencia;     // "MENSUAL" | "QUINCENAL"
     std::string tasa;           // tal como la cotizo la base ("12.375000")
     std::string cuotasJson;     // calendario de calculadora_credito

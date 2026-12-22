@@ -364,6 +364,7 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
         const string json = lineasJson(lineas);
         Centavos inicial = 0;
         int plazo = 0;
+        int diaPago = 0;
         string frecuencia;
         Frecuencia frec = Frecuencia::Mensual;
         Cotizacion elegida;
@@ -377,6 +378,16 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
             if (f != "1" && f != "2") { cout << "Frecuencia invalida." << endl; continue; }
             frecuencia = f == "1" ? "MENSUAL" : "QUINCENAL";
             frec = f == "1" ? Frecuencia::Mensual : Frecuencia::Quincenal;
+            diaPago = 0;
+            string elegirDia = leerDatoSeguro("Elegir dia de pago? (s/n, Enter = no): ");
+            if (elegirDia == "s" || elegirDia == "S") {
+                if (frec == Frecuencia::Mensual)
+                    diaPago = (int)leerNumeroConIntentos("Dia del mes en que paga (1-31): ", 1, 31);
+                else {
+                    diaPago = 1;
+                    cout << "Pagara los 15 y fin de mes desde el mes siguiente." << endl;
+                }
+            }
             if (!cotizar(json, idCliente, inicial, plazo, frecuencia, elegida)) return false;
             if (elegida.estado == "NO_FINANCIABLE" && elegida.motivo == MOTIVO_SIN_CEDULA) {
                 cout << elegida.motivo << endl;
@@ -400,7 +411,7 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
             Centavos capital = 0;
             TasaMicro tasa = 0;
             if (!parsearDecimal(q.capital, 2, capital) || !parsearDecimal(q.tasa, 6, tasa)) return false;
-            ResultadoCuotas c = calcularCuotas({capital, mes, frec, tasa, fechaDeHoy()});
+            ResultadoCuotas c = calcularCuotas({capital, mes, frec, tasa, fechaDeHoy(), diaPago});
             if (!c.ok || c.cuotas.empty()) continue;
             Centavos interes = 0;
             for (const Cuota &cuota : c.cuotas) {
@@ -480,15 +491,18 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
         if (!parsearDecimal(elegida.precio, 2, plan.precio)) return false;
         plan.inicial = inicial;
         plan.plazoMeses = plazo;
+        plan.diaPago = diaPago;
         plan.frecuencia = frecuencia;
         plan.tasa = seleccionada;
         cout << "Tasa seleccionada: " << plan.tasa << " %" << endl;
         Centavos capital = 0;
         TasaMicro tasa = 0;
         if (!parsearDecimal(elegida.capital, 2, capital) || !parsearDecimal(plan.tasa, 6, tasa)) return false;
-        ResultadoCuotas cuotas = calcularCuotas({capital, plazo, frec, tasa, fechaDeHoy()});
+        ResultadoCuotas cuotas = calcularCuotas({capital, plazo, frec, tasa, fechaDeHoy(), diaPago});
         if (!cuotas.ok) { cout << ROJO << cuotas.error << RESET << endl; return false; }
         mostrarCuotas(cuotas.cuotas);
+        if (diaPago != 0 && !cuotas.cuotas.empty())
+            cout << "Primera cuota: " << formatearFecha(cuotas.cuotas.front().vencimiento) << endl;
         plan.cuotasJson = cuotasJson(cuotas.cuotas);
 
         if (plan.inicial > 0 && !elegirMetodoPago(plan.idMetodoPago, "ID metodo para la inicial: ")) return false;
