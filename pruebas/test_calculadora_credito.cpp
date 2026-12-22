@@ -269,8 +269,70 @@ static void pruebasC3()
     igual(cuotasJson({}), std::string("[]"), "cuotasJson vacio");
 }
 
+static void pruebasDiaPago()
+{
+    auto fechas = [](Fecha venta, Frecuencia f, int dia,
+                     const std::vector<std::string> &esperadas, const std::string &nombre) {
+        const auto obtenidas = calcularVencimientos(venta, static_cast<int>(esperadas.size()), f, dia);
+        igual(obtenidas.size(), esperadas.size(), nombre + " cantidad");
+        for (size_t i = 0; i < obtenidas.size() && i < esperadas.size(); ++i)
+            igualFecha(obtenidas[i], esperadas[i], nombre + " cuota " + std::to_string(i + 1));
+    };
+    fechas({2026, 12, 21}, Frecuencia::Mensual, 30, {"2027-01-30"}, "S37 compra 21/12");
+    fechas({2026, 12, 5}, Frecuencia::Mensual, 30, {"2026-12-30"}, "S37 compra 05/12");
+    fechas({2026, 12, 15}, Frecuencia::Mensual, 30, {"2026-12-30"}, "S37 exactamente 15 dias");
+    fechas({2026, 12, 16}, Frecuencia::Mensual, 30,
+           {"2027-01-30", "2027-02-28", "2027-03-30"}, "S37 14 dias y febrero comun");
+    fechas({2027, 12, 16}, Frecuencia::Mensual, 30,
+           {"2028-01-30", "2028-02-29", "2028-03-30"}, "S37 febrero bisiesto");
+    fechas({2026, 3, 1}, Frecuencia::Mensual, 31,
+           {"2026-03-31", "2026-04-30", "2026-05-31"}, "S37 dia 31 abril");
+    fechas({2027, 12, 31}, Frecuencia::Mensual, 31,
+           {"2028-01-31", "2028-02-29", "2028-03-31"}, "S37 dia 31 bisiesto");
+    fechas({2026, 12, 31}, Frecuencia::Mensual, 31,
+           {"2027-01-31", "2027-02-28", "2027-03-31"}, "S37 dia 31 comun");
+    for (int diaVenta : {1, 8, 14, 15, 31})
+        fechas({2026, 12, diaVenta}, Frecuencia::Quincenal, 30,
+               {"2027-01-15", "2027-01-31", "2027-02-15", "2027-02-28"},
+               "S37 quincenal venta dia " + std::to_string(diaVenta));
+    fechas({2027, 12, 8}, Frecuencia::Quincenal, 1,
+           {"2028-01-15", "2028-01-31", "2028-02-15", "2028-02-29"}, "S37 quincenal bisiesto");
+    for (Frecuencia f : {Frecuencia::Mensual, Frecuencia::Quincenal}) {
+        const auto anterior = calcularVencimientos({2026, 12, 1}, 4, f);
+        const auto cero = calcularVencimientos({2026, 12, 1}, 4, f, 0);
+        igual(cero == anterior, true, "S37 cero conserva calendario anterior");
+        CondicionesCredito c{4000000, 6, f, 12 * TASA_UNIDAD, {2026, 12, 1}};
+        const auto sin = calcularCuotas(c);
+        c.diaPago = 30;
+        const auto con = calcularCuotas(c);
+        igual(sin.ok && con.ok && sin.cuotas.size() == con.cuotas.size(), true, "S37 planes validos");
+        bool montosIguales = sin.cuotas.size() == con.cuotas.size();
+        for (size_t i = 0; i < sin.cuotas.size() && i < con.cuotas.size(); ++i)
+            montosIguales = montosIguales && sin.cuotas[i].capital == con.cuotas[i].capital &&
+                            sin.cuotas[i].interes == con.cuotas[i].interes &&
+                            sin.cuotas[i].total() == con.cuotas[i].total();
+        igual(montosIguales, true, "S37 capital e interes no cambian");
+        const auto calendario = calcularVencimientos(c.fechaVenta, static_cast<int>(con.cuotas.size()), f, 30);
+        bool usaCalendario = calendario.size() == con.cuotas.size() && con.ok;
+        for (size_t i = 0; i < calendario.size() && i < con.cuotas.size(); ++i)
+            usaCalendario = usaCalendario && calendario[i] == con.cuotas[i].vencimiento;
+        igual(usaCalendario, true, "S37 plan usa dia elegido");
+        igual(con.ok && !con.cuotas.empty() &&
+                  formatearFecha(con.cuotas[0].vencimiento) ==
+                      (f == Frecuencia::Mensual ? "2026-12-30" : "2027-01-15"),
+              true, "S37 plan transmite opcion a calendario");
+        for (int invalido : {-1, 32}) {
+            c.diaPago = invalido;
+            const auto r = calcularCuotas(c);
+            igual(!r.ok && r.error == "El dia de pago debe estar entre 1 y 31." && r.cuotas.empty(),
+                  true, "S37 rechaza dia " + std::to_string(invalido));
+        }
+    }
+}
+
 int main()
 {
+    pruebasDiaPago();
     pruebasC3();
     pruebasDinero();
     pruebasFechas();

@@ -18,7 +18,12 @@ mensuales, con interés opcional.
 - El módulo base es idempotente y contiene los objetos de la versión actual.
 - **Cálculo:** las cuotas y la búsqueda de tasa están en
   `calculadora_credito.{h,cpp}` (C1). Esta base guarda lo que esa calculadora
-  produce.
+  produce. La calculadora admite opcionalmente un día de pago (S37): sin
+  elegirlo conserva el calendario anterior; mensual elige la primera fecha del
+  día indicado al menos 15 días después de la venta y ajusta meses cortos al
+  último día. Quincenal empieza el 15 del mes siguiente y alterna con fin de
+  mes. El interés sigue por período normal. Esta opción es solo de la
+  calculadora por ahora; la app y la validación del alta aún no la integran.
 
 ## Principios
 

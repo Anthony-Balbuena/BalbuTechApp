@@ -101,12 +101,32 @@ std::string cuotasJson(const std::vector<Cuota> &cuotas)
 }
 
 std::vector<Fecha> calcularVencimientos(const Fecha &venta, int cantidad,
-                                        Frecuencia f)
+                                        Frecuencia f, int diaPago)
 {
     std::vector<Fecha> res;
-    if (cantidad <= 0 || !fechaValida(venta))
+    if (cantidad <= 0 || !fechaValida(venta) || diaPago < 0 || diaPago > 31)
         return res;
     res.reserve(cantidad);
+
+    if (diaPago != 0 && f == Frecuencia::Mensual) {
+        // La primera fecha elegida debe ser al menos venta + 15 dias.
+        Fecha minimo = venta;
+        minimo.dia += 15;
+        if (minimo.dia > diasDelMes(minimo.anio, minimo.mes)) {
+            minimo.dia -= diasDelMes(minimo.anio, minimo.mes);
+            if (++minimo.mes > 12) { minimo.mes = 1; ++minimo.anio; }
+        }
+        int anio = minimo.anio;
+        int mes = minimo.mes;
+        int dia = diaPago < diasDelMes(anio, mes) ? diaPago : diasDelMes(anio, mes);
+        if (dia < minimo.dia && ++mes > 12) { mes = 1; ++anio; }
+        while (static_cast<int>(res.size()) < cantidad) {
+            const int ultimo = diasDelMes(anio, mes);
+            res.push_back({anio, mes, diaPago < ultimo ? diaPago : ultimo});
+            if (++mes > 12) { mes = 1; ++anio; }
+        }
+        return res;
+    }
 
     if (f == Frecuencia::Mensual) {
         // Se ancla al dia de la venta: 31/01 -> 28/02 -> 31/03, no 28/03.
@@ -124,7 +144,10 @@ std::vector<Fecha> calcularVencimientos(const Fecha &venta, int cantidad,
     int anio = venta.anio;
     int mes = venta.mes;
     bool tocaQuince = venta.dia < 15;
-    if (!tocaQuince && venta.dia == diasDelMes(anio, mes)) {
+    if (diaPago != 0) {
+        tocaQuince = true;
+        if (++mes > 12) { mes = 1; ++anio; }
+    } else if (!tocaQuince && venta.dia == diasDelMes(anio, mes)) {
         // Vendido el ultimo dia: el proximo es el 15 del mes siguiente.
         tocaQuince = true;
         if (++mes > 12) { mes = 1; ++anio; }
@@ -153,13 +176,15 @@ ResultadoCuotas calcularCuotas(const CondicionesCredito &c)
         return error("La tasa anual debe estar entre 0% y 1000%.");
     if (!fechaValida(c.fechaVenta))
         return error("La fecha de venta no es valida.");
+    if (c.diaPago < 0 || c.diaPago > 31)
+        return error("El dia de pago debe estar entre 1 y 31.");
     if (c.frecuencia != Frecuencia::Mensual && c.frecuencia != Frecuencia::Quincenal)
         return error("La frecuencia debe ser mensual o quincenal.");
 
     const int n = cantidadCuotas(c.plazoMeses, c.frecuencia);
     const int periodos = periodosPorAnio(c.frecuencia);
     const std::vector<Fecha> venc =
-        calcularVencimientos(c.fechaVenta, n, c.frecuencia);
+        calcularVencimientos(c.fechaVenta, n, c.frecuencia, c.diaPago);
     if (static_cast<int>(venc.size()) != n || venc.back().anio > 9999)
         return error("El plazo termina despues del anio 9999.");
 

@@ -21,8 +21,9 @@
 //     tasa es nominal anual; r = tasa/12 (mensual) o tasa/24 (quincenal). El
 //     interes de cada periodo es saldo * r redondeado half-up al centavo; la
 //     ultima cuota liquida el saldo exacto.
-//   - Quincenal = dias 15 y fin de mes. Mensual = el mismo dia de la venta y,
-//     si ese mes no lo tiene, su ultimo dia.
+//   - Sin dia elegido: quincenal = 15 y fin de mes; mensual = dia de venta,
+//     limitado al ultimo dia del mes. Con opcion: mensual usa el dia elegido
+//     desde venta + 15 dias; quincenal comienza el 15 del mes siguiente.
 //   - El plazo se mide en meses: 6 meses = 6 mensuales = 12 quincenales.
 //   - La tasa sale de una matriz por plazo e inicial; la frecuencia no la
 //     cambia. En los rangos, el inferior esta incluido y el superior no.
@@ -55,6 +56,7 @@ struct CondicionesCredito {
     Frecuencia frecuencia;
     TasaMicro tasaAnual;    // >= 0
     Fecha fechaVenta;
+    int diaPago = 0; // 0 = calendario anterior; 1..31 = opcion elegida
 };
 
 struct Cuota {
@@ -74,12 +76,13 @@ struct ResultadoCuotas {
 // Cuotas por frecuencia: plazoMeses (mensual) o 2 * plazoMeses (quincenal).
 int cantidadCuotas(int plazoMeses, Frecuencia f);
 
-// Calendario de vencimientos. El primero es el primer vencimiento posterior a
-// la fecha de venta (nunca el mismo dia).
+// Calendario: diaPago 0 conserva el calendario anterior; 1..31 activa la
+// opcion elegida (en quincenal importa solo que este activa). Fuera de rango
+// devuelve un vector vacio.
 std::vector<Fecha> calcularVencimientos(const Fecha &venta, int cantidad,
-                                        Frecuencia f);
+                                        Frecuencia f, int diaPago = 0);
 
-// Plan completo. Rechaza (ok = false) capital <= 0, plazo < 1, tasa < 0,
+// Plan completo. Rechaza (ok = false) diaPago fuera de 0..31, capital <= 0, plazo < 1, tasa < 0,
 // desbordes y cualquier plan con una cuota <= 0 (capital demasiado chico
 // para tantas cuotas). Sum(capital de las cuotas) == capital siempre.
 ResultadoCuotas calcularCuotas(const CondicionesCredito &c);
