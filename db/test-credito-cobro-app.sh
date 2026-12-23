@@ -16,7 +16,7 @@
 #      "Reversar abono" (no tiene CREDITO_REVERSAR).
 #
 # Datos: fixtures marcados ZZ COBRO, creados por SQL (SP de venta, inicial,
-# contrato) y borrados al salir. Solo BALBU_TECH_TEST*. Uso (lab):
+# contrato) y borrados al salir. Solo BALBU_TECH_TEST o BALBU_TECH_TEST_LAB. Uso (lab):
 #   DB_HOST=127.0.0.1 DB_PORT=3310 DB_NAME=BALBU_TECH_TEST_LAB \
 #   DB_ADMIN_USER=... DB_ADMIN_PASSWORD=... BALBU_USER=admin BALBU_PASS=... \
 #   LAB_VENDOR_USER=lab_vendedor LAB_VENDOR_PASSWORD=... bash db/test-credito-cobro-app.sh
@@ -38,8 +38,8 @@ VENDEDOR_USER="${LAB_VENDOR_USER:?Falta LAB_VENDOR_USER}"
 VENDEDOR_PASS="${LAB_VENDOR_PASSWORD:?Falta LAB_VENDOR_PASSWORD}"
 
 case "$DB_NAME" in
-    BALBU_TECH_TEST*) ;;
-    *) echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST*." >&2; exit 2 ;;
+    BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;;
+    *) echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST o BALBU_TECH_TEST_LAB." >&2; exit 2 ;;
 esac
 
 # La app lee DB_* de su entorno (database.cpp).

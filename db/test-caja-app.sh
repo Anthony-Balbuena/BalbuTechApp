@@ -11,7 +11,7 @@ DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD}"
 BALBU_USER="${BALBU_USER:?Falta BALBU_USER}"
 BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS}"
 export DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD BALBU_USER BALBU_PASS BALBU_ALLOW_DEV_LOGIN=1
-case "$DB_NAME" in BALBU_TECH_TEST*) ;; *) echo "NO correr: base no es de prueba ($DB_NAME)." >&2; exit 2;; esac
+case "$DB_NAME" in BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;; *) echo "NO correr: base no es de prueba ($DB_NAME)." >&2; exit 2;; esac
 cd "$(dirname "$0")/.." || exit 1
 [ -x "$APP" ] || { echo "FALTA el binario $APP" >&2; exit 1; }
 APP_ABS="$(pwd)/${APP#./}"

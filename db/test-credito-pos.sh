@@ -39,7 +39,7 @@ BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS}"
 export BALBU_USER BALBU_PASS
 
 case "$DB_NAME" in
-    BALBU_TECH_TEST*) ;;
+    BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;;
     *) echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST." >&2; exit 2 ;;
 esac
 
@@ -53,7 +53,7 @@ APP_ABS="$(pwd)/${APP#./}"
 M() { MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --default-character-set=utf8mb4 --database="$DB_NAME" "$@" 2>&1; }
 N() { M -N -B -e "$1"; }
 
-# Solo sobrevive estado de pruebas en BALBU_TECH_TEST*: los intentos fallidos
+# Solo sobrevive estado de pruebas en BALBU_TECH_TEST o BALBU_TECH_TEST_LAB: los intentos fallidos
 # previos bloquean el usuario por unos minutos. Se limpia únicamente el fixture.
 M -e "DELETE FROM LOG_ACCESOS WHERE USUARIO = '$BALBU_USER';" >/dev/null
 bash db/seed-admin.sh "$BALBU_USER" "$BALBU_PASS" ADMIN >/dev/null

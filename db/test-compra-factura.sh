@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SOURCE="${DB_NAME:-BALBU_TECH_TEST}"
-case "$SOURCE" in BALBU_TECH_TEST*) ;; *) echo 'Use a TEST database.' >&2; exit 2;; esac
+case "$SOURCE" in BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;; *) echo 'Use a TEST database.' >&2; exit 2;; esac
 [[ "$SOURCE" =~ ^[A-Za-z0-9_]+$ ]] || exit 2
 : "${DB_ROOT_PASSWORD:?Missing DB_ROOT_PASSWORD}"
 : "${BALBU_PASS:?Missing BALBU_PASS}"

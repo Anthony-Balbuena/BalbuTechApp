@@ -11,7 +11,7 @@ DB_ADMIN_PASSWORD="${DB_ADMIN_PASSWORD:?Missing DB_ADMIN_PASSWORD}"
 DB_APP_USER="${DB_USER:-balbu_app}"
 DB_APP_PASSWORD="${DB_PASSWORD:?Missing DB_PASSWORD}"
 
-case "$DB_NAME" in BALBU_TECH_TEST*) ;; *) echo 'Use a TEST database.' >&2; exit 2 ;; esac
+case "$DB_NAME" in BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;; *) echo 'Use a TEST database.' >&2; exit 2 ;; esac
 [[ "$DB_NAME" =~ ^[A-Za-z0-9_]+$ ]] || exit 2
 
 QA() { MYSQL_PWD="$DB_ADMIN_PASSWORD" mariadb --no-defaults -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" --database="$DB_NAME" -N -B "$@"; }

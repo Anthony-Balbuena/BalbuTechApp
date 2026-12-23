@@ -10,7 +10,7 @@ _turno_prueba_db() {
 }
 turno_prueba_asegurar() {
     local n emp result usuario_hex
-    case "${DB_NAME:-BALBU_TECH_TEST}" in BALBU_TECH_TEST*) ;; *) echo 'NO correr: base no es de prueba.' >&2; return 2;; esac
+    case "${DB_NAME:-BALBU_TECH_TEST}" in BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;; *) echo 'NO correr: base no es de prueba.' >&2; return 2;; esac
     [ -z "$TURNO_PRUEBA_ID" ] || return 0
     n="$(_turno_prueba_db -e "SELECT COUNT(*) FROM TURNO_CAJA WHERE ESTADO='ABIERTO';")" || return 1
     [[ "$n" =~ ^[0-9]+$ ]] || return 1

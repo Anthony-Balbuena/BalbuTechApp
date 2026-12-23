@@ -30,7 +30,7 @@ BALBU_USER="${BALBU_USER:-admin}"
 BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS}"
 
 case "$DB_NAME" in
-    BALBU_TECH_TEST*) : ;;
+    BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) : ;;
     *)
         echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST." >&2
         exit 2

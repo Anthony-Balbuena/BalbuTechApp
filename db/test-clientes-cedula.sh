@@ -25,7 +25,7 @@ DB_USER="${DB_ADMIN_USER:-balbu_admin}"
 DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD}"
 
 case "$DB_NAME" in
-    BALBU_TECH_TEST*) ;;
+    BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;;
     *) echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST." >&2; exit 2 ;;
 esac
 
