@@ -1068,56 +1068,45 @@ static void cierreCajaUI() {
             return;
         }
         std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
-            "CALL SP_CIERRE_CAJA(?)"));
+            "CALL SP_RESUMEN_VENTAS_DIA(?)"));
         pstmt->setString(1, fecha);
-        // Result set 1: resumen del dia (se cierra antes de pedir el siguiente).
         {
             std::unique_ptr<sql::ResultSet> r1(pstmt->executeQuery());
             if (r1->next()) {
-                printf("\nFecha: %s | Ventas: %d | Realizado: $%.2f | Cobrado: $%.2f\n",
-                       r1->getString("FECHA").c_str(),
-                       r1->getInt("VENTAS_DEL_DIA"),
-                       (double)r1->getDouble("MONTO_REALIZADO"),
-                       (double)r1->getDouble("COBRADO"));
+                printf("\nFecha: %s\n\nDINERO QUE ENTRO HOY: RD$%.2f\n"
+                       "  Ventas al contado ............ RD$%.2f\n"
+                       "  Iniciales de ventas fiadas ... RD$%.2f\n"
+                       "  Cuotas cobradas .............. RD$%.2f\n",
+                       fecha.c_str(), (double)r1->getDouble("DINERO_TOTAL"),
+                       (double)r1->getDouble("CONTADO"),
+                       (double)r1->getDouble("INICIALES_FIADAS"),
+                       (double)r1->getDouble("CUOTAS"));
             }
         }
-        // Result sets 2 y 3: por estado y por metodo.
-        // (08/11/2026) tablaCelda: el nombre del metodo es texto libre y puede
-        // traer acentos.
-        const size_t W_TXT = 12, W_NUM = 8, W_MON = 10;
-        const size_t ANCHO = W_TXT + W_NUM + W_MON + 2 * 3;
+        cout << "\nPOR METODO DE PAGO\n";
         if (pstmt->getMoreResults()) {
             std::unique_ptr<sql::ResultSet> r2(pstmt->getResultSet());
-            cout << "\n"
-                 << tablaCelda("ESTADO", W_TXT) << " | "
-                 << tablaCelda("CANT", W_NUM) << " | "
-                 << tablaCelda("MONTO", W_MON) << "\n"
-                 << tablaLinea(ANCHO) << "\n";
+            bool hayCobros = false;
             while (r2 && r2->next()) {
-                char monto[24];
-                snprintf(monto, sizeof(monto), "%.2f", (double)r2->getDouble("MONTO"));
-                string estado = r2->getString("ESTADO");
-                cout << tablaColorEstado(estado) << tablaCelda(estado, W_TXT) << RESET << " | "
-                     << tablaCelda(to_string(r2->getInt("CANTIDAD")), W_NUM) << " | "
-                     << tablaCelda(monto, W_MON) << "\n"
-                     << tablaLinea(ANCHO) << "\n";
+                hayCobros = true;
+                printf("  %s (%d operaciones): RD$%.2f\n",
+                       r2->getString("METODO").c_str(), r2->getInt("OPERACIONES"),
+                       (double)r2->getDouble("COBRADO"));
             }
-            r2.reset();
+            if (!hayCobros) cout << "  Sin cobros.\n";
         }
+        cout << "\nVENTAS DEL DIA\n";
         if (pstmt->getMoreResults()) {
             std::unique_ptr<sql::ResultSet> r3(pstmt->getResultSet());
-            cout << "\n"
-                 << tablaCelda("METODO", W_TXT) << " | "
-                 << tablaCelda("OPS", W_NUM) << " | "
-                 << tablaCelda("COBRADO", W_MON) << "\n"
-                 << tablaLinea(ANCHO) << "\n";
             while (r3 && r3->next()) {
-                char cobrado[24];
-                snprintf(cobrado, sizeof(cobrado), "%.2f", (double)r3->getDouble("COBRADO"));
-                cout << tablaCelda(r3->getString("METODO"), W_TXT) << " | "
-                     << tablaCelda(to_string(r3->getInt("OPERACIONES")), W_NUM) << " | "
-                     << tablaCelda(cobrado, W_MON) << "\n"
-                     << tablaLinea(ANCHO) << "\n";
+                const string tipo = r3->getString("TIPO");
+                if (tipo == "CONTADO")
+                    printf("  Al contado: %d por RD$%.2f\n", r3->getInt("CANTIDAD"),
+                           (double)r3->getDouble("MONTO"));
+                else if (tipo == "FIADA")
+                    printf("  Fiadas: %d por RD$%.2f (falta cobrar RD$%.2f)\n",
+                           r3->getInt("CANTIDAD"), (double)r3->getDouble("MONTO"),
+                           (double)r3->getDouble("POR_COBRAR"));
             }
         }
         drenarResultados(pstmt.get());

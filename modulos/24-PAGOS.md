@@ -236,7 +236,7 @@ viejo. Rango invertido → `ERROR: LA FECHA INICIAL NO PUEDE SER MAYOR A LA FINA
 
 ### `SP_CIERRE_CAJA(P_FECHA)`
 
-**Usada por la app.** Cierre de **un día**, con **3 result sets**:
+Cierre anterior de **un día**, con **3 result sets** (la pantalla ahora usa `SP_RESUMEN_VENTAS_DIA`):
 1. **Resumen:** `VENTAS_DEL_DIA`, `MONTO_REALIZADO` (solo `REALIZADA`, a bruto)
    y `COBRADO` (suma de `PAGOS` del día, sin importar la venta).
 2. **Por estado:** `ESTADO`, `CANTIDAD`, `MONTO` (a bruto).
@@ -253,11 +253,13 @@ viejo. Rango invertido → `ERROR: LA FECHA INICIAL NO PUEDE SER MAYOR A LA FINA
 
 ### `SP_RESUMEN_VENTAS_DIA(P_FECHA)`
 
-(25/12/2026, S41) Tres resultados: dinero activo por origen (contado,
-iniciales de fiadas y cuotas), cobros por método y ventas no canceladas por
-tipo. El saldo por cobrar es el saldo vigente de `VW_CUOTA_SALDO`, no un
-saldo histórico a la fecha consultada. Una fecha nula devuelve el mismo error
-que `SP_CIERRE_CAJA`. No filtra por turno ni caja física.
+**Usada por la app** en Ventas → Resumen de ventas del dia (S41). Pide la fecha
+y muestra el dinero que entró, desglosado en contado, iniciales de fiadas y
+cuotas; luego los cobros por método y las ventas no canceladas separadas en
+contado y fiadas, con el saldo por cobrar de estas últimas. Sin cobros muestra
+`Sin cobros.`. El saldo es el vigente de `VW_CUOTA_SALDO`, no un saldo histórico
+a la fecha consultada. Una fecha nula devuelve el mismo error que
+`SP_CIERRE_CAJA`. No filtra por turno ni caja física.
 
 ### `SP_REPORTE_PERIODO(P_DESDE, P_HASTA)`
 
