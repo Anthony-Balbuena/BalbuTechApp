@@ -22,6 +22,7 @@
 #include "credito_cobro.h"
 #include "credito_cartera.h"
 #include "ventas.h"
+#include "formulario.h"
 
 using namespace std;
 
@@ -1393,82 +1394,148 @@ static void devolucionVentaUI() {
             return;
         }
 
-        int idDet = (int)leerNumeroConIntentos("ID detalle: ", 1, 999999999);
-        int idEmp = (int)leerNumeroConIntentos("ID empleado: ", 1, 999999999);
-        int cantDev = (int)leerNumeroConIntentos("Cantidad: ", 1, 999999999);
-        string motivo = leerDatoSeguro("Motivo: ");
-        if (motivo.empty()) {
-            cout << ROJO << "El motivo es obligatorio." << RESET << endl;
-            return;
-        }
-        double dNingunoG = -1;
-        int gId = (int)leerNumeroConIntentos("ID garantia (Enter = sin garantia): ", 1, 999999999, &dNingunoG);
-        string condStr = leerDatoSeguro("Condicion [BUENO/DANADO/USADO] (Enter = BUENO): ");
-        string cond = "BUENO";
-        if (!condStr.empty()) {
-            if (condStr != "BUENO" && condStr != "DANADO" && condStr != "USADO") {
-                cout << ROJO << "Condicion invalida." << RESET << endl;
+        int idDet = 0, idEmp = 0, cantDev = 0, gId = -1;
+        string motivo, cond;
+        auto numero = [](const string& prompt, int& destino, bool opcional) {
+            for (;;) {
+                string entrada = leerDatoSeguro(prompt);
+                if (!cin) throw CancelarOperacionException();
+                if (opcional && entrada.empty()) { destino = -1; return string("sin garantia"); }
+                try {
+                    size_t fin = 0;
+                    long valor = stol(entrada, &fin);
+                    if (fin == entrada.size() && valor >= 1 && valor <= numeric_limits<int>::max()) {
+                        destino = static_cast<int>(valor);
+                        return to_string(destino);
+                    }
+                } catch (const exception&) {}
+                cout << "Valor invalido: escriba un entero mayor a 0." << endl;
+            }
+        };
+        Formulario formulario = {
+            {"ID detalle", "", [&]() { return numero("ID detalle: ", idDet, false); }},
+            {"ID empleado", "", [&]() { return numero("ID empleado: ", idEmp, false); }},
+            {"Cantidad", "", [&]() { return numero("Cantidad: ", cantDev, false); }},
+            {"Motivo", "", [&]() {
+                for (;;) {
+                    motivo = leerDatoSeguro("Motivo: ");
+                    if (!cin) throw CancelarOperacionException();
+                    if (!motivo.empty()) return motivo;
+                    cout << ROJO << "El motivo es obligatorio." << RESET << endl;
+                }
+            }},
+            {"ID garantia", "", [&]() { return numero("ID garantia (Enter = sin garantia): ", gId, true); }},
+            {"Condicion", "", [&]() {
+                for (;;) {
+                    cond = leerDatoSeguro("Condicion [BUENO/DANADO/USADO] (Enter = BUENO): ");
+                    if (!cin) throw CancelarOperacionException();
+                    if (cond.empty()) cond = "BUENO";
+                    if (cond == "BUENO" || cond == "DANADO" || cond == "USADO") return cond;
+                    cout << ROJO << "Condicion invalida." << RESET << endl;
+                }
+            }}
+        };
+        pedirTodos(formulario);
+        // Solo SIGNAL anteriores al INSERT: modulos/26-DEVOLUCIONES.sql:90-148.
+        const vector<string> registroSeguro = {
+            "ERROR: LA CANTIDAD DEBE SER MAYOR A 0.",
+            "ERROR: EL EMPLEADO NO EXISTE.",
+            "ERROR: EL DETALLE DE VENTA NO EXISTE.",
+            "ERROR: SOLO SE PUEDEN DEVOLVER VENTAS REALIZADAS. SI ESTA EN PROCESO, CANCELE LA VENTA.",
+            "ERROR: LA GARANTÍA ESPECIFICADA NO EXISTE.",
+            "ERROR: LA GARANTÍA NO CORRESPONDE A ESTE DETALLE DE VENTA.",
+            "ERROR: LA CANTIDAD SUPERA EL LÍMITE PERMITIDO (YA SE HAN DEVUELTO O ESTÁN PENDIENTES ALGUNAS UNIDADES)."
+        };
+        // SIGNAL anteriores al UPDATE: modulos/26-DEVOLUCIONES.sql:236-242
+        // y modulos/25-GARANTIAS.sql:95-101, respectivamente.
+        const vector<string> aprobarSeguro = {"ERROR: LA DEVOLUCIÓN NO EXISTE.", "ERROR: ESTA DEVOLUCIÓN YA FUE PROCESADA."};
+        const vector<string> rechazarSeguro = {"ERROR: LA DEVOLUCIÓN NO EXISTE.", "ERROR: SOLO SE PUEDEN RECHAZAR DEVOLUCIONES EN ESTADO PENDIENTE."};
+        auto conocido = [](const string& error, const vector<string>& lista) {
+            for (const auto& mensaje : lista) if (error == mensaje) return true;
+            return false;
+        };
+        long long idDev = 0;
+        for (;;) {
+            string mensaje, error;
+            bool rechazoAlEjecutar = false;
+            try {
+                std::unique_ptr<sql::PreparedStatement> pr(globalCon->prepareStatement(
+                    "CALL SP_REGISTRAR_DEVOLUCION(?, ?, ?, ?, ?, ?)"));
+                pr->setInt(1, idDet);
+                if (gId < 0) pr->setNull(2, sql::DataType::INTEGER); else pr->setInt(2, gId);
+                pr->setInt(3, idEmp); pr->setInt(4, cantDev);
+                pr->setString(5, motivo); pr->setString(6, cond);
+                {
+                    std::unique_ptr<sql::ResultSet> rr;
+                    try { rr.reset(pr->executeQuery()); }
+                    catch (const sql::SQLException& e) {
+                        error = e.what();
+                        rechazoAlEjecutar = true;
+                    }
+                    if (rr && rr->next()) {
+                        mensaje = rr->getString("MENSAJE");
+                        if (!rr->isNull("ID_DEVOLUCION")) idDev = rr->getInt64("ID_DEVOLUCION");
+                    }
+                }
+                drenarResultados(pr.get());
+            } catch (const sql::SQLException& e) { error = e.what(); }
+            if (rechazoAlEjecutar && conocido(error, registroSeguro)) {
+                if (!corregirTrasError(formulario, error)) {
+                    cout << ROJO << "No se registro la devolucion: no se aprueba ni se rechaza nada." << RESET << endl;
+                    return;
+                }
+                continue;
+            }
+            if (!error.empty() || idDev <= 0) {
+                if (!error.empty()) cout << "Error DB: " << error << endl;
+                cout << "No se sabe si la devolucion quedo registrada: revise la lista de devoluciones antes de volver a cargarla." << endl;
                 return;
             }
-            cond = condStr;
-        }
-
-        std::unique_ptr<sql::PreparedStatement> pr(globalCon->prepareStatement(
-            "CALL SP_REGISTRAR_DEVOLUCION(?, ?, ?, ?, ?, ?)"));
-        pr->setInt(1, idDet);
-        if (gId < 0) pr->setNull(2, sql::DataType::INTEGER);
-        else pr->setInt(2, gId);
-        pr->setInt(3, idEmp);
-        pr->setInt(4, cantDev);
-        pr->setString(5, motivo);
-        pr->setString(6, cond);
-        // El ID sale del propio registro (MENSAJE + ID_DEVOLUCION). Antes se
-        // buscaba "la ultima PENDIENTE del detalle": si el registro fallaba,
-        // se terminaba aprobando o rechazando una devolucion vieja.
-        string mensaje;
-        long long idDev = 0;
-        try {
-            std::unique_ptr<sql::ResultSet> rr(pr->executeQuery());
-            if (rr && rr->next()) {
-                mensaje = rr->getString("MENSAJE");
-                if (!rr->isNull("ID_DEVOLUCION")) idDev = rr->getInt64("ID_DEVOLUCION");
-            }
-        } catch (sql::SQLException &e) {
-            mensaje = "Error DB: " + string(e.what());
-            idDev = 0;
-        }
-        // Drenar antes de cualquier otra consulta ("Commands out of sync").
-        drenarResultados(pr.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << mensaje << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-        if (idDev <= 0) {
-            cout << ROJO << "No se registro la devolucion: no se aprueba ni se rechaza nada." << RESET << endl;
-            return;
+            cout << "\n--------------------------------------------" << endl;
+            cout << ">>> " << mensaje << " <<<" << endl;
+            cout << "--------------------------------------------" << endl;
+            break;
         }
         cout << "Devolucion #" << idDev << " registrada como PENDIENTE." << endl;
-
-        string dec = leerDatoSeguro("Aprobar / Rechazar / Enter deja PENDIENTE [a/r/Enter]: ");
-        if (dec == "a" || dec == "A") {
-            std::unique_ptr<sql::PreparedStatement> pa(globalCon->prepareStatement(
-                "CALL 25_SP_PROCESAR_DEVOLUCION(?, 'APROBADA')"));
-            pa->setInt64(1, idDev);
-            cout << ">>> " << Recogermensaje(pa.get()) << " <<<" << endl;
-            drenarResultados(pa.get());
-        } else if (dec == "r" || dec == "R") {
-            string mot2 = leerDatoSeguro("Motivo del rechazo: ");
-            if (mot2.empty()) {
-                cout << ROJO << "El motivo es obligatorio." << RESET << endl;
-                return;
+        for (;;) {
+            string dec = leerDatoSeguro("Aprobar / Rechazar / Enter deja PENDIENTE [a/r/Enter]: ");
+            if (!cin) throw CancelarOperacionException();
+            bool aprobar = dec == "a" || dec == "A";
+            if (!aprobar && dec != "r" && dec != "R") { cout << "Queda PENDIENTE." << endl; break; }
+            string mot2;
+            if (!aprobar) {
+                mot2 = leerDatoSeguro("Motivo del rechazo: ");
+                if (!cin) throw CancelarOperacionException();
+                if (mot2.empty()) { cout << ROJO << "El motivo es obligatorio." << RESET << endl; continue; }
             }
-            std::unique_ptr<sql::PreparedStatement> pr2(globalCon->prepareStatement(
-                "CALL 26_SP_RECHAZAR_DEVOLUCION(?, ?)"));
-            pr2->setInt64(1, idDev);
-            pr2->setString(2, mot2);
-            cout << ">>> " << Recogermensaje(pr2.get()) << " <<<" << endl;
-            drenarResultados(pr2.get());
-        } else {
-            cout << "Queda PENDIENTE." << endl;
+            string mensaje, error;
+            bool rechazoAlEjecutar = false;
+            try {
+                std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(aprobar
+                    ? "CALL 25_SP_PROCESAR_DEVOLUCION(?, 'APROBADA')"
+                    : "CALL 26_SP_RECHAZAR_DEVOLUCION(?, ?)"));
+                ps->setInt64(1, idDev);
+                if (!aprobar) ps->setString(2, mot2);
+                {
+                    std::unique_ptr<sql::ResultSet> rr;
+                    try { rr.reset(ps->executeQuery()); }
+                    catch (const sql::SQLException& e) {
+                        error = e.what();
+                        rechazoAlEjecutar = true;
+                    }
+                    if (rr && rr->next()) mensaje = rr->getString("MENSAJE");
+                }
+                drenarResultados(ps.get());
+            } catch (const sql::SQLException& e) { error = e.what(); }
+            if (!error.empty()) {
+                cout << ">>> Error DB: " << error << " <<<" << endl;
+                if (rechazoAlEjecutar && conocido(error, aprobar ? aprobarSeguro : rechazarSeguro)) continue;
+            } else if (!mensaje.empty()) {
+                cout << ">>> " << mensaje << " <<<" << endl;
+                break;
+            }
+            cout << "No se sabe si la decision fue aplicada: revise la devolucion antes de volver a procesarla." << endl;
+            return;
         }
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
