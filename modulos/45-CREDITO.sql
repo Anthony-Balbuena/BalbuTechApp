@@ -600,6 +600,7 @@ proc_label: BEGIN
     DECLARE v_puntos DECIMAL(9, 6);
     DECLARE v_meses INT;
     DECLARE v_ingreso DECIMAL(12, 2) DEFAULT NULL;
+    DECLARE v_inicio_empleo DATE DEFAULT NULL;
     DECLARE v_deuda DECIMAL(14, 2) DEFAULT 0;
     DECLARE v_obligacion DECIMAL(14, 2) DEFAULT 0;
     DECLARE v_capacidad DECIMAL(14, 2) DEFAULT NULL;
@@ -621,13 +622,16 @@ proc_label: BEGIN
            INCREMENTO_TASA_PUNTOS, INCREMENTO_TASA_MESES
       INTO v_pol, v_pol_inicial, v_plazo, v_limite, v_puntos, v_meses
       FROM POLITICAS_CREDITO WHERE VIGENTE = 1;
-    SELECT MAX(INGRESO_NETO_MENSUAL) INTO v_ingreso
+    SELECT MAX(INGRESO_NETO_MENSUAL), MAX(FECHA_INICIO_EMPLEO) INTO v_ingreso, v_inicio_empleo
       FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = P_ID_CLIENTE;
 
     IF v_pol IS NULL THEN
         SET v_motivo = 'NO HAY UNA POLITICA DE CREDITO VIGENTE.';
-    ELSEIF v_ingreso IS NULL THEN
+    ELSEIF v_ingreso IS NULL OR v_inicio_empleo IS NULL THEN
         SET v_motivo = 'EL CLIENTE NO TIENE PERFIL DE CREDITO COMPLETO.';
+    -- 2026-12-25 S40: la antiguedad insuficiente no admite excepcion.
+    ELSEIF DATE_ADD(v_inicio_empleo, INTERVAL 6 MONTH) > CURDATE() THEN
+        SET v_motivo = 'EL CLIENTE TIENE MENOS DE 6 MESES EN SU EMPLEO ACTUAL: NO CALIFICA PARA VENTA FIADA.';
     ELSE
         -- Mismo limite y misma deuda que 45_SP_CONDICIONES_CREDITO (paso 3).
         SET v_limite = LEAST(IFNULL(v_limite, 100000.00), 100000.00);
@@ -708,8 +712,8 @@ temporal TMP_CREDITO_LINEAS (la crean 45_SP_COTIZAR_FINANCIAMIENTO y
     tiene matriz propia, si no de la de la politica (S15, S19);
   - inicial minima = suma de monto x % de cada linea; plazo maximo = el
     menor; tasa = promedio ponderado por monto, half-up a 6 decimales;
-  - el tope global no se excede; perfil, antiguedad, mora y capacidad producen
-    excepciones gerenciales; el historial de 12 meses define la banda de tasa.
+  - el tope global, la antiguedad y la capacidad son limites sin excepcion;
+    la mora admite excepcion; el historial de 12 meses define la banda de tasa.
 No lanza errores de negocio: P_MOTIVO contiene rechazos absolutos y
 P_MOTIVO_EXCEPCION identifica un caso que requiere autorizacion.
 */
@@ -808,6 +812,12 @@ proc_label: BEGIN
       FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = P_ID_CLIENTE;
     IF v_ingreso IS NULL OR v_inicio_empleo IS NULL THEN
         SET P_MOTIVO = 'EL CLIENTE NO TIENE PERFIL DE CREDITO COMPLETO.';
+        LEAVE proc_label;
+    END IF;
+
+    -- 2026-12-25 S40: menos de seis meses no califica, sin excepcion.
+    IF DATE_ADD(v_inicio_empleo, INTERVAL 6 MONTH) > P_FECHA THEN
+        SET P_MOTIVO = 'EL CLIENTE TIENE MENOS DE 6 MESES EN SU EMPLEO ACTUAL: NO CALIFICA PARA VENTA FIADA.';
         LEAVE proc_label;
     END IF;
 
@@ -1004,9 +1014,6 @@ proc_label: BEGIN
     END IF;
 
     -- 9. Los riesgos personales piden excepcion (nunca amplian el tope global).
-    IF DATE_ADD(v_inicio_empleo, INTERVAL 6 MONTH) > P_FECHA THEN
-        SET v_excepcion = CONCAT_WS('; ', v_excepcion, 'EL EMPLEO NO ALCANZA SEIS MESES.');
-    END IF;
     IF EXISTS (
         SELECT 1 FROM CUOTAS C
           JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO

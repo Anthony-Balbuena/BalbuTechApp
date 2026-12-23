@@ -359,9 +359,13 @@ fi
 escribir '0\n0\n0\n'; cerrar_app
 igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE = $cli2 AND ESTADO = 'EN_PROCESO' AND ID_VENTA NOT IN (SELECT ID_VENTA FROM FINANCIAMIENTOS);")" 0 "S24 rechazo por capacidad no deja venta"
 
-# Excepcion: empleo de menos de seis meses (con ingreso holgado), motivo vacio
-# rechazado y autorizacion admin.
-N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=100000, FECHA_INICIO_EMPLEO=CURDATE() - INTERVAL 2 MONTH WHERE ID_CLIENTE=$cli2;" >/dev/null
+# Excepcion por mora en el contrato previo, con antiguedad y capacidad suficientes:
+# motivo vacio rechazado y autorizacion admin.
+N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=100000, FECHA_INICIO_EMPLEO=CURDATE() - INTERVAL 24 MONTH WHERE ID_CLIENTE=$cli2;
+   UPDATE CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO=C.ID_FINANCIAMIENTO
+      SET C.VENCIMIENTO=DATE_SUB(CURDATE(), INTERVAL (F.DIAS_GRACIA + 1) DAY)
+    WHERE F.ID_CLIENTE=$cli2 AND F.ESTADO='ACTIVO' AND C.NUMERO=1;" >/dev/null
+igual "$(N "SELECT COUNT(*) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO=C.ID_FINANCIAMIENTO WHERE F.ID_CLIENTE=$cli2 AND F.ESTADO='ACTIVO' AND C.ESTADO <> 'PAGADA' AND C.VENCIMIENTO + INTERVAL F.DIAS_GRACIA DAY < CURDATE();")" 1 "S18 cuota vencida requiere excepcion gerencial"
 # Cancelar en "Confirmar la venta fiada?" no deja venta ni autorizacion:
 # la clave del gerente se pide recien despues de confirmar.
 tok0="$(N "SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO;")"

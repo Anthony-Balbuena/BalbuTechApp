@@ -385,6 +385,9 @@ SQL
     cot Q12 "JSON_ARRAY(JSON_OBJECT('producto', @CAR, 'monto', '2000.00'))" @cli 400 6
     cot Q13 "$LINEAS_EJEMPLO" @cli_bajo 3400 6
     cot Q14 "$LINEAS_EJEMPLO" @cli_corto 3400 6
+    tasa S40T "$LINEAS_EJEMPLO" @cli_corto 3400 6 12.375000
+    printf "UPDATE PERFIL_CREDITO_CLIENTE SET FECHA_INICIO_EMPLEO = CURDATE() - INTERVAL 6 MONTH WHERE ID_CLIENTE = @cli_corto//\n"
+    cot S40B "$LINEAS_EJEMPLO" @cli_corto 3400 6
     tasa R1 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 20000 12 15.000000
     tasa R2 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 20000 12 23.000000
     tasa R3 "JSON_ARRAY(JSON_OBJECT('producto', @TV, 'monto', '100000.00'))" @cli2 20000 12 14.999999
@@ -466,9 +469,12 @@ SQL
     M="'ZZCRA cliente con garantia'"
     BAD="ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA)."
     SOLO_CEL="JSON_ARRAY(JSON_OBJECT('producto', @CEL, 'monto', '30000.00'))"
-    # S24: la capacidad ya no es excepcion; @cli_bajo pasa a requerir gerente por
-    # antiguedad laboral (< 6 meses) con ingreso holgado, para seguir probando el token.
-    printf "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL = 100000.00, FECHA_INICIO_EMPLEO = CURDATE() - INTERVAL 2 MONTH WHERE ID_CLIENTE = @cli_bajo//\n"
+    # S18: crear un contrato normal y vencer una cuota fuera de gracia para
+    # probar la excepcion gerencial por mora, con capacidad y antiguedad suficientes.
+    printf "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL = 100000.00, FECHA_INICIO_EMPLEO = CURDATE() - INTERVAL 24 MONTH WHERE ID_CLIENTE = @cli_bajo//\nINSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_bajo, 0.00, 'ZZCRA-MORA', NOW())//\nSET @v_mora = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_mora, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v_mora, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v_mora, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
+    try "CALL 45_SP_CREAR_FINANCIAMIENTO(@v_mora, 3400, 6, 'MENSUAL', 12.375, @ok6, NULL, @emp_v, 0)"
+    chk "@err IS NULL AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v_mora AND ID_EMPLEADO_APRUEBA IS NULL) = 1" "S18 contrato previo se aprueba sin excepcion"
+    printf "UPDATE CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO SET C.VENCIMIENTO = DATE_SUB(CURDATE(), INTERVAL (F.DIAS_GRACIA + 1) DAY) WHERE F.ID_VENTA = @v_mora AND C.NUMERO = 1//\n"
     # aut3 <etiqueta> <usuario> <credencial> <motivo>: la propuesta exacta de la venta @v3.
     aut3() { aut "$1" "$2" "$3" @cli_bajo "$LINEAS_EJEMPLO" 3400 6 MENSUAL 12.375 "$4"; }
     printf "SET @vistos = ''//\n"
@@ -495,8 +501,14 @@ SQL
 
     printf "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, @cli_bajo, 0.00, 'ZZCRA-V3', NOW())//\nSET @v3 = LAST_INSERT_ID()//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CEL, 1, @emp_v, 0.00)//\nCALL SP_AGREGAR_DETALLE_VENTA(@v3, @CAR, 1, @emp_v, 0.00)//\nCALL 24_SP_REGISTRAR_PAGO(@v3, @met, 3400.00, @emp_v, 3400.00, UUID())//\n"
     CREAR3='CALL 45_SP_CREAR_FINANCIAMIENTO(@v3, 3400, 6, '"'MENSUAL'"', 12.375, @ok6, %s, @emp_v, 0)'
+    # 2026-12-25 S40: incluso un token valido queda intacto ante el rechazo.
+    printf "UPDATE PERFIL_CREDITO_CLIENTE SET FECHA_INICIO_EMPLEO = CURDATE() - INTERVAL 2 MONTH WHERE ID_CLIENTE = @cli_bajo//\nSET @s40_pagos = (SELECT COUNT(*) FROM PAGOS WHERE ID_VENTA = @v3)//\nSET @s40_detalles = (SELECT COUNT(*) FROM DETALLES_VENTA WHERE ID_VENTA = @v3)//\n"
+    try "$(printf "$CREAR3" "@t_ok")"
+    err "ERROR: EL CLIENTE TIENE MENOS DE 6 MESES EN SU EMPLEO ACTUAL: NO CALIFICA PARA VENTA FIADA." "S40 rechazo aun con autorizacion valida"
+    chk "(SELECT ID_FINANCIAMIENTO IS NULL FROM AUTORIZACIONES_CREDITO WHERE TOKEN = @t_ok) AND (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @v3) = 0 AND (SELECT COUNT(*) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = @v3) = 0 AND (SELECT COUNT(*) FROM PAGOS WHERE ID_VENTA = @v3) = @s40_pagos AND (SELECT COUNT(*) FROM DETALLES_VENTA WHERE ID_VENTA = @v3) = @s40_detalles" "S40 no consume token ni escribe contrato, cuotas, pagos o detalles"
+    printf "UPDATE PERFIL_CREDITO_CLIENTE SET FECHA_INICIO_EMPLEO = CURDATE() - INTERVAL 24 MONTH WHERE ID_CLIENTE = @cli_bajo//\n"
     try "$(printf "$CREAR3" "NULL")"
-    err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 no se crea sin resolver la excepcion (empleo menor a seis meses)"
+    err "ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION." "S18 no se crea sin resolver la excepcion por mora"
     for t in cli:cliente cart:carrito ini:inicial pla:plazo fre:frecuencia tas:tasa exp:vencida; do
         try "$(printf "$CREAR3" "@t_${t%%:*}")"
         err "$BAD" "S18 se rechaza autorizacion ${t#*:} distinta o invalida"
@@ -558,6 +570,7 @@ SQL
     printf "UPDATE POLITICAS_CREDITO SET INCREMENTO_TASA_PUNTOS = @s29_puntos WHERE ID_POLITICA = @pol//\n"
     printf "SELECT '##F1'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli_fiar)//\n"
     printf "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL = 1000000.00 WHERE ID_CLIENTE = @cli_fiar//\nSELECT '##F2'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli_fiar)//\n"
+    printf "UPDATE PERFIL_CREDITO_CLIENTE SET FECHA_INICIO_EMPLEO = CURDATE() - INTERVAL 5 MONTH WHERE ID_CLIENTE = @cli_fiar//\nSELECT '##F40'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli_fiar)//\n"
     printf "DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = @cli_fiar//\nSELECT '##F3'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli_fiar)//\n"
     # Sin tasa base: la matriz cubre 1 a 12 meses (hasta 13 exclusivo); con plazo maximo 13 no hay fila.
     printf "UPDATE POLITICAS_CREDITO SET PLAZO_MAXIMO_MESES = 13 WHERE ID_POLITICA = @pol//\nSELECT '##F4'//\nCALL 45_SP_MONTO_MAXIMO_FIAR(@cli2)//\n"
@@ -599,6 +612,7 @@ espera S29CERO "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000
 espera S29TOPE "APLICA${T}NULL${T}ESTANDAR${T}999.999999${T}999.999999${T}999.999999${T}24000.00${T}0${T}NULL" "S29 el incremento se topa en 999.999999 sin desbordar"
 espera_sin_id F1 "00277700009${T}ZZ CRA CLIENTE FIAR${T}820.66${T}100000.00${T}21.000000${T}12${T}8813.51${T}8500.00${T}NULL" "S27 capital por capacidad 8813.51 se redondea hacia abajo a 8500.00"
 espera_sin_id F2 "00277700009${T}ZZ CRA CLIENTE FIAR${T}300000.00${T}100000.00${T}21.000000${T}12${T}3221864.90${T}100000.00${T}NULL" "S27 con ingreso alto manda el limite por cliente"
+espera_sin_id F40 "00277700009${T}ZZ CRA CLIENTE FIAR${T}NULL${T}NULL${T}NULL${T}12${T}NULL${T}NULL${T}EL CLIENTE TIENE MENOS DE 6 MESES EN SU EMPLEO ACTUAL: NO CALIFICA PARA VENTA FIADA." "S40 sin antiguedad suficiente no hay monto"
 espera_sin_id F3 "00277700009${T}ZZ CRA CLIENTE FIAR${T}NULL${T}NULL${T}NULL${T}12${T}NULL${T}NULL${T}EL CLIENTE NO TIENE PERFIL DE CREDITO COMPLETO." "S27 sin perfil no hay monto"
 F4="$(fila F4 | cut -f9,10)"
 if [ "$F4" = "NULL${T}NO HAY TASA BASE EN LA POLITICA PARA CALCULAR EL MONTO." ]; then echo "OK: S27 sin tasa base no inventa un monto"; else echo "FALLO: S27 sin tasa base (obtenido: $F4)" >&2; fallos=$((fallos + 1)); fi
@@ -615,7 +629,9 @@ espera Q10 "NO_FINANCIABLE${T}SUPERA EL LIMITE DE CREDITO DEL CLIENTE (DISPONIBL
 espera Q11 "OK${T}REQUIERE EXCEPCION: EL CLIENTE TIENE CUOTAS VENCIDAS.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}1" "S18 mora actual requiere excepcion, no bloqueo absoluto"
 espera Q12 "OK${T}NULL${T}2000.00${T}400.00${T}1600.00${T}18.000000${T}12${T}0" "S6 vencida hace 4 dias esta dentro de la gracia"
 espera Q13 "NO_FINANCIABLE${T}LA CUOTA ESTIMADA (RD\$4940.18) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD\$4500.00). AUMENTE LA INICIAL O EL PLAZO.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S24 el 30% del ingreso menos obligaciones bloquea la cuota"
-espera Q14 "OK${T}REQUIERE EXCEPCION: EL EMPLEO NO ALCANZA SEIS MESES.${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}1" "S18 menos de seis meses requiere excepcion"
+espera Q14 "NO_FINANCIABLE${T}EL CLIENTE TIENE MENOS DE 6 MESES EN SU EMPLEO ACTUAL: NO CALIFICA PARA VENTA FIADA.${T}32000.00${T}NULL${T}28600.00${T}NULL${T}NULL${T}0" "S40 menos de seis meses no califica"
+espera S40T "NO_APLICA${T}EL CLIENTE TIENE MENOS DE 6 MESES EN SU EMPLEO ACTUAL: NO CALIFICA PARA VENTA FIADA.${T}NULL${T}NULL${T}NULL${T}NULL${T}NULL${T}0${T}NULL" "S40 tasa candidata rechazada por antiguedad"
+espera S40B "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S40 exactamente seis meses califica"
 espera Q15 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S18 la tasa recomendada cabe antes de evaluar candidato"
 espera R1 "APLICA${T}NULL${T}ESTANDAR${T}18.000000${T}15.000000${T}23.000000${T}150000.00${T}0${T}NULL" "S18 tasa base menos tres puntos aplica en banda estandar"
 espera R2 "APLICA${T}NULL${T}ESTANDAR${T}18.000000${T}15.000000${T}23.000000${T}150000.00${T}0${T}NULL" "S18 tasa base mas cinco puntos aplica en banda estandar"

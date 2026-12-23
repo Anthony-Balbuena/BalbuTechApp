@@ -52,7 +52,7 @@ anterior queda con `VIGENTE = NULL`.
 | `MONTO_APROBACION` | `DECIMAL(12,2)` | > 0. Campo legado conservado en la copia de condiciones; T6a2a no usa un umbral fijo para aprobar. |
 | `VIGENTE` | `TINYINT(1)` NULL | Solo `1` o `NULL`, con `UNIQUE`: **una sola política vigente**. |
 
-**Semilla:** `POLITICA BASE`, con inicial del 20 %, 12 meses, límite global de RD$100,000 y 5 días de gracia. En T6a2a, mora actual, poca antigüedad o falta de capacidad requieren excepción para aprobación automática; el umbral fijo `MONTO_APROBACION` no decide y el tope global no admite excepción. Se carga solo si la tabla está vacía.
+**Semilla:** `POLITICA BASE`, con inicial del 20 %, 12 meses, límite global de RD$100,000 y 5 días de gracia. Desde S40 (2026-12-25), menos de seis meses de empleo impide financiar sin excepción; la mora actual requiere excepción y la falta de capacidad se rechaza (S24). El umbral fijo `MONTO_APROBACION` no decide y el tope global no admite excepción. Se carga solo si la tabla está vacía.
 
 ### PROMOCIONES_CREDITO
 
@@ -131,8 +131,8 @@ S29 suma a la recomendada y a ambos límites `((plazo − 1) DIV INCREMENTO_TASA
 La capacidad mensual máxima es el 30 % del ingreso neto menos la mayor obligación mensual
 activa durante el plazo. Lo vencido sin pagar (capital, interés y mora pendiente)
 cuenta en el mes actual (T8b, S34); en el alta se suma al primer mes del contrato nuevo. La deuda activa más el capital nuevo no puede superar RD$100,000; ese
-tope global no admite excepción. Menos de seis meses de antigüedad o mora actual requieren
-excepción. Superar la capacidad **no** admite excepción (T7b, S24): la cotización responde
+tope global no admite excepción. Desde S40 (2026-12-25), menos de seis meses de antigüedad
+impide financiar sin excepción; la mora actual requiere excepción. Superar la capacidad **no** admite excepción (T7b, S24): la cotización responde
 `NO_FINANCIABLE`, la tasa candidata `NO_APLICA` y el alta falla, aun con autorización gerencial,
 con `LA CUOTA ESTIMADA (RD$<cuota>) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD$<capacidad>).
 AUMENTE LA INICIAL O EL PLAZO.` (el alta, sin el monto de la cuota). La tasa candidata se comprueba con su propio calendario, no solo
@@ -262,8 +262,8 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
   - inicial mínima = Σ monto × % de cada línea;
   - plazo máximo = el menor de las líneas;
   - tasa = promedio ponderado por monto, con 6 decimales.
-- **Rechazos de elegibilidad:** sin cédula/perfil completo, sin tasa aplicable o deuda activa más capital nuevo por encima del límite global.
-- **Excepciones de autoaprobación:** antigüedad menor a seis meses o mora actual (la capacidad excedida se rechaza, S24); el alta las acepta solo con la autorización gerencial ligada (T6a2b); nunca superan el tope global ni la banda de tasa.
+- **Rechazos de elegibilidad:** sin cédula/perfil completo, antigüedad menor a seis meses (S40, 2026-12-25), sin tasa aplicable o deuda activa más capital nuevo por encima del límite global.
+- **Excepciones de autoaprobación:** mora actual (la capacidad excedida se rechaza, S24); el alta las acepta solo con la autorización gerencial ligada (T6a2b); nunca superan el tope global ni la banda de tasa.
 
 ### SP públicos (permiso `CREDITO_VENDER`)
 
@@ -292,7 +292,7 @@ Este SP no confía en la pantalla:
     cada cuota es `saldo × tasa / (100 % × periodos)`, redondeado half-up en
     aritmética entera exacta. Las cuotas son iguales salvo la última, que no
     se aparta más de 2 centavos por cuota.
-- **Aprobación:** antigüedad insuficiente o mora actual exigen un token de `45_SP_AUTORIZAR_CREDITO` ligado a la propuesta; sin él el alta falla con `ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.` y con uno vencido, usado, distinto o de un aprobador sin permiso, con `ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA).`. El tope global y la banda de tasa se validan antes y ninguna autorización los saltea.
+- **Aprobación:** mora actual exige un token de `45_SP_AUTORIZAR_CREDITO` ligado a la propuesta; sin él el alta falla con `ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.` y con uno vencido, usado, distinto o de un aprobador sin permiso, con `ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA).`. El tope global y la banda de tasa se validan antes y ninguna autorización los saltea.
 
 El contrato nace `ACTIVO` con sus líneas, sus cuotas y la copia JSON de las
 condiciones.
