@@ -43,6 +43,7 @@ if [ "$DB_NAME" = "BALBU_TECH" ]; then
 fi
 
 cd "$(dirname "$0")/.." || exit 1
+source db/lib-sesion-prueba.sh
 
 M() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --database="$DB_NAME" "$@" 2>&1; }
 
@@ -77,10 +78,8 @@ fi
 
 # --force: los casos "debe fallar" son errores esperados y el cliente tiene que
 # seguir. Todo va en una transaccion que se revierte al final.
-OUT=$(M -N -B --force <<'SQL'
-START TRANSACTION;
-
-SET @emp  = (SELECT ID_EMPLEADO FROM EMPLEADOS ORDER BY ID_EMPLEADO LIMIT 1);
+OUT=$({ printf '%s\n' 'START TRANSACTION;'; sesion_prueba_sql itbis-exento; printf '%s\n' "INSERT INTO TURNO_CAJA (CAJA,ID_EMPLEADO_APERTURA,MONTO_INICIAL) SELECT 'ZZ ITBIS TEST',@emp,0 WHERE NOT EXISTS (SELECT 1 FROM TURNO_CAJA WHERE ESTADO='ABIERTO');"; cat <<'SQL'
+SET @emp  = @ID_EMPLEADO_ACTUAL;
 SET @cli  = (SELECT ID_CLIENTE  FROM CLIENTES  ORDER BY ID_CLIENTE  LIMIT 1);
 SET @mar  = (SELECT ID_MARCA    FROM MARCAS    ORDER BY ID_MARCA    LIMIT 1);
 SET @cat  = (SELECT ID_CATEGORIA FROM CATEGORIAS ORDER BY ID_CATEGORIA LIMIT 1);
@@ -258,7 +257,7 @@ SELECT IF((SELECT COUNT(*) FROM DETALLE_COMPRA WHERE ID_COMPRA = @c2 AND ID_PROD
 
 ROLLBACK;
 SQL
-)
+} | M -N -B --force)
 
 echo "$OUT" | grep -E '^(OK|FALLO) ' | sed 's/^/  /'
 
