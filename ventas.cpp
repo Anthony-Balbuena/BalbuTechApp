@@ -407,6 +407,15 @@ public:
         globalCon->setAutoCommit(true);
         viva = false;
     }
+    bool revertir() {
+        if (!viva) return false;
+        viva = false;
+        try { globalCon->rollback(); }
+        catch (...) { return false; }
+        try { globalCon->setAutoCommit(true); }
+        catch (...) { return false; }
+        return true;
+    }
     ~TransaccionVenta() {
         if (!viva) return;
         try {
@@ -442,8 +451,59 @@ public:
 //                     antes del commit (inicial + contrato). Si devuelve false
 //                     se revierte todo, igual que una linea que falla.
 // Sin ellos, la venta de contado se comporta exactamente como antes.
-static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito, int idClienteFijo = 0,
-                               const function<bool(int idVenta)> &antesDeConfirmar = nullptr) {
+// Mensajes propios del SP (modulos/21-VENTAS.sql:683,689,696,700,
+// 706,712,724,733,740,746,757,761); no aceptar errores arbitrarios.
+static string validacionDetalle(const string &error) {
+    static const char *mensajes[] = {
+        "ERROR: STOCK INSUFICIENTE, INTENTE DE NUEVO.",
+        "ERROR: LA VENTA NO EXISTE.",
+        "ERROR: EL EMPLEADO NO EXISTE.",
+        "ERROR: EL EMPLEADO NO COINCIDE CON EL DE LA VENTA.",
+        "ERROR: LA CANTIDAD DEBE SER MAYOR A CERO.",
+        "ERROR: EL DESCUENTO DEBE ESTAR ENTRE 0 Y 100.",
+        "ERROR: EL PRODUCTO NO EXISTE.",
+        "ERROR: ESE PRODUCTO ES UN REPUESTO DE GARANTIA Y NO SE VENDE.",
+        "ERROR: STOCK INSUFICIENTE.",
+        "ERROR: EL PRODUCTO YA ESTA EN ESTA VENTA.",
+        "ERROR: FALTA LA TASA ITBIS EN CONFIGURACION.",
+        "ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO."
+    };
+    for (const char *mensaje : mensajes)
+        if (error == string("Error DB: ") + mensaje) return mensaje;
+    return "";
+}
+
+static bool corregirLinea(vector<LineaCarrito> &carrito, size_t indice, const string &mensaje) {
+    LineaCarrito &l = carrito[indice];
+    cout << "Linea con problema: " << l.nombre << " x" << l.cantidad
+         << " (descuento " << l.descuento << "%): " << mensaje << endl;
+    string opcion = leerDatoSeguro("Corregir cantidad (c), descuento (d), quitar la linea (q) o Enter para volver: ");
+    if (opcion == "q" || opcion == "Q") {
+        carrito.erase(carrito.begin() + indice);
+        return true;
+    }
+    if (opcion == "c" || opcion == "C") {
+        double uno = 1;
+        int cantidad = (int)leerNumeroConIntentos("Cantidad (1): ", 1, 999999999, &uno);
+        int stock = stockDe(l.idProducto);
+        if (cantidad > stock) {
+            cout << ROJO << "Stock insuficiente. Hay " << stock << "." << RESET << endl;
+            return false;
+        }
+        l.cantidad = cantidad;
+        return true;
+    }
+    if (opcion == "d" || opcion == "D") {
+        double cero = 0;
+        l.descuento = leerNumeroConIntentos("Descuento % (Enter = 0): ", 0, 100, &cero);
+        return true;
+    }
+    return false;
+}
+
+static CierreVenta cerrarVenta(vector<LineaCarrito> &carrito, int idClienteFijo = 0,
+                               const function<bool(int idVenta)> &antesDeConfirmar = nullptr,
+                               bool *corregida = nullptr) {
     CierreVenta out;
     if (carrito.empty()) return out;
     int idEmp = sesionActual.idEmpleado, idCli = 0, idVenta = 0;
@@ -502,6 +562,8 @@ static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito, int idClient
 
             // Las lineas van en la MISMA transaccion que la cabecera.
             bool lineaFallo = false;
+            size_t indiceFallo = 0;
+            string mensajeFallo;
             for (auto &l : carrito) {
                 try {
                     std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
@@ -516,6 +578,8 @@ static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito, int idClient
                     if (rLinea.rfind("Error DB:", 0) == 0) throw runtime_error(rLinea);
                 } catch (const exception &e) {
                     cout << ROJO << "Linea " << l.nombre << " fallo: " << e.what() << RESET << endl;
+                    mensajeFallo = validacionDetalle(e.what());
+                    indiceFallo = &l - carrito.data();
                     lineaFallo = true;
                     break;
                 }
@@ -525,6 +589,10 @@ static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito, int idClient
                 // descuento de stock desaparecen juntos. No queda nada a medias.
                 cout << "No se registró nada: la venta #" << idVenta
                      << " se revirtió completa (el stock volvió solo)." << endl;
+                if (!mensajeFallo.empty() && tx.revertir()) {
+                    bool cambio = corregirLinea(carrito, indiceFallo, mensajeFallo);
+                    if (corregida) *corregida = cambio;
+                }
                 return out;
             }
 
@@ -732,7 +800,10 @@ static void ventaRapida() {
             return;
         }
         CierreVenta c = cerrarVenta(carrito);
-        if (c.idVenta <= 0) continue;
+        if (c.idVenta <= 0) {
+            if (carrito.empty()) { cout << "Carrito vacio." << endl; return; }
+            continue;
+        }
         string pagar = leerDatoSeguro("Pagar ahora? (s/n): ");
         if (pagar == "s" || pagar == "S") pagarVenta(c);
         else cout << "Queda EN_PROCESO para cobrar despues." << endl;
@@ -765,12 +836,17 @@ static void cotizarFinanciamientoUI() {
             if (carrito.empty()) { cout << "Carrito vacio." << endl; return; }
             mostrarCarrito(carrito, tasa);
         }
-        PlanFiado plan;
-        if (!cotizarFinanciamiento(lineasCredito(carrito, tasa), cliente, plan)) return;
-        CierreVenta c = cerrarVenta(carrito, plan.idCliente, [&](int idVenta) {
-            return registrarFiado(idVenta, sesionActual.idEmpleado, plan);
-        });
-        if (c.idVenta > 0) confirmarFiado(c.idVenta, plan);
+        while (true) {
+            PlanFiado plan;
+            if (!cotizarFinanciamiento(lineasCredito(carrito, tasa), cliente, plan)) return;
+            bool corregida = false;
+            CierreVenta c = cerrarVenta(carrito, plan.idCliente, [&](int idVenta) {
+                return registrarFiado(idVenta, sesionActual.idEmpleado, plan);
+            }, &corregida);
+            if (c.idVenta > 0) { confirmarFiado(c.idVenta, plan); return; }
+            if (!corregida) return;
+            if (carrito.empty()) { cout << "Carrito vacio." << endl; return; }
+        }
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
     }
