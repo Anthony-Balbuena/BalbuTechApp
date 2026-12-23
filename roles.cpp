@@ -211,7 +211,7 @@ static const vector<ItemMenu>& itemsMenuPrincipal() {
                               "INVENTARIO_COSTO"},                         AccionMenu::Inventario},
         {"Caja (turnos)",    {"CONSULTAR_CAJA", "ABRIR_CAJA",
                               "CERRAR_CAJA"},                              AccionMenu::Caja},
-        {"Accesos",          {"GESTIONAR_ROLES"},                          AccionMenu::LogAccesos},
+        {"Accesos",          {"GESTIONAR_ROLES", "CONSULTAR_REPORTES", "USUARIOS_VER"}, AccionMenu::LogAccesos},
         {"Ver permisos",     {"GESTIONAR_ROLES"},                          AccionMenu::VerPermisos},
         {"Cerrar sesión",    {},                                           AccionMenu::CerrarSesion}
     };

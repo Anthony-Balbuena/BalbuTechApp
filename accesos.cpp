@@ -13,6 +13,7 @@
 #include "roles.h"
 #include "colores.h"
 #include "tabla.h"
+#include "paginacion.h"
 
 using namespace std;
 
@@ -90,8 +91,66 @@ static void limpiarAccesos() {
 
 namespace {
 
+// Los SP no reciben pagina: conservar el resultado y usar la navegacion comun.
+static void mostrarFilas(sql::PreparedStatement* ps, const vector<string>& columnas) {
+    vector<vector<string>> filas;
+    unique_ptr<sql::ResultSet> res(ps->executeQuery());
+    while (res->next()) {
+        vector<string> fila;
+        for (const string& columna : columnas)
+            fila.push_back(res->isNull(columna) ? "-" : string(res->getString(columna)));
+        filas.push_back(fila);
+    }
+    res.reset();
+    drenarResultados(ps);
+    if (filas.empty()) { cout << "Sin registros." << endl; return; }
+    navegarPaginas(static_cast<int>(filas.size()), 10, [&](int pagina) {
+        for (size_t i = 0; i < columnas.size(); ++i)
+            cout << (i ? " | " : "") << columnas[i];
+        cout << endl;
+        size_t inicio = static_cast<size_t>((pagina - 1) * 10);
+        for (size_t i = inicio; i < filas.size() && i < inicio + 10; ++i) {
+            for (size_t j = 0; j < columnas.size(); ++j)
+                cout << (j ? " | " : "") << filas[i][j];
+            cout << endl;
+        }
+    });
+}
+
+static void verAuditoria() {
+    try {
+        cout << "\n--- AUDITORIA DEL SISTEMA (ultimos 500 registros) ---" << endl;
+        unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+            "CALL 6_SP_LISTAR_AUDITORIA_GENERAL(NULL, NULL, NULL)"));
+        mostrarFilas(ps.get(), {"FECHA_HORA", "TABLA_AFECTADA", "ACCION",
+                                "ID_REGISTRO_AFECTADO", "USUARIO_SISTEMA"});
+        string tabla = leerDatoSeguro("Tabla para consultar historial (Enter para volver): ");
+        if (tabla.empty() || cin.eof()) return;
+        double id = leerNumeroConIntentos("ID del registro: ", 1, 2147483647);
+        unique_ptr<sql::PreparedStatement> historial(globalCon->prepareStatement(
+            "CALL 6_SP_CONSULTAR_HISTORIAL_REGISTRO(?, ?)"));
+        historial->setString(1, tabla);
+        historial->setInt(2, static_cast<int>(id));
+        cout << "\n--- HISTORIAL DEL REGISTRO ---" << endl;
+        mostrarFilas(historial.get(), {"ID_AUDITORIA", "ACCION", "USUARIO_SISTEMA",
+                                       "FECHA_HORA", "VALOR_ANTERIOR", "VALOR_NUEVO"});
+    } catch (const CancelarOperacionException&) { throw; }
+      catch (const exception& e) { cout << "No se pudo consultar la auditoria: " << e.what() << endl; }
+}
+
+static void verLogUsuarios() {
+    try {
+        cout << "\n--- LOG DE USUARIOS (ultimos 100 registros) ---" << endl;
+        unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+            "CALL SP_OBTENER_LOG_USUARIOS()"));
+        mostrarFilas(ps.get(), {"ID_LOG", "USUARIO_AFECTADO", "ACCION", "VALOR_ANTERIOR",
+                                "VALOR_NUEVO", "FECHA_CAMBIO", "USUARIO_ADMIN"});
+    } catch (const CancelarOperacionException&) { throw; }
+      catch (const exception& e) { cout << "No se pudo consultar el log de usuarios: " << e.what() << endl; }
+}
+
 enum class AccionAccesos {
-    Ver, Limpiar, Volver
+    Ver, Limpiar, Auditoria, LogUsuarios, Volver
 };
 
 struct OpcionAccesos {
@@ -107,6 +166,8 @@ static const vector<OpcionAccesos>& opcionesAccesos() {
     static const vector<OpcionAccesos> opciones = {
         {"Ver ultimos accesos",      "GESTIONAR_ROLES", AccionAccesos::Ver},
         {"Limpiar accesos antiguos", "GESTIONAR_ROLES", AccionAccesos::Limpiar},
+        {"Auditoria del sistema",    "CONSULTAR_REPORTES", AccionAccesos::Auditoria},
+        {"Log de usuarios",          "USUARIOS_VER", AccionAccesos::LogUsuarios},
         {"Volver al Menu Principal", "",                AccionAccesos::Volver}
     };
     return opciones;
@@ -157,6 +218,8 @@ void ejecutarSubmenuAccesos() {
         switch (elegido.accion) {
             case AccionAccesos::Ver:     listarAccesos(); break;
             case AccionAccesos::Limpiar: limpiarAccesos(); break;
+            case AccionAccesos::Auditoria: verAuditoria(); break;
+            case AccionAccesos::LogUsuarios: verLogUsuarios(); break;
             case AccionAccesos::Volver:  return;
         }
         pausar();

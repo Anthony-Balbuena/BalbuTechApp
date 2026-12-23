@@ -6,10 +6,9 @@ auditoría de otros módulos (`27` y `32`, además de los tres de este archivo).
 
 **Depende de:** `PROVEEDORES` (5) y `USUARIOS` (10) para sus tres triggers.
 **Es usada por:** `27_SP_FINALIZAR_RECLAMO_TOTAL` (25) y `TR_MAPA_COMPRA_RECIBIDA`
-(32); los módulos de UI **no** la consultan.
-
-> **La app no lee ni llama nada de este módulo**: ni los dos `SP` de consulta, ni
-> el de limpieza. La tabla solo recibe filas.
+(32); la app consulta los dos SP de lectura desde Accesos con el permiso
+`CONSULTAR_REPORTES`. La pantalla pagina diez filas y permite consultar el
+historial de una tabla e ID; no llama al SP de limpieza.
 
 Fuente: `modulos/6-AUDITORIA_SISTEMA.sql` · Base: `BALBU_TECH` · Revisado: 25/10/2026.
 
