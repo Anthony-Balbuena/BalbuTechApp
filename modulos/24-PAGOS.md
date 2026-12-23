@@ -94,6 +94,8 @@ app puede reutilizar la misma clave.
 **Usada por la app** (`ventas.cpp`). Sin parámetro de salida: devuelve una fila
 de mensaje.
 
+Sin turno de caja abierto se rechaza antes de cobrar: `ERROR: NO HAY UN TURNO DE CAJA ABIERTO. ABRA LA CAJA ANTES DE COBRAR.` (S42). La validación participa en el manejo de transacción del procedimiento.
+
 1. venta inexistente → `ERROR: LA VENTA NO EXISTE.`
 2. empleado inexistente → `ERROR: EL EMPLEADO NO EXISTE.`
 3. método inexistente → `ERROR: EL METODO DE PAGO NO EXISTE.`

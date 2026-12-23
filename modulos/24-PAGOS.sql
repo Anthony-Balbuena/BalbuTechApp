@@ -141,6 +141,13 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
+    -- (25/12/2026, S42) Un cobro nuevo requiere un turno abierto. Va despues
+    -- de la clave: un reintento de un pago ya registrado devuelve el original
+    -- aunque el turno se haya cerrado entre medio.
+    IF NOT EXISTS (SELECT 1 FROM TURNO_CAJA WHERE ESTADO = 'ABIERTO') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO HAY UN TURNO DE CAJA ABIERTO. ABRA LA CAJA ANTES DE COBRAR.';
+    END IF;
+
     -- 2. Validar el empleado que cobra (P8): si no existe, no se guarda
     SELECT NOMBRE INTO V_NOMBRE_EMPLEADO FROM EMPLEADOS WHERE ID_EMPLEADO = P_ID_EMPLEADO;
     IF V_NOMBRE_EMPLEADO IS NULL THEN

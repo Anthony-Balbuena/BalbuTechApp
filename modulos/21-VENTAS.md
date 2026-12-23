@@ -83,6 +83,7 @@ el tipo fuera `VARCHAR`.
 
 **Usada por la app** (`ventas.cpp`).
 
+- sin turno de caja abierto → `ERROR: NO HAY UN TURNO DE CAJA ABIERTO. ABRA LA CAJA ANTES DE VENDER.` (S42, primera validación).
 - empleado inexistente → `ERROR: EMPLEADO NO EXISTE.`
 - cliente inexistente → `ERROR: CLIENTE NO EXISTE.`
 - Inserta `EN_PROCESO` con `TOTAL = 0.00`, deja el ID en el `OUT` y devuelve

@@ -698,8 +698,8 @@ static vector<LineaFiado> lineasCredito(const vector<LineaCarrito> &carrito, dou
 static void ventaRapida() {
     cout << "\n--- VENTA RAPIDA ---" << endl;
     if (!hayTurnoAbierto()) {
-        cout << "[!] Sin turno de caja abierto: la venta se guarda igual y el"
-             " cobro se anota por fecha." << endl;
+        cout << ROJO << "No hay un turno de caja abierto: abra la caja antes de vender (Caja > Abrir caja)." << RESET << endl;
+        return;
     }
     double tasa = tasaIVA();
     vector<LineaCarrito> carrito;
@@ -733,6 +733,10 @@ static void ventaRapida() {
 
 static void cotizarFinanciamientoUI() {
     cout << "\n--- COTIZAR FINANCIAMIENTO ---" << endl;
+    if (!hayTurnoAbierto()) {
+        cout << ROJO << "No hay un turno de caja abierto: abra la caja antes de vender (Caja > Abrir caja)." << RESET << endl;
+        return;
+    }
     int cliente = 0;
     if (!seleccionarClienteCredito(cliente)) return;
     double tasa = tasaIVA();
@@ -1643,6 +1647,10 @@ void limpiarBorradoresVacios() {
 
 static void cobrarVentaUI() {
     cout << "\n--- COBRAR VENTA EN PROCESO ---" << endl;
+    if (!hayTurnoAbierto()) {
+        cout << ROJO << "No hay un turno de caja abierto: abra la caja antes de cobrar." << RESET << endl;
+        return;
+    }
     try {
         // (08/11/2026) Paginado: antes traia las 20 ventas pendientes mas
         // recientes y una vieja quedaba inalcanzable.

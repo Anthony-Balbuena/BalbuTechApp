@@ -102,7 +102,8 @@ DELIMITER ;
 SQL
 }
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/credito-pos.XXXXXX")"
-limpiar() { limpiar_db; rm -rf "$TMP"; }
+. db/lib-turno-prueba.sh
+limpiar() { limpiar_db; turno_prueba_limpiar; rm -rf "$TMP"; }
 trap limpiar EXIT
 
 fail=0
@@ -117,6 +118,8 @@ igual() { if [ "$1" = "$2" ]; then ok "$3"; else fallo "$3" "obtenido '$1', espe
 # ---------------------------------------------------------------------------
 echo "--- 0. escenario ---"
 limpiar_db
+# S42: vender exige un turno abierto; si no hay ninguno se abre uno de prueba.
+turno_prueba_asegurar || { echo "FALLO: no se pudo asegurar un turno de caja de prueba." >&2; exit 1; }
 M --force >/dev/null 2>&1 <<'SQL'
 SET @mar = (SELECT ID_MARCA FROM MARCAS ORDER BY ID_MARCA LIMIT 1);
 SET @prov = (SELECT ID_PROVEEDOR FROM PROVEEDORES ORDER BY ID_PROVEEDOR LIMIT 1);

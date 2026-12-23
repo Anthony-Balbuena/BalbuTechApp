@@ -159,6 +159,13 @@ igual() { if [ "$1" = "$2" ]; then ok "$3"; else fallo "$3" "obtenido '$1', espe
 # ---------------------------------------------------------------------------
 echo "--- 0. escenario ---"
 limpiar_db
+# S42: el escenario vende y cobra, asi que el turno se abre antes.
+if [ "$TURNOS_PREVIOS" = "0" ]; then
+    M -e "SET @emp = (SELECT ID_EMPLEADO FROM USUARIOS WHERE USUARIO = '$BALBU_USER'); CALL SP_ABRIR_TURNO('ZZ COBRO CAJA', @emp, 0.00);" >/dev/null
+    TURNO_COBRO="$(N "SELECT ID_TURNO FROM TURNO_CAJA WHERE CAJA = 'ZZ COBRO CAJA' AND ESTADO = 'ABIERTO';")"
+else
+    TURNO_COBRO="$TURNO_PREEXISTENTE"
+fi
 M --force >/dev/null 2>&1 <<SQL
 SET @mar = (SELECT ID_MARCA FROM MARCAS ORDER BY ID_MARCA LIMIT 1);
 SET @prov = (SELECT ID_PROVEEDOR FROM PROVEEDORES ORDER BY ID_PROVEEDOR LIMIT 1);
@@ -200,12 +207,6 @@ SET @v2 = LAST_INSERT_ID();
 CALL SP_AGREGAR_DETALLE_VENTA(@v2, @prod, 1, @emp, 0.00);
 CALL 24_SP_REGISTRAR_PAGO(@v2, @met, 30000.00, @emp, 30000.00, UUID());
 SQL
-if [ "$TURNOS_PREVIOS" = "0" ]; then
-    M -e "SET @emp = (SELECT ID_EMPLEADO FROM USUARIOS WHERE USUARIO = '$BALBU_USER'); CALL SP_ABRIR_TURNO('ZZ COBRO CAJA', @emp, 0.00);" >/dev/null
-    TURNO_COBRO="$(N "SELECT ID_TURNO FROM TURNO_CAJA WHERE CAJA = 'ZZ COBRO CAJA' AND ESTADO = 'ABIERTO';")"
-else
-    TURNO_COBRO="$TURNO_PREEXISTENTE"
-fi
 venta="$(N "SELECT ID_VENTA FROM VENTAS WHERE FACTURA = 'ZZCOBRO-V1';")"
 fin="$(N "SELECT ID_FINANCIAMIENTO FROM FINANCIAMIENTOS WHERE ID_VENTA = ${venta:-0};")"
 met="$(N "SELECT ID_METODO_PAGO FROM METODOS_PAGO WHERE NOMBRE = 'ZZ COBRO EFECTIVO';")"
