@@ -41,6 +41,7 @@ if [ "$DB_NAME" = "BALBU_TECH" ]; then
 fi
 
 cd "$(dirname "$0")/.." || exit 1
+source db/lib-sesion-prueba.sh
 
 if [ ! -x "$APP" ]; then
     echo "FALTA el binario $APP: corre 'bash build.sh' primero." >&2
@@ -195,8 +196,19 @@ else
     fallo "conteo de pendientes" "dijo '$contado', se esperaba $((base + 2))"
 fi
 
+# Cada consulta usa una sesion ADMIN temporal en su propia transaccion.
+# Se descarta el resultado del login, conservando solo la salida del SP.
+sonda_sp() {
+    local marca="$1" consulta="$2"
+    N "START TRANSACTION;
+$(sesion_prueba_sql "plazo-$marca" ADMIN)
+SELECT 'MARK_SONDA_PLAZO';
+$consulta
+ROLLBACK;" | awk 'en_sonda {print} $0 == "MARK_SONDA_PLAZO" {en_sonda=1}'
+}
+
 # El SP, no solo la vista: la pantalla lee HORAS_ABIERTA de aca.
-cols_sp="$(N "SET @ID_USUARIO_ACTUAL=$usuario_id; CALL SP_VENTAS_PENDIENTES_PAGINADO(1, 10);" \
+cols_sp="$(sonda_sp COLS 'CALL SP_VENTAS_PENDIENTES_PAGINADO(1, 10);' \
     | sed -n '1p' | awk -F'\t' '{print NF}')"
 if [ "$cols_sp" = "8" ]; then
     ok "SP_VENTAS_PENDIENTES_PAGINADO devuelve 8 columnas (con FECHA y HORAS_ABIERTA)"
@@ -205,7 +217,7 @@ else
 fi
 
 # Y el SP tiene que traer la vencida, no solo la vista.
-en_sp="$(N "SET @ID_USUARIO_ACTUAL=$usuario_id; CALL SP_VENTAS_PENDIENTES_PAGINADO(1, 10);" \
+en_sp="$(sonda_sp VENC 'CALL SP_VENTAS_PENDIENTES_PAGINADO(1, 10);' \
     | awk -F'\t' -v id="$venc" '$1 == id {print $8}')"
 if [ "$en_sp" = "$horas_venc" ]; then
     ok "el SP trae la vencida con su antiguedad ($en_sp h)"
@@ -214,8 +226,8 @@ else
 fi
 
 echo "--- 2. SP_VENTAS_BORRADOR_VIEJO ---"
-b48="$(N "SET @ID_USUARIO_ACTUAL=$usuario_id; CALL SP_VENTAS_BORRADOR_VIEJO($HORAS);" | awk 'NF{print $1}' | tr '\n' ' ')"
-b_null="$(N "SET @ID_USUARIO_ACTUAL=$usuario_id; CALL SP_VENTAS_BORRADOR_VIEJO(NULL);" | awk 'NF{print $1}' | tr '\n' ' ')"
+b48="$(sonda_sp B48 "CALL SP_VENTAS_BORRADOR_VIEJO($HORAS);" | awk 'NF{print $1}' | tr '\n' ' ')"
+b_null="$(sonda_sp NULO 'CALL SP_VENTAS_BORRADOR_VIEJO(NULL);' | awk 'NF{print $1}' | tr '\n' ' ')"
 
 if printf '%s' "$b48" | grep -qw "$vacia"; then
     ok "el borrador vacio y viejo aparece (#$vacia)"
