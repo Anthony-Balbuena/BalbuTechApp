@@ -409,11 +409,16 @@ public:
     }
     bool revertir() {
         if (!viva) return false;
+        // Solo se marca terminada si el ROLLBACK y el autocommit funcionaron;
+        // si no, el destructor vuelve a intentarlo y la conexion no queda
+        // con una transaccion abierta.
+        try {
+            globalCon->rollback();
+            globalCon->setAutoCommit(true);
+        } catch (...) {
+            return false;
+        }
         viva = false;
-        try { globalCon->rollback(); }
-        catch (...) { return false; }
-        try { globalCon->setAutoCommit(true); }
-        catch (...) { return false; }
         return true;
     }
     ~TransaccionVenta() {
