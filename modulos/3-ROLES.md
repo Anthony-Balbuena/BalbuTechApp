@@ -76,8 +76,10 @@ devuelve **todos** los roles.
 
 ### `SP_LISTAR_ROLES()`
 
-Todos los roles (`ID_ROL`, `NOMBRE_ROL`) ordenados alfabéticamente. **La app no
-lo llama**: usa `SP_BUSCAR_ROLES` con texto vacío.
+**Usada por Listar Roles** bajo `GESTIONAR_ROLES`. Devuelve `ID_ROL`,
+`NOMBRE_ROL` y `ESTADO`, ordenados alfabéticamente por el SP. La pantalla
+reordena por ID para conservar el orden anterior. Buscar Rol sigue usando
+`SP_BUSCAR_ROLES`.
 
 ## Reglas de negocio
 

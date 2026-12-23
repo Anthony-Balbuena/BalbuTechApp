@@ -100,8 +100,10 @@ ejecuta `DROP PROCEDURE IF EXISTS SP_GET_USUARIO_LOGIN`.
 
 ### `SP_BUSCAR_USUARIOS_FILTRADO(P_BUSQUEDA)`
 
-**La app no la llama.** Lista cuentas con empleado y rol; busca por nombre de
-usuario o nombre de empleado; ordena por usuario.
+**Usada por Buscar Usuario**, bajo `USUARIOS_VER`. Busca por nombre de
+usuario o de empleado y ordena por usuario; devuelve empleado y rol, aunque la
+pantalla sigue mostrando solo ID, usuario y estado. Enter lista todos. La
+búsqueda por empleado fue expresamente autorizada por el dueño.
 
 ### `SP_CAMBIAR_CONTRASENA` — eliminada (05/11/2026)
 
@@ -140,8 +142,8 @@ activar/desactivar cuentas.
 
 ### `SP_BUSCAR_USUARIOS(P_FILTRO)`
 
-**Usada por la app** (`usuarios.cpp:buscarUsuario`). Devuelve
-`ID_USUARIO, USUARIO AS NOMBRE_USUARIO, ESTADO`; con filtro vacío trae todos.
+La pantalla Buscar Usuario usa ahora `SP_BUSCAR_USUARIOS_FILTRADO`. Este SP
+devuelve `ID_USUARIO, USUARIO AS NOMBRE_USUARIO, ESTADO`; con filtro vacío trae todos.
 
 ### `SP_CAMBIAR_CLAVE_USUARIO` — dueño: módulo 65
 
