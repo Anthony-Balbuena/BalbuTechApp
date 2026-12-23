@@ -995,19 +995,54 @@ static void pagarCompra(const CierreCompra &c) {
             "CALL SP_LISTAR_METODOS_PAGO()"));
         std::unique_ptr<sql::ResultSet> rl(pl->executeQuery());
         cout << "\n--- METODOS DE PAGO ---" << endl;
-        bool hay = false;
+        vector<int> metodos;
         while (rl->next()) {
-            hay = true;
-            cout << rl->getInt("ID_METODO_PAGO") << " | " << rl->getString("NOMBRE") << endl;
+            metodos.push_back(rl->getInt("ID_METODO_PAGO"));
+            cout << metodos.back() << " | " << rl->getString("NOMBRE") << endl;
         }
-        if (!hay) cout << "Sin metodos registrados." << endl;
+        if (metodos.empty()) cout << "Sin metodos registrados." << endl;
         drenarResultados(pl.get());
-        if (!hay) return;
+        if (metodos.empty()) return;
 
-        int idMetodo = (int)leerNumeroConIntentos("ID metodo: ", 1, 999999999);
-        cout << "A pagar: $" << c.bruto << endl;
-        double pagado = leerNumeroConIntentos("Monto pagado (Enter = " + dinero(c.bruto) + "): ", 0.01, c.bruto, &c.bruto);
-        if (pagado != c.bruto) cout << "Monto pagado: $" << pagado << endl;
+        int idMetodo = 0;
+        for (;;) {
+            double entrada = leerNumeroConIntentos("ID metodo: ", 1, 999999999);
+            for (int metodo : metodos) if (entrada == metodo) idMetodo = metodo;
+            if (idMetodo != 0) break;
+            cout << "Seleccione un metodo de la lista." << endl;
+        }
+
+        // Ambos SP ya son lecturas de la app: el bruto neto menos TODOS los
+        // movimientos coincide con el saldo que valida SP_REGISTRAR_PAGO_COMPRA.
+        std::unique_ptr<sql::PreparedStatement> encabezado(globalCon->prepareStatement(
+            "CALL SP_COMPRA_ENCABEZADO(?)"));
+        encabezado->setInt(1, c.idCompra);
+        std::unique_ptr<sql::ResultSet> cabecera(encabezado->executeQuery());
+        if (!cabecera->next()) throw runtime_error("No se pudo consultar el saldo de la compra.");
+        long long centavos = llround(cabecera->getDouble("TOTAL_CON_IVA") * 100.0);
+        cabecera.reset();
+        drenarResultados(encabezado.get());
+        std::unique_ptr<sql::PreparedStatement> pagos(globalCon->prepareStatement(
+            "CALL SP_PAGOS_POR_COMPRA(?)"));
+        pagos->setInt(1, c.idCompra);
+        std::unique_ptr<sql::ResultSet> movimientos(pagos->executeQuery());
+        while (movimientos->next()) centavos -= llround(movimientos->getDouble("MONTO") * 100.0);
+        movimientos.reset();
+        drenarResultados(pagos.get());
+        const double saldo = centavos / 100.0;
+        if (saldo <= 0) {
+            cout << "La compra no tiene saldo pendiente." << endl;
+            return;
+        }
+        cout << "A pagar: $" << saldo << endl;
+        double pagado;
+        for (;;) {
+            pagado = leerNumeroConIntentos("Monto pagado (Enter = " + dinero(saldo) + "): ", 0.01, 9999999999.99, &saldo);
+            if (pagado <= saldo) break;
+            cout << "El monto no puede ser mayor que el saldo pendiente (RD$"
+                 << dinero(saldo).substr(1) << ")." << endl;
+        }
+        if (pagado != saldo) cout << "Monto pagado: $" << pagado << endl;
         double defCero = 0.0;
         string nomDueno = etiquetaEmpleado(duenoDeCompra(c.idCompra), true);
         double empVal = leerNumeroConIntentos("ID empleado que paga (Enter = " + nomDueno + "): ", 0, 999999999, &defCero);
@@ -1044,7 +1079,7 @@ static void pagarCompra(const CierreCompra &c) {
         if (re->next()) {
             cout << "Estado final: " << re->getString("ESTADO") << endl;
             if (re->getString("ESTADO") != "RECIBIDA")
-                printf("Saldo restante: $%.2f\n", c.bruto - pagado);
+                printf("Saldo restante: $%.2f\n", saldo - pagado);
         }
         drenarResultados(pe.get());
     } catch (const CancelarOperacionException &e) {

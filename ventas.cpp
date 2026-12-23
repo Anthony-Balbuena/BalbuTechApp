@@ -322,19 +322,27 @@ static void pagarVenta(const CierreVenta &c) {
             "CALL SP_LISTAR_METODOS_PAGO()"));
         std::unique_ptr<sql::ResultSet> rl(pl->executeQuery());
         cout << "\n--- METODOS DE PAGO ---" << endl;
-        bool hay = false;
+        vector<int> metodos;
         while (rl->next()) {
-            hay = true;
-            cout << rl->getInt("ID_METODO_PAGO") << " | " << rl->getString("NOMBRE") << endl;
+            metodos.push_back(rl->getInt("ID_METODO_PAGO"));
+            cout << metodos.back() << " | " << rl->getString("NOMBRE") << endl;
         }
-        if (!hay) cout << "Sin metodos registrados." << endl;
+        if (metodos.empty()) cout << "Sin metodos registrados." << endl;
         drenarResultados(pl.get());
-        if (!hay) return;
+        if (metodos.empty()) return;
 
-        int idMetodo = (int)leerNumeroConIntentos("ID metodo: ", 1, 999999999);
+        int idMetodo;
+        for (;;) {
+            double entrada = leerNumeroConIntentos("ID metodo: ", 1, 999999999);
+            idMetodo = static_cast<int>(entrada);
+            bool existe = false;
+            for (int metodo : metodos) if (entrada == metodo) existe = true;
+            if (existe) break;
+            cout << "Seleccione un metodo de la lista." << endl;
+        }
         // (11/10/2026) Se cobra el BRUTO; los triggers ya comparan contra el bruto.
         cout << "Total a pagar = $" << c.bruto << endl;
-        double recibido = leerNumeroConIntentos("Monto recibido (Enter = " + dinero(c.bruto) + "): ", 0.01, 999999999, &c.bruto);
+        double recibido = leerNumeroConIntentos("Monto recibido (Enter = " + dinero(c.bruto) + "): ", c.bruto, 999999999, &c.bruto);
         if (recibido != c.bruto) cout << "Monto recibido: $" << recibido << endl;
         const string identidadPago = to_string(c.idVenta) + ":" + to_string(idMetodo) + ":" +
                                      dinero(c.bruto) + ":" + to_string(c.idEmpleado) + ":" + dinero(recibido);
