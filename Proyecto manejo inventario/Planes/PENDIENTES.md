@@ -53,7 +53,7 @@
 
 - [ ] `db/test-compra-factura.sh` y `db/test-compras-cierre-atomico.sh` clonan la base y exigen `DB_ROOT_PASSWORD` (crear bases): no corren en el laboratorio con la cuenta admin.
 - [ ] `db/test-credito-abonos-concurrencia.sh` necesita un turno abierto por una persona (fixture persistente): no corre si la caja del laboratorio está cerrada.
-- [ ] `db/prepare-test-baseline.sh:13` y `db/run-all-tests.sh:94` todavía aceptan cualquier base que empiece con `BALBU_TECH_TEST`; `run-all-tests.sh` no lista las pruebas nuevas de crédito, caja y formularios.
+- [ ] `db/test-credito-cobro-app.sh` necesita `LAB_VENDOR_USER`/`LAB_VENDOR_PASSWORD`; `db/run-all-tests.sh` la deja, junto con las tres anteriores, en la lista de condiciones especiales.
 
 ## 🔵 P3 — Bloqueado, fuera de alcance o condicional
 

@@ -2,8 +2,8 @@
 # Bateria completa de pruebas de aceptacion (automatico).
 #
 # Prepara el baseline de prueba, corre el build, check-app-sps, los grants de la app y todos los tests de db/ contra BALBU_TECH_TEST.
-# Nunca corre contra la base viva: si DB_NAME no empieza con BALBU_TECH_TEST,
-# se niega con exit 2.
+# Nunca corre contra la base viva: solo acepta BALBU_TECH_TEST o
+# BALBU_TECH_TEST_LAB; cualquier otra base se rechaza con exit 2.
 #
 # Uso:
 #   bash db/run-all-tests.sh                 # todo, contra BALBU_TECH_TEST
@@ -19,7 +19,7 @@
 #   contenedor), DB_PORT, DB_ADMIN_USER, DB_ADMIN_PASSWORD, DB_ROOT_PASSWORD.
 #
 # La preparación aplica el mapa vigente de permisos e inserta un cliente/proveedor
-# mínimo si faltan. No importa módulos ni toca bases que no empiecen con TEST.
+# mínimo si faltan. No importa módulos ni toca otras bases.
 # Salida: 0 todo verde, 1 algun fallo, 2 error de configuracion o guarda.
 set -u
 
@@ -91,9 +91,9 @@ else
     DB_NAME="BALBU_TECH_TEST"
 fi
 case "$DB_NAME" in
-    BALBU_TECH_TEST*) : ;;
+    BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) : ;;
     *)
-        echo "NO correr la bateria contra $DB_NAME. Usa BALBU_TECH_TEST." >&2
+        echo "NO correr la bateria contra $DB_NAME. Usa BALBU_TECH_TEST o BALBU_TECH_TEST_LAB." >&2
         exit 2
         ;;
 esac
@@ -143,6 +143,42 @@ ORDEN=(
     db/test-menus-eof.sh
     db/test-usuarios-despedido.sh
     db/test-cobertura-modulos.sh
+    # Estas tres pruebas requieren que el laboratorio no tenga turnos abiertos.
+    db/test-caja-abierta.sh
+    db/test-caja-app.sh
+    db/test-turno-venta-concurrencia.sh
+    db/test-formularios-app.sh
+    db/test-formularios-f1-app.sh
+    db/test-formularios-f2-app.sh
+    db/test-formularios-f3-app.sh
+    db/test-formularios-f3c-app.sh
+    db/test-formularios-f4a-app.sh
+    db/test-formularios-f4b-app.sh
+    db/test-formularios-f4c-app.sh
+    db/test-formularios-f4c2-app.sh
+    db/test-resumen-ventas-dia.sh
+    db/test-resumen-dia-app.sh
+    db/test-verificar-orden-triggers.sh
+    db/test-credito-abonos.sh
+    db/test-credito-alta.sh
+    db/test-credito-esquema.sh
+    db/test-credito-perfil-guard.sh
+    db/test-credito-perfil.sh
+    db/test-credito-pos.sh
+    db/test-calculadora-credito.sh
+    db/test-login-concurrencia.sh
+)
+
+# Requieren condiciones especiales; no se incluyen automaticamente:
+# db/test-credito-abonos-concurrencia.sh: turno abierto por una persona.
+# db/test-compra-factura.sh: DB_ROOT_PASSWORD para clonar la base.
+# db/test-compras-cierre-atomico.sh: permisos para clonar la base (o root).
+# db/test-credito-cobro-app.sh: LAB_VENDOR_USER y LAB_VENDOR_PASSWORD.
+ESPECIALES=(
+    db/test-credito-abonos-concurrencia.sh
+    db/test-compra-factura.sh
+    db/test-compras-cierre-atomico.sh
+    db/test-credito-cobro-app.sh
 )
 
 TESTS=()
@@ -150,9 +186,11 @@ for t in "${ORDEN[@]}"; do
     [ -f "$t" ] && TESTS+=("$t")
 done
 ordenados=" ${ORDEN[*]} "
+especiales=" ${ESPECIALES[*]} "
 for t in db/test-*.sh; do
     [ "$t" = "db/test-run-all-tests.sh" ] && continue
     case "$ordenados" in *" $t "*) continue ;; esac
+    case "$especiales" in *" $t "*) continue ;; esac
     TESTS+=("$t")
 done
 
