@@ -251,6 +251,14 @@ viejo. Rango invertido → `ERROR: LA FECHA INICIAL NO PUEDE SER MAYOR A LA FINA
 > `MONTO_REALIZADO` y `COBRADO` pueden no coincidir aunque todo cuadre: una
 > venta de ayer cobrada hoy cae en días distintos.
 
+### `SP_RESUMEN_VENTAS_DIA(P_FECHA)`
+
+(25/12/2026, S41) Tres resultados: dinero activo por origen (contado,
+iniciales de fiadas y cuotas), cobros por método y ventas no canceladas por
+tipo. El saldo por cobrar es el saldo vigente de `VW_CUOTA_SALDO`, no un
+saldo histórico a la fecha consultada. Una fecha nula devuelve el mismo error
+que `SP_CIERRE_CAJA`. No filtra por turno ni caja física.
+
 ### `SP_REPORTE_PERIODO(P_DESDE, P_HASTA)`
 
 **Usada por la app.** Ventas `REALIZADA` en un rango **inclusive** por
