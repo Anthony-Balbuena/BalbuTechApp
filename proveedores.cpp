@@ -10,6 +10,7 @@
 
 #include "database.h"
 #include "seguridad.h"
+#include "formulario.h"
 #include "paginacion.h"
 #include "roles.h"
 #include "colores.h"
@@ -70,33 +71,59 @@ static void imprimirMenuProveedores(const vector<const OpcionProveedor*>& visibl
 static int imprimirProveedoresParaElegir();
 static int imprimirProveedoresParaEstado();
 
+// Las reglas difieren entre alta y edicion, como en los procedimientos.
+static string pedirProveedor(const string& prompt, string& valor, int campo, bool editar) {
+    for (;;) {
+        string nuevo = leerDatoSeguro(prompt);
+        if (!cin) throw CancelarOperacionException();
+        if (!editar || !nuevo.empty()) valor = nuevo;
+        if (editar && valor.empty()) return valor;
+        bool valido = true;
+        if (campo == 0) valido = valor.find_first_not_of(" \t\n\r\f\v") != string::npos;
+        if (campo == 1) valido = valor.find_first_not_of(editar ? " \t\n\r\f\v()-" : " ") != string::npos;
+        if (campo == 2) valido = valor.find_first_not_of(' ') != string::npos;
+        if (valido) return valor;
+        cout << (campo == 0 ? "El nombre no puede estar vacio." :
+                 campo == 1 ? "El telefono no puede estar vacio." : "El email no puede estar vacio.") << endl;
+    }
+}
+
 void registrarProveedor() {
     cout << "\n--- REGISTRO DE PROVEEDOR ---" << endl;
     try {
-        string nombre = leerDatoSeguro("Nombre completo: ");
-        string telefono = leerDatoSeguro("Telefono: ");
-        string email = leerDatoSeguro("Email: ");
-        string direccion = leerDatoSeguro("Direccion (Enter para omitir): ");
-
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_INSERTAR_PROVEEDOR(?,?,?,?)"));
-        pstmt->setString(1, nombre);
-        pstmt->setString(2, telefono);
-        pstmt->setString(3, email);
-
-        if (direccion.empty()) {
-            pstmt->setNull(4, sql::DataType::VARCHAR);
-        } else {
-            pstmt->setString(4, direccion);
+        string nombre, telefono, email, direccion;
+        Formulario formulario = {
+            {"Nombre", "", [&]() { return pedirProveedor("Nombre completo: ", nombre, 0, false); }},
+            {"Telefono", "", [&]() { return pedirProveedor("Telefono: ", telefono, 1, false); }},
+            {"Email", "", [&]() { return pedirProveedor("Email: ", email, 2, false); }},
+            {"Direccion", "", [&]() { return pedirProveedor("Direccion (Enter para omitir): ", direccion, 3, false); }}
+        };
+        pedirTodos(formulario);
+        for (;;) {
+            string respuesta;
+            try {
+                unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_INSERTAR_PROVEEDOR(?,?,?,?)"));
+                pstmt->setString(1, nombre);
+                pstmt->setString(2, telefono);
+                pstmt->setString(3, email);
+                if (direccion.empty()) pstmt->setNull(4, sql::DataType::VARCHAR); else pstmt->setString(4, direccion);
+                respuesta = Recogermensaje(pstmt.get());
+                if (respuesta.rfind("Error DB:", 0) != 0 && respuesta.rfind("ERROR:", 0) != 0) {
+                    cout << "\n--------------------------------------------" << endl;
+                    cout << ">>> " << respuesta << " <<<" << endl;
+                    cout << "--------------------------------------------" << endl;
+                    drenarResultados(pstmt.get());
+                    break;
+                }
+            } catch (const sql::SQLException& e) { respuesta = e.what(); }
+            if (!corregirTrasError(formulario, respuesta)) {
+                cout << "Proveedor no guardado." << endl;
+                return;
+            }
         }
-
-        string respuesta = Recogermensaje(pstmt.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
-        drenarResultados(pstmt.get());
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        cout << "Proveedor no guardado." << endl;
     } catch (const invalid_argument&) {
         cout << "\n[!] Los datos ingresados no son válidos." << endl;
     } catch (const exception &e) {
@@ -111,31 +138,42 @@ void actualizarProveedor() {
             cout << "\n[!] No hay proveedores registrados." << endl;
             return;
         }
-
         string idStr = leerDatoSeguro("ID del proveedor: ");
         int idProveedor = stoi(idStr);
-
-        string nombre = leerDatoSeguro("Nuevo nombre (Enter para omitir): ");
-        string telefono = leerDatoSeguro("Nuevo telefono (Enter para omitir): ");
-        string email = leerDatoSeguro("Nuevo email (Enter para omitir): ");
-        string direccion = leerDatoSeguro("Nueva direccion (Enter para omitir): ");
-
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_PROVEEDOR(?,?,?,?,?)"));
-        pstmt->setInt(1, idProveedor);
-
-        if (nombre.empty()) pstmt->setNull(2, sql::DataType::VARCHAR); else pstmt->setString(2, nombre);
-        if (telefono.empty()) pstmt->setNull(3, sql::DataType::VARCHAR); else pstmt->setString(3, telefono);
-        if (email.empty()) pstmt->setNull(4, sql::DataType::VARCHAR); else pstmt->setString(4, email);
-        if (direccion.empty()) pstmt->setNull(5, sql::DataType::VARCHAR); else pstmt->setString(5, direccion);
-
-        string respuesta = Recogermensaje(pstmt.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
-        drenarResultados(pstmt.get());
+        string nombre, telefono, email, direccion;
+        Formulario formulario = {
+            {"Nombre", "", [&]() { return pedirProveedor("Nuevo nombre (Enter para omitir): ", nombre, 0, true); }},
+            {"Telefono", "", [&]() { return pedirProveedor("Nuevo telefono (Enter para omitir): ", telefono, 1, true); }},
+            {"Email", "", [&]() { return pedirProveedor("Nuevo email (Enter para omitir): ", email, 2, true); }},
+            {"Direccion", "", [&]() { return pedirProveedor("Nueva direccion (Enter para omitir): ", direccion, 3, true); }}
+        };
+        pedirTodos(formulario);
+        for (;;) {
+            string respuesta;
+            try {
+                unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_PROVEEDOR(?,?,?,?,?)"));
+                pstmt->setInt(1, idProveedor);
+                if (nombre.empty()) pstmt->setNull(2, sql::DataType::VARCHAR); else pstmt->setString(2, nombre);
+                if (telefono.empty()) pstmt->setNull(3, sql::DataType::VARCHAR); else pstmt->setString(3, telefono);
+                if (email.empty()) pstmt->setNull(4, sql::DataType::VARCHAR); else pstmt->setString(4, email);
+                if (direccion.empty()) pstmt->setNull(5, sql::DataType::VARCHAR); else pstmt->setString(5, direccion);
+                respuesta = Recogermensaje(pstmt.get());
+                if (respuesta.rfind("Error DB:", 0) != 0 && respuesta.rfind("ERROR:", 0) != 0) {
+                    cout << "\n--------------------------------------------" << endl;
+                    cout << ">>> " << respuesta << " <<<" << endl;
+                    cout << "--------------------------------------------" << endl;
+                    drenarResultados(pstmt.get());
+                    break;
+                }
+            } catch (const sql::SQLException& e) { respuesta = e.what(); }
+            if (!corregirTrasError(formulario, respuesta)) {
+                cout << "Proveedor no actualizado." << endl;
+                return;
+            }
+        }
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        cout << "Proveedor no actualizado." << endl;
     } catch (const invalid_argument&) {
         cout << "\n[!] El ID debe ser numérico." << endl;
     } catch (const exception &e) {

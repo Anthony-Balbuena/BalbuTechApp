@@ -10,6 +10,7 @@
 
 #include "database.h"
 #include "seguridad.h"
+#include "formulario.h"
 #include "roles.h"
 #include "colores.h"
 #include "tabla.h"
@@ -67,36 +68,79 @@ static void imprimirMenuCategorias(const vector<const OpcionCategoria*>& visible
 
 }  // namespace
 
+// CHAR_LENGTH cuenta caracteres UTF-8, no bytes.
+static size_t caracteresCategoria(const string& texto, bool normalizar) {
+    size_t cantidad = 0;
+    bool espacio = false;
+    size_t inicio = 0, fin = texto.size();
+    if (normalizar) {
+        while (inicio < fin && texto[inicio] == ' ') ++inicio;
+        while (fin > inicio && texto[fin - 1] == ' ') --fin;
+    }
+    for (size_t i = inicio; i < fin; ++i) {
+        unsigned char c = static_cast<unsigned char>(texto[i]);
+        if (normalizar && (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v')) {
+            if (!espacio) ++cantidad;
+            espacio = true;
+        } else {
+            if ((c & 0xc0) != 0x80) ++cantidad;
+            espacio = false;
+        }
+    }
+    return cantidad;
+}
+
+static string pedirCategoria(const string& prompt, string& valor, int campo, bool editar) {
+    for (;;) {
+        string nuevo = leerDatoSeguro(prompt);
+        if (!cin) throw CancelarOperacionException();
+        if (!editar || !nuevo.empty()) valor = nuevo;
+        if (editar && valor.empty()) return valor;
+        size_t largo = caracteresCategoria(valor, campo != 2);
+        if (campo == 0 && valor.find_first_not_of(" \t\n\r\f\v") == string::npos) {
+            cout << (editar ? "ERROR: EL NOMBRE NO PUEDE ESTAR VACÍO." : "ERROR: EL NOMBRE ES OBLIGATORIO.") << endl;
+        } else if (largo > (campo == 0 ? 50u : campo == 1 ? 100u : 255u)) {
+            cout << (campo == 0 ? "ERROR: EL NOMBRE NO PUEDE PASAR DE 50 CARACTERES." :
+                     campo == 1 ? "ERROR: LA DESCRIPCION NO PUEDE PASAR DE 100 CARACTERES." :
+                                  "ERROR: EL ICONO NO PUEDE PASAR DE 255 CARACTERES.") << endl;
+        } else return valor;
+    }
+}
+
 void registrarCategoria() {
     cout << "\n--- REGISTRO DE CATEGORIA ---" << endl;
     try {
-        string nombre = leerDatoSeguro("Nombre de la categoria: ");
-        string descripcion = leerDatoSeguro("Descripcion (Enter para omitir): ");
-        string icono = leerDatoSeguro("Icono (Enter para omitir): ");
-
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_INSERTAR_CATEGORIA(?, ?, ?)"));
-        pstmt->setString(1, nombre);
-
-        if (descripcion.empty()) {
-            pstmt->setNull(2, sql::DataType::VARCHAR);
-        } else {
-            pstmt->setString(2, descripcion);
+        string nombre, descripcion, icono;
+        Formulario formulario = {
+            {"Nombre", "", [&]() { return pedirCategoria("Nombre de la categoria: ", nombre, 0, false); }},
+            {"Descripcion", "", [&]() { return pedirCategoria("Descripcion (Enter para omitir): ", descripcion, 1, false); }},
+            {"Icono", "", [&]() { return pedirCategoria("Icono (Enter para omitir): ", icono, 2, false); }}
+        };
+        pedirTodos(formulario);
+        for (;;) {
+            string respuesta;
+            try {
+                unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_INSERTAR_CATEGORIA(?, ?, ?)"));
+                pstmt->setString(1, nombre);
+                if (descripcion.empty()) pstmt->setNull(2, sql::DataType::VARCHAR); else pstmt->setString(2, descripcion);
+                if (icono.empty()) pstmt->setNull(3, sql::DataType::VARCHAR); else pstmt->setString(3, icono);
+                respuesta = Recogermensaje(pstmt.get());
+                if (respuesta.rfind("Error DB:", 0) != 0 && respuesta.rfind("ERROR:", 0) != 0) {
+                    cout << "\n--------------------------------------------" << endl;
+                    cout << ">>> " << respuesta << " <<<" << endl;
+                    cout << "--------------------------------------------" << endl;
+                    drenarResultados(pstmt.get());
+                    break;
+                }
+            } catch (const sql::SQLException& e) { respuesta = e.what(); }
+            if (!corregirTrasError(formulario, respuesta)) {
+                cout << "Categoria no guardada." << endl;
+                return;
+            }
         }
-
-        if (icono.empty()) {
-            pstmt->setNull(3, sql::DataType::VARCHAR);
-        } else {
-            pstmt->setString(3, icono);
-        }
-
-        string respuesta = Recogermensaje(pstmt.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
-        drenarResultados(pstmt.get());
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        cout << "Categoria no guardada." << endl;
     } catch (const exception &e) {
         cout << "\n[!] Error al registrar categoria: " << e.what() << endl;
     }
@@ -107,40 +151,38 @@ void actualizarCategoria() {
     try {
         string idStr = leerDatoSeguro("ID de la categoria: ");
         int idCategoria = stoi(idStr);
-
-        string nombre = leerDatoSeguro("Nuevo nombre (Enter para omitir): ");
-        string descripcion = leerDatoSeguro("Nueva descripcion (Enter para omitir): ");
-        string icono = leerDatoSeguro("Nuevo icono (Enter para omitir): ");
-
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_CATEGORIA(?, ?, ?, ?)"));
-        pstmt->setInt(1, idCategoria);
-
-        if (nombre.empty()) {
-            pstmt->setNull(2, sql::DataType::VARCHAR);
-        } else {
-            pstmt->setString(2, nombre);
+        string nombre, descripcion, icono;
+        Formulario formulario = {
+            {"Nombre", "", [&]() { return pedirCategoria("Nuevo nombre (Enter para omitir): ", nombre, 0, true); }},
+            {"Descripcion", "", [&]() { return pedirCategoria("Nueva descripcion (Enter para omitir): ", descripcion, 1, true); }},
+            {"Icono", "", [&]() { return pedirCategoria("Nuevo icono (Enter para omitir): ", icono, 2, true); }}
+        };
+        pedirTodos(formulario);
+        for (;;) {
+            string respuesta;
+            try {
+                unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_CATEGORIA(?, ?, ?, ?)"));
+                pstmt->setInt(1, idCategoria);
+                if (nombre.empty()) pstmt->setNull(2, sql::DataType::VARCHAR); else pstmt->setString(2, nombre);
+                if (descripcion.empty()) pstmt->setNull(3, sql::DataType::VARCHAR); else pstmt->setString(3, descripcion);
+                if (icono.empty()) pstmt->setNull(4, sql::DataType::VARCHAR); else pstmt->setString(4, icono);
+                respuesta = Recogermensaje(pstmt.get());
+                if (respuesta.rfind("Error DB:", 0) != 0 && respuesta.rfind("ERROR:", 0) != 0) {
+                    cout << "\n--------------------------------------------" << endl;
+                    cout << ">>> " << respuesta << " <<<" << endl;
+                    cout << "--------------------------------------------" << endl;
+                    drenarResultados(pstmt.get());
+                    break;
+                }
+            } catch (const sql::SQLException& e) { respuesta = e.what(); }
+            if (!corregirTrasError(formulario, respuesta)) {
+                cout << "Categoria no actualizada." << endl;
+                return;
+            }
         }
-
-        if (descripcion.empty()) {
-            pstmt->setNull(3, sql::DataType::VARCHAR);
-        } else {
-            pstmt->setString(3, descripcion);
-        }
-
-        if (icono.empty()) {
-            pstmt->setNull(4, sql::DataType::VARCHAR);
-        } else {
-            pstmt->setString(4, icono);
-        }
-
-        string respuesta = Recogermensaje(pstmt.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
-        drenarResultados(pstmt.get());
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        cout << "Categoria no actualizada." << endl;
     } catch (const invalid_argument&) {
         cout << "\n[!] El ID debe ser numérico." << endl;
     } catch (const exception &e) {
