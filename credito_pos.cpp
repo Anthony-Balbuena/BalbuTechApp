@@ -25,6 +25,7 @@ using namespace std;
 namespace {
 
 const string MOTIVO_SIN_CEDULA = "EL CLIENTE NECESITA CEDULA PARA COMPRAR FIADO.";
+const string MOTIVO_ANTIGUEDAD = "EL CLIENTE TIENE MENOS DE 6 MESES EN SU EMPLEO ACTUAL: NO CALIFICA PARA VENTA FIADA.";
 
 struct Cotizacion {
     string estado;
@@ -141,16 +142,22 @@ bool cargarCedula(int idCliente, bool confirmar = false)
     return false;
 }
 
-// S27: despues de guardar el perfil, cuanto se le puede fiar al cliente
-// (la base ya lo redondea hacia abajo a multiplo de 500). Solo informa.
-void mostrarMontoMaximo(int idCliente)
+// S27: despues de guardar el perfil, informar el monto; S40: rechazar
+// antes del carrito solo por el motivo de antiguedad devuelto por la base.
+bool mostrarMontoMaximo(int idCliente, bool mostrarDetalle)
 {
+    bool permiteContinuar = true;
     try {
         unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
             "CALL 45_SP_MONTO_MAXIMO_FIAR(?)"));
         p->setInt(1, idCliente);
         unique_ptr<sql::ResultSet> r(p->executeQuery());
         if (r->next()) {
+            const string motivo = columna(r.get(), "MOTIVO");
+            if (motivo == MOTIVO_ANTIGUEDAD) {
+                cout << '\n' << ROJO << "El cliente tiene menos de 6 meses en su empleo actual: no califica para venta fiada." << RESET << endl;
+                permiteContinuar = false;
+            } else if (mostrarDetalle) {
             cout << "Cliente #" << idCliente << " | Cedula " << columna(r.get(), "CEDULA")
                  << " | " << columna(r.get(), "NOMBRE") << endl;
             const string capacidad = columna(r.get(), "CAPACIDAD_MENSUAL");
@@ -163,13 +170,15 @@ void mostrarMontoMaximo(int idCliente)
             if (!monto.empty())
                 cout << VERDE << "Se le puede fiar en total hasta: RD$" << monto << RESET << endl;
             else
-                cout << "No se puede calcular cuanto se le puede fiar en total: " << columna(r.get(), "MOTIVO") << endl;
+                cout << "No se puede calcular cuanto se le puede fiar en total: " << motivo << endl;
+            }
         }
         r.reset();
         drenarResultados(p.get());
     } catch (const sql::SQLException &e) {
         cout << ROJO << "No se pudo calcular el monto a fiar: " << e.what() << RESET << endl;
     }
+    return permiteContinuar;
 }
 
 void mostrarCotizacion(const Cotizacion &q)
@@ -329,7 +338,7 @@ bool seleccionarClienteCredito(int &idCliente)
         }
         if (existe) {
             string actualizar = leerDatoSeguro("Actualizar perfil? (s/n): ");
-            if (actualizar != "s" && actualizar != "S") return true;
+            if (actualizar != "s" && actualizar != "S") return mostrarMontoMaximo(idCliente, false);
         } else cout << "El cliente no tiene perfil de credito." << endl;
         Centavos ingreso = 0;
         if (!leerMonto("Ingreso neto mensual (RD$): ", ingreso) || ingreso <= 0) return false;
@@ -347,9 +356,9 @@ bool seleccionarClienteCredito(int &idCliente)
         drenarResultados(p.get());
         if (ok) {
             cout << "Perfil de credito guardado." << endl;
-            mostrarMontoMaximo(idCliente);
+            return mostrarMontoMaximo(idCliente, true);
         }
-        return ok;
+        return false;
     } catch (const sql::SQLException &e) {
         cout << ROJO << e.what() << RESET << endl;
         return false;

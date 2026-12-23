@@ -212,6 +212,59 @@ cotizacion() {
     esperar "$out" "Tasa candidata" || return 1
 }
 
+# S40: rechazar antes del carrito tanto al cargar como al guardar el perfil.
+fecha_s40="$(N 'SELECT CURDATE() - INTERVAL 3 MONTH;')"
+N "UPDATE PERFIL_CREDITO_CLIENTE SET FECHA_INICIO_EMPLEO='$fecha_s40' WHERE ID_CLIENTE=$cli2;" >/dev/null
+for perfil_s40 in existente actualizado; do
+    out_s40="$TMP/s40-$perfil_s40.txt"
+    abrir_app "$out_s40"
+    escribir '\n13\n20\n'
+    if esperar "$out_s40" 'ID cliente: '; then
+        escribir "$cli2\n"
+        if esperar "$out_s40" 'Actualizar perfil'; then
+            if [ "$perfil_s40" = actualizado ]; then
+                escribir "s\n123456\n$fecha_s40\ns\n"
+                esperar "$out_s40" 'Perfil de credito guardado.' || fallo 'S40 perfil' 'no guardo el perfil'
+            else
+                escribir 'n\n'
+            fi
+            esperar "$out_s40" 'El cliente tiene menos de 6 meses en su empleo actual: no califica para venta fiada.' || fallo 'S40 antiguedad' 'no informo el rechazo'
+        else
+            fallo 'S40 antiguedad' 'no llego al perfil'
+        fi
+    else
+        fallo 'S40 antiguedad' 'no llego a cliente'
+    fi
+    escribir '0\n0\n0\n'; cerrar_app
+    sed 's/\x1b\[[0-9;]*m//g' "$out_s40" | grep -qxF 'El cliente tiene menos de 6 meses en su empleo actual: no califica para venta fiada.' && ok "S40 $perfil_s40 mensaje exacto" || fallo "S40 $perfil_s40" 'mensaje no es una linea exacta'
+    grep -qF 'Producto: ' "$out_s40" && fallo "S40 $perfil_s40" 'pidio producto' || ok "S40 $perfil_s40 sin carrito"
+    igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli2;")" 0 "S40 $perfil_s40 sin venta"
+    igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2;")" 0 "S40 $perfil_s40 sin financiamiento"
+done
+igual "$(N "SELECT CONCAT(INGRESO_NETO_MENSUAL, '|', FECHA_INICIO_EMPLEO) FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE=$cli2;")" "123456.00|$fecha_s40" 'S40 guarda el perfil antes del rechazo'
+
+# El limite inclusivo de seis meses llega al carrito y se cancela vacio.
+N "UPDATE PERFIL_CREDITO_CLIENTE SET FECHA_INICIO_EMPLEO=CURDATE() - INTERVAL 6 MONTH WHERE ID_CLIENTE=$cli2;" >/dev/null
+out_s40="$TMP/s40-seis-meses.txt"
+abrir_app "$out_s40"
+escribir '\n13\n20\n'
+if esperar "$out_s40" 'ID cliente: '; then
+    escribir "$cli2\n"
+    if esperar "$out_s40" 'Actualizar perfil'; then
+        escribir 'n\n'
+        esperar "$out_s40" 'Producto: ' && ok 'S40 seis meses llega al carrito' || fallo 'S40 seis meses' 'no llego al carrito'
+        escribir '\n'
+    else
+        fallo 'S40 seis meses' 'no llego al perfil'
+    fi
+else
+    fallo 'S40 seis meses' 'no llego a cliente'
+fi
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli2;")" 0 'S40 seis meses cancelado sin venta'
+igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2;")" 0 'S40 seis meses cancelado sin financiamiento'
+N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=100000, FECHA_INICIO_EMPLEO=CURDATE() - INTERVAL 24 MONTH WHERE ID_CLIENTE=$cli2;" >/dev/null
+
 # ===========================================================================
 # CASO 1: venta fiada completa
 # ===========================================================================
