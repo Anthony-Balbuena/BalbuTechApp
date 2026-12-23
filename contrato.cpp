@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <map>
 #include <limits>
+#include <cmath>
 #include <mysql_connection.h>
 #include <cppconn/prepared_statement.h>
 #include <cppconn/resultset.h>
@@ -19,6 +20,7 @@
 #include "contrato.h"
 #include "database.h"
 #include "seguridad.h"
+#include "formulario.h"
 #include "colores.h"
 #include "tabla.h"
 
@@ -434,6 +436,13 @@ static bool esCedulaValida(const string &c) {
     return true;
 }
 
+// VARCHAR mide caracteres UTF-8, no bytes.
+static size_t caracteresUTF8(const string &s) {
+    return count_if(s.begin(), s.end(), [](char c) {
+        return (static_cast<unsigned char>(c) & 0xc0) != 0x80;
+    });
+}
+
 // Pregunta un campo con el valor del borrador como default. Enter lo deja.
 static string cotejarCampo(const string &etiqueta, const string &actual) {
     string v = recortar(leerDatoSeguro(etiqueta + " [" + actual + "]: "));
@@ -790,69 +799,96 @@ void subirContratoUI() {
         cout << "(Enter deja el valor del borrador; escribi el valor si el papel "
                 "dice otra cosa.)" << endl;
 
-        string nombre = cotejarCampo("Nombre", b.at("nombre"));
-
-        string cedula;
-        while (true) {
-            cedula = cotejarCampo("Cedula", b.at("cedula"));
-            if (esCedulaValida(cedula)) break;
-            cout << ROJO << "La cedula debe tener 11 digitos, sin guiones ni espacios."
-                 << RESET << endl;
-        }
-
-        string cargo = cotejarCampo("Cargo", b.at("cargo"));
-
-        double salario = 0;
-        {
-            double originalMonto = 0;
-            try {
-                originalMonto = stod(b.at("salario"));
-            } catch (const exception &) {
-                cout << ROJO << "El borrador tiene un salario invalido: '"
-                     << b.at("salario") << "'." << RESET << endl;
-                return;
-            }
-            ostringstream porDef;
-            porDef << fixed << setprecision(2) << originalMonto;
-            salario = pedirMontoObligatorio("Salario pactado", porDef.str());
-        }
-
-        string tipo;
-        while (true) {
-            tipo = cotejarCampo("Tipo (FIJO/TEMPORAL)", b.at("tipo"));
-            for (char &c : tipo) c = (char)toupper((unsigned char)c);
-            if (tipo == "FIJO" || tipo == "TEMPORAL") break;
-            cout << ROJO << "El tipo debe ser FIJO o TEMPORAL." << RESET << endl;
-        }
-
+        string nombre, cedula, cargo, tipo, fecha, telefono, email;
+        double salario = 0, originalMonto = 0;
         long meses = 0;
-        if (tipo == "TEMPORAL") {
-            string porDef = (b.count("meses") && !b.at("meses").empty()) ? b.at("meses") : "12";
-            while (true) {
+        try { originalMonto = stod(b.at("salario")); }
+        catch (const exception &) {
+            cout << ROJO << "El borrador tiene un salario invalido: '" << b.at("salario") << "'." << RESET << endl;
+            return;
+        }
+        ostringstream porDefSalario;
+        porDefSalario << fixed << setprecision(2) << originalMonto;
+        auto pedirMeses = [&]() {
+            string porDef = meses > 0 ? to_string(meses) :
+                (b.count("meses") && !b.at("meses").empty() && b.at("meses") != "0" ? b.at("meses") : "12");
+            for (;;) {
                 string s = cotejarCampo("Duracion en meses", porDef);
                 try {
                     size_t usado = 0;
                     long v = stol(s, &usado);
-                    if (usado != s.size() || v < 1) throw invalid_argument("rango");
-                    meses = v;
-                    break;
+                    if (usado != s.size() || v < 1 || v > numeric_limits<int>::max()) throw invalid_argument("rango");
+                    meses = v; return to_string(meses);
                 } catch (const exception &) {
                     cout << ROJO << "Duracion invalida: use meses (12 = 1 año)." << RESET << endl;
                 }
             }
-        }
-
-        string fecha;
-        while (true) {
-            fecha = cotejarCampo("Fecha de ingreso (AAAA-MM-DD)", b.at("fecha_ingreso"));
-            if (esFechaISO(fecha)) break;
-            cout << ROJO << "Formato invalido: use AAAA-MM-DD (ej. 2026-11-01)." << RESET << endl;
-        }
-
-        string telefono = cotejarCampo(
-            "Telefono", (b.count("telefono") && !b.at("telefono").empty()) ? b.at("telefono") : "-");
-        string email = cotejarCampo(
-            "Email", (b.count("email") && !b.at("email").empty()) ? b.at("email") : "-");
+        };
+        Formulario formulario = {
+            {"Nombre", "", [&]() {
+                for (;;) {
+                    nombre = cotejarCampo("Nombre", nombre.empty() ? b.at("nombre") : nombre);
+                    if (!recortar(nombre).empty() && caracteresUTF8(nombre) <= 100) return nombre;
+                    cout << ROJO << "Nombre obligatorio (maximo 100 caracteres)." << RESET << endl;
+                }
+            }},
+            {"Cedula", "", [&]() {
+                for (;;) {
+                    cedula = cotejarCampo("Cedula", cedula.empty() ? b.at("cedula") : cedula);
+                    if (!recortar(cedula).empty() && caracteresUTF8(cedula) <= 20) return cedula;
+                    cout << ROJO << "Cedula obligatoria (maximo 20 caracteres)." << RESET << endl;
+                }
+            }},
+            {"Cargo", "", [&]() {
+                for (;;) {
+                    cargo = cotejarCampo("Cargo", cargo.empty() ? b.at("cargo") : cargo);
+                    if (caracteresUTF8(cargo) <= 50) return cargo;
+                    cout << ROJO << "Cargo demasiado largo (maximo 50 caracteres)." << RESET << endl;
+                }
+            }},
+            {"Salario", "", [&]() {
+                for (;;) {
+                    salario = pedirMontoObligatorio("Salario pactado", porDefSalario.str());
+                    if (isfinite(salario) && salario >= 0.005 && salario < 99999999.995) return to_string(salario);
+                    cout << ROJO << "El salario debe ser mayor a 0 y menor a 100,000,000." << RESET << endl;
+                }
+            }},
+            {"Tipo", "", [&]() {
+                for (;;) {
+                    tipo = cotejarCampo("Tipo (FIJO/TEMPORAL)", tipo.empty() ? b.at("tipo") : tipo);
+                    for (char &c : tipo) c = (char)toupper((unsigned char)c);
+                    if (tipo == "FIJO" || tipo == "TEMPORAL") return tipo;
+                    cout << ROJO << "El tipo debe ser FIJO o TEMPORAL." << RESET << endl;
+                }
+            }},
+            {"Meses", "", [&]() { return tipo == "TEMPORAL" ? pedirMeses() : string("0"); }},
+            {"Fecha de ingreso", "", [&]() {
+                for (;;) {
+                    fecha = cotejarCampo("Fecha de ingreso (AAAA-MM-DD)", fecha.empty() ? b.at("fecha_ingreso") : fecha);
+                    if (esFechaISO(fecha)) {
+                        int y = stoi(fecha.substr(0,4)), m = stoi(fecha.substr(5,2)), d = stoi(fecha.substr(8,2));
+                        const int dias[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+                        if (y >= 1000 && d <= dias[m-1] + (m == 2 && (y%400 == 0 || (y%4 == 0 && y%100 != 0)))) return fecha;
+                    }
+                    cout << ROJO << "Formato invalido: use AAAA-MM-DD (ej. 2026-11-01)." << RESET << endl;
+                }
+            }},
+            {"Telefono", "", [&]() {
+                for (;;) {
+                    telefono = cotejarCampo("Telefono", telefono.empty() ? (b.count("telefono") && !b.at("telefono").empty() ? b.at("telefono") : "-") : telefono);
+                    if (caracteresUTF8(telefono) <= 20) return telefono;
+                    cout << ROJO << "Telefono demasiado largo (maximo 20 caracteres)." << RESET << endl;
+                }
+            }},
+            {"Email", "", [&]() {
+                for (;;) {
+                    email = cotejarCampo("Email", email.empty() ? (b.count("email") && !b.at("email").empty() ? b.at("email") : "-") : email);
+                    if (caracteresUTF8(email) <= 100) return email;
+                    cout << ROJO << "Email demasiado largo (maximo 100 caracteres)." << RESET << endl;
+                }
+            }}
+        };
+        pedirTodos(formulario);
 
         // 4. Resumen de diferencias
         vector<string> cambios;
@@ -891,26 +927,48 @@ void subirContratoUI() {
         }
 
         // 5. Escaneo opcional (lo archiva RRHH; la app solo guarda la ruta)
-        string rutaDoc = copiarEscaneo(cedula, fecha);
-        if (rutaDoc.empty()) rutaDoc = b.count("html") ? b.at("html") : "";
+        string escaneo = copiarEscaneo(cedula, fecha);
+        string rutaDoc = escaneo.empty() ? (b.count("html") ? b.at("html") : "") : escaneo;
 
-        // 6. Registrar: el SP vincula si el empleado ya existe; si no, deja
-        //    ID_EMPLEADO NULL y el alta lo engancha despues.
-        std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
-            "CALL SP_SUBIR_CONTRATO(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
-        ps->setString(1, nombre);
-        ps->setString(2, cedula);
-        ps->setString(3, cargo);
-        ps->setDouble(4, salario);
-        ps->setString(5, telefono);
-        ps->setString(6, email);
-        ps->setString(7, fecha);
-        ps->setString(8, tipo);
-        if (tipo == "TEMPORAL") ps->setInt(9, (int)meses);
-        else ps->setNull(9, sql::DataType::INTEGER);
-        ps->setString(10, rutaDoc);
-        string msg = Recogermensaje(ps.get());
-        cout << "\n" << msg << endl;
+        // El mismo escaneo se conserva entre intentos y solo se elimina al cancelar.
+        string msg;
+        for (;;) {
+            try {
+                if (tipo == "TEMPORAL" && meses == 0) formulario[5].valor = pedirMeses();
+                std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+                    "CALL SP_SUBIR_CONTRATO(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+                ps->setString(1, nombre); ps->setString(2, cedula); ps->setString(3, cargo);
+                ps->setDouble(4, salario); ps->setString(5, telefono); ps->setString(6, email);
+                ps->setString(7, fecha); ps->setString(8, tipo);
+                if (tipo == "TEMPORAL") ps->setInt(9, (int)meses);
+                else ps->setNull(9, sql::DataType::INTEGER);
+                ps->setString(10, rutaDoc);
+                msg = Recogermensaje(ps.get());
+                drenarResultados(ps.get());
+                if (msg.rfind("EXITO", 0) == 0) { cout << "\n" << msg << endl; break; }
+            } catch (const sql::SQLException &e) { msg = e.what(); }
+            catch (const CancelarOperacionException &) {
+                if (!escaneo.empty()) {
+                    error_code ec;
+                    fs::remove(escaneo, ec);
+                    if (ec) cout << ROJO << "No se pudo eliminar el escaneo " << escaneo << ": " << ec.message() << RESET << endl;
+                }
+                cout << "Contrato no guardado." << endl;
+                return;
+            }
+            bool corregir = false;
+            try { corregir = corregirTrasError(formulario, msg); }
+            catch (const CancelarOperacionException &) { corregir = false; }
+            if (!corregir) {
+                if (!escaneo.empty()) {
+                    error_code ec;
+                    fs::remove(escaneo, ec);
+                    if (ec) cout << ROJO << "No se pudo eliminar el escaneo " << escaneo << ": " << ec.message() << RESET << endl;
+                }
+                cout << "Contrato no guardado." << endl;
+                return;
+            }
+        }
 
         // 7. Si salio bien, el borrador deja de estar pendiente
         if (msg.rfind("EXITO", 0) == 0) {
@@ -930,8 +988,8 @@ void subirContratoUI() {
             }
         }
 
-    } catch (const CancelarOperacionException &e) {
-        cout << "\n[!] " << e.what() << endl;
+    } catch (const CancelarOperacionException &) {
+        cout << "Contrato no guardado." << endl;
     } catch (const exception &e) {
         cout << ROJO << "No se pudo registrar el contrato: " << e.what() << RESET << endl;
     }
