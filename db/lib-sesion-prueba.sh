@@ -22,6 +22,8 @@ sesion_prueba_sql() {
 }
 
 # El llamador define sesion_prueba_db (mariadb -N -B); una cuenta a la vez.
+# Sin --force: la limpieza confia en que el primer error (IDs que no coinciden)
+# detenga el cliente antes de los DELETE y la transaccion se deshaga sola.
 sesion_prueba_usuario_crear() {
     local marca=${1:?Falta marca} rol=${2:-ADMIN} salida linea emp_linea rc=0
     [[ $marca =~ ^[a-zA-Z0-9_-]{1,40}$ && $rol =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
