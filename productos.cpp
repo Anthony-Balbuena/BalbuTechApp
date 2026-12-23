@@ -147,6 +147,24 @@ void registrarProducto() {
         int idMarca = 0, idCategoria = 0, idProveedor = 0, esRepuesto = 0;
         double compra = 0, precio = 0;
         bool exento = false;
+        bool corregirResumen = false;
+        auto mostrarResumenPrecio = [&]() {
+            try {
+                std::unique_ptr<sql::PreparedStatement> pt(globalCon->prepareStatement(
+                    "SELECT FN_TASA_ITBIS() AS TASA"));
+                std::unique_ptr<sql::ResultSet> rt(pt->executeQuery());
+                double tasa = 18.0;
+                if (rt->next()) tasa = rt->getDouble("TASA");
+                drenarResultados(pt.get());
+                if (exento) {
+                    cout << CIAN << "El cliente pagara: $" << (long long)llround(precio)
+                         << " (EXENTO de ITBIS)" << RESET << endl;
+                } else {
+                    cout << CIAN << "El cliente pagara: $" << (long long)llround(precio * (100.0 + tasa) / 100.0)
+                         << " (ITBIS incluido)" << RESET << endl;
+                }
+            } catch (...) {}
+        };
 
         Formulario formulario = {
             {"Nombre", "", [&]() {
@@ -191,27 +209,14 @@ void registrarProducto() {
             }},
             {"Precio de venta", "", [&]() {
                 precio = leerNumeroConIntentos("\nPrecio de venta del Producto $ (sin ITBIS): ", 0.01, 999999999.99);
+                corregirResumen = true;
                 return to_string(precio);
             }},
             {"Exento de ITBIS", "", [&]() {
                 exentoResp = leerDatoSeguro("\nExento de ITBIS? (s/N): ");
                 exento = (exentoResp == "s" || exentoResp == "S" ||
                           exentoResp == "si" || exentoResp == "SI");
-                try {
-                    std::unique_ptr<sql::PreparedStatement> pt(globalCon->prepareStatement(
-                        "SELECT FN_TASA_ITBIS() AS TASA"));
-                    std::unique_ptr<sql::ResultSet> rt(pt->executeQuery());
-                    double tasa = 18.0;
-                    if (rt->next()) tasa = rt->getDouble("TASA");
-                    drenarResultados(pt.get());
-                    if (exento) {
-                        cout << CIAN << "El cliente pagara: $" << (long long)llround(precio)
-                             << " (EXENTO de ITBIS)" << RESET << endl;
-                    } else {
-                        cout << CIAN << "El cliente pagara: $" << (long long)llround(precio * (100.0 + tasa) / 100.0)
-                             << " (ITBIS incluido)" << RESET << endl;
-                    }
-                } catch (...) {}
+                corregirResumen = true;
                 return exentoResp;
             }},
             {"Proveedor", "", [&]() {
@@ -230,6 +235,7 @@ void registrarProducto() {
             }}
         };
         pedirTodos(formulario);
+        mostrarResumenPrecio();
 
         string respuesta;
         for (;;) {
@@ -257,10 +263,12 @@ void registrarProducto() {
             } catch (const sql::SQLException& e) {
                 respuesta = e.what();
             }
+            corregirResumen = false;
             if (!corregirTrasError(formulario, respuesta)) {
                 cout << "Producto no guardado." << endl;
                 return;
             }
+            if (corregirResumen) mostrarResumenPrecio();
         }
 
         // (21/11/2026) Si se marco exento y el alta salio bien, se aplica el flag
@@ -388,27 +396,27 @@ void actualizarProducto() {
                 }
             }},
             {"Precio", "", [&]() {
-                vPrecio = leerNumeroConIntentos("Nuevo precio $ (Enter = omitir): ", 0.01, 999999999.99, &vPrecio);
+                vPrecio = leerNumeroConIntentos("Nuevo precio $ (Enter = " + mostrarNumero(vPrecio) + "): ", 0.01, 999999999.99, &vPrecio);
                 return mostrarNumero(vPrecio);
             }},
             {"Marca", "", [&]() {
                 double actual = vMarca;
-                vMarca = (int)leerNumeroConIntentos("Nueva Marca (ID NUMERO, Enter = omitir): ", 1, 999999999, &actual);
+                vMarca = (int)leerNumeroConIntentos("Nueva Marca (ID NUMERO, Enter = " + mostrarNumero(actual) + "): ", 1, 999999999, &actual);
                 return vMarca < 0 ? string("(sin cambio)") : to_string(vMarca);
             }},
             {"Categoria", "", [&]() {
                 double actual = vCat;
-                vCat = (int)leerNumeroConIntentos("Nueva Categoria (ID NUMERO, Enter = omitir): ", 1, 999999999, &actual);
+                vCat = (int)leerNumeroConIntentos("Nueva Categoria (ID NUMERO, Enter = " + mostrarNumero(actual) + "): ", 1, 999999999, &actual);
                 return vCat < 0 ? string("(sin cambio)") : to_string(vCat);
             }},
             {"Proveedor", "", [&]() {
                 double actual = vProv;
-                vProv = (int)leerNumeroConIntentos("Nuevo Proveedor (ID NUMERO, Enter para omitir): ", 1, 999999999, &actual);
+                vProv = (int)leerNumeroConIntentos("Nuevo Proveedor (ID NUMERO, Enter = " + mostrarNumero(actual) + "): ", 1, 999999999, &actual);
                 return vProv < 0 ? string("(sin cambio)") : to_string(vProv);
             }},
             {"Imagen", "", [&]() { pedirTexto("Nueva Imagen (ruta o URL, Enter para omitir): ", imagenRaw); return imagenRaw; }},
             {"Precio de compra", "", [&]() {
-                vCosto = leerNumeroConIntentos("Precio de compra $ (Enter para omitir): ", 0, 999999999.99, &vCosto);
+                vCosto = leerNumeroConIntentos("Precio de compra $ (Enter = " + mostrarNumero(vCosto) + "): ", 0, 999999999.99, &vCosto);
                 return mostrarNumero(vCosto);
             }},
             {"Repuesto de garantia", "", [&]() {
