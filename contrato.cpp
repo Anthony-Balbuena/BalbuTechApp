@@ -478,7 +478,39 @@ static double pedirMontoObligatorio(const string &etiqueta, const string &porDef
     }
 }
 
-// Copia el escaneo del papel a contratos/firmados/ y devuelve la ruta.
+// Una copia creada por esta operacion se elimina salvo que el SP la confirme.
+struct EscaneoCopiado {
+    string ruta;
+    bool confirmado = false;
+    ~EscaneoCopiado() noexcept {
+        if (!confirmado && !ruta.empty()) {
+            error_code ec;
+            std::filesystem::remove(ruta, ec);
+            if (ec) {
+                try { cerr << "No se pudo eliminar el escaneo " << ruta << ": " << ec.message() << endl; }
+                catch (...) {}
+            }
+        }
+    }
+};
+
+static string copiarEscaneo(const string &origen, const string &cedula,
+                            const string &fechaISO, const string &ext) {
+    namespace fs = std::filesystem;
+    error_code ec;
+    fs::create_directories("contratos/firmados", ec);
+    string destino = "contratos/firmados/FIRMADO_" + cedula + "_" + fechaISO + ext;
+    int n = 2;
+    while (fs::exists(destino, ec)) {
+        destino = "contratos/firmados/FIRMADO_" + cedula + "_" + fechaISO +
+                  "_" + to_string(n) + ext;
+        ++n;
+    }
+    fs::copy_file(origen, destino, fs::copy_options::none, ec);
+    if (ec) throw runtime_error("No se pudo copiar el escaneo: " + ec.message());
+    return destino;
+}
+
 // Enter = sin escaneo (devuelve ""). La app no guarda el archivo en la base.
 static string copiarEscaneo(const string &cedula, const string &fechaISO) {
     namespace fs = std::filesystem;
@@ -504,21 +536,13 @@ static string copiarEscaneo(const string &cedula, const string &fechaISO) {
             continue;
         }
 
-        fs::create_directories("contratos/firmados", ec);
-        string destino = "contratos/firmados/FIRMADO_" + cedula + "_" + fechaISO + ext;
-        int n = 2;
-        while (fs::exists(destino, ec)) {
-            destino = "contratos/firmados/FIRMADO_" + cedula + "_" + fechaISO +
-                      "_" + to_string(n) + ext;
-            ++n;
+        try {
+            string destino = copiarEscaneo(ruta, cedula, fechaISO, ext);
+            cout << "Escaneo guardado en: " << destino << endl;
+            return destino;
+        } catch (const runtime_error &e) {
+            cout << ROJO << e.what() << RESET << endl;
         }
-        fs::copy_file(ruta, destino, fs::copy_options::none, ec);
-        if (ec) {
-            cout << ROJO << "No se pudo copiar el escaneo: " << ec.message() << RESET << endl;
-            continue;
-        }
-        cout << "Escaneo guardado en: " << destino << endl;
-        return destino;
     }
 }
 
@@ -927,14 +951,28 @@ void subirContratoUI() {
         }
 
         // 5. Escaneo opcional (lo archiva RRHH; la app solo guarda la ruta)
-        string escaneo = copiarEscaneo(cedula, fecha);
-        string rutaDoc = escaneo.empty() ? (b.count("html") ? b.at("html") : "") : escaneo;
+        EscaneoCopiado escaneo;
+        escaneo.ruta = copiarEscaneo(cedula, fecha);
+        string identidadEscaneo = cedula + "_" + fecha;
 
-        // El mismo escaneo se conserva entre intentos y solo se elimina al cancelar.
         string msg;
         for (;;) {
             try {
                 if (tipo == "TEMPORAL" && meses == 0) formulario[5].valor = pedirMeses();
+                string identidadActual = cedula + "_" + fecha;
+                if (!escaneo.ruta.empty() && identidadActual != identidadEscaneo) {
+                    EscaneoCopiado nueva;
+                    string ext = fs::path(escaneo.ruta).extension().string();
+                    nueva.ruta = copiarEscaneo(escaneo.ruta, cedula, fecha, ext);
+                    error_code ec;
+                    fs::remove(escaneo.ruta, ec);
+                    if (ec) throw runtime_error("No se pudo eliminar el escaneo " + escaneo.ruta + ": " + ec.message());
+                    escaneo.ruta.swap(nueva.ruta);
+                    nueva.ruta.clear();
+                    identidadEscaneo = identidadActual;
+                    cout << "Escaneo guardado en: " << escaneo.ruta << endl;
+                }
+                string rutaDoc = escaneo.ruta.empty() ? (b.count("html") ? b.at("html") : "") : escaneo.ruta;
                 std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
                     "CALL SP_SUBIR_CONTRATO(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
                 ps->setString(1, nombre); ps->setString(2, cedula); ps->setString(3, cargo);
@@ -944,15 +982,11 @@ void subirContratoUI() {
                 else ps->setNull(9, sql::DataType::INTEGER);
                 ps->setString(10, rutaDoc);
                 msg = Recogermensaje(ps.get());
+                if (msg.rfind("EXITO", 0) == 0) escaneo.confirmado = true;
                 drenarResultados(ps.get());
                 if (msg.rfind("EXITO", 0) == 0) { cout << "\n" << msg << endl; break; }
             } catch (const sql::SQLException &e) { msg = e.what(); }
             catch (const CancelarOperacionException &) {
-                if (!escaneo.empty()) {
-                    error_code ec;
-                    fs::remove(escaneo, ec);
-                    if (ec) cout << ROJO << "No se pudo eliminar el escaneo " << escaneo << ": " << ec.message() << RESET << endl;
-                }
                 cout << "Contrato no guardado." << endl;
                 return;
             }
@@ -960,11 +994,6 @@ void subirContratoUI() {
             try { corregir = corregirTrasError(formulario, msg); }
             catch (const CancelarOperacionException &) { corregir = false; }
             if (!corregir) {
-                if (!escaneo.empty()) {
-                    error_code ec;
-                    fs::remove(escaneo, ec);
-                    if (ec) cout << ROJO << "No se pudo eliminar el escaneo " << escaneo << ": " << ec.message() << RESET << endl;
-                }
                 cout << "Contrato no guardado." << endl;
                 return;
             }

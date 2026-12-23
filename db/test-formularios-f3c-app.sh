@@ -114,15 +114,19 @@ caso_b() {
 # b2: rechazo con escaneo, cancelacion elimina solamente la copia.
 caso_b2() {
     printf 'PDF de prueba\n' >"$TMP/firmado.pdf"
-    fixture && generar && subir && pedir 'Salario pactado [' '' && resto && pedir 'Ruta del PDF firmado (Enter = sin escaneo): ' "$TMP/firmado.pdf" || return 1
+    fixture && generar && subir && pedir 'Salario pactado [' '' && resto || return 1
+    find contratos -type f -print0 | sort -z >"$TMP/b2-antes"
+    pedir 'Ruta del PDF firmado (Enter = sin escaneo): ' "$TMP/firmado.pdf" || return 1
     inicio="$cursor"; esperar_desde "$inicio" 'Que campo corrige? (numero, Enter = cancelar): ' || return 1
     local copia
     copia="$(sed 's/\x1b\[[0-9;]*m//g' "$TMP/out" | awk '/Escaneo guardado en: / {sub(/^.*Escaneo guardado en: /, ""); print}' | tail -1)"
     [ -f "$copia" ] || { fallo 'b2: copia creada'; return 1; }
     pedir 'Que campo corrige? (numero, Enter = cancelar): ' '' || return 1
-    ver "$inicio" 'Contrato no guardado.' 'b2: cancelado' || return 1
+    ver "$inicio" 'Contrato no guardado.' 'b2: cancelado' && volver || return 1
     [ ! -e "$copia" ] && ok 'b2: copia eliminada' || fallo 'b2: copia permanece'
     [ -f "$TMP/firmado.pdf" ] && ok 'b2: original intacto' || fallo 'b2: original perdido'
+    find contratos -type f -print0 | sort -z >"$TMP/b2-despues"
+    cmp -s "$TMP/b2-antes" "$TMP/b2-despues" && ok 'b2: inventario intacto' || fallo 'b2: inventario cambio'
     igual "$(fila "$cedula")" 0 'b2: sin fila'
 }
 # c: alta valida conserva HTML y renombra borrador.
@@ -135,7 +139,22 @@ caso_c() {
     subido="$(sed 's/\x1b\[[0-9;]*m//g' "$TMP/out" | awk '/Borrador marcado: / {sub(/^.*Borrador marcado: /, ""); print}' | tail -1)"
     [ -f "$html" ] && [ -f "$subido" ] && [ ! -e "${subido%.subido}.borrador" ] && ok 'c: archivos' || fallo 'c: archivos'
 }
-for caso in a b b2 c; do
+# d: un reintento con cedula corregida conserva el escaneo con el nombre correcto.
+caso_d() {
+    printf 'PDF de prueba\n' >"$TMP/firmado.pdf"
+    fixture && generar && subir && pedir 'Salario pactado [' '' && resto && pedir 'Ruta del PDF firmado (Enter = sin escaneo): ' "$TMP/firmado.pdf" || return 1
+    inicio="$cursor"; pedir 'Que campo corrige? (numero, Enter = cancelar): ' 2 && pedir 'Cedula [' "$corregida" || return 1
+    ver "$inicio" 'EXITO: CONTRATO #' 'd: corregido' || return 1
+    igual "$(fila "$corregida")" 1 'd: una fila corregida'
+    local documento anterior
+    documento="$(N "SELECT RUTA_DOCUMENTO FROM CONTRATOS WHERE ID_CONTRATO>$base_id AND NOMBRE='ZZ FORMF3C CASO' AND CEDULA='$corregida';")" || return 1
+    case "$documento" in contratos/firmados/FIRMADO_"$corregida"_2030-01-01*.pdf) ok 'd: nombre corregido';; *) fallo 'd: nombre incorrecto';; esac
+    [ -f "$documento" ] && ok 'd: archivo existe' || fallo 'd: archivo no existe'
+    anterior="$(find contratos/firmados -type f -name "FIRMADO_${cedula}_2030-01-01*.pdf" -print -quit)"
+    [ -z "$anterior" ] && ok 'd: sin copia anterior' || fallo 'd: copia anterior permanece'
+    [ -f "$TMP/firmado.pdf" ] && ok 'd: original intacto' || fallo 'd: original perdido'
+}
+for caso in a b b2 c d; do
     [ -z "${F3C_CASE:-}" ] || [ "$F3C_CASE" = "$caso" ] || continue
     "caso_$caso" || fallo "$caso: flujo incompleto"
     detener
