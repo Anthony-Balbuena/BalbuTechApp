@@ -215,17 +215,6 @@ stock.
 > **Escribe el historial a mano**, en vez de confiar en un trigger: una sola
 > fila por movimiento, con el antes/después correcto.
 
-#### `SP_KARDEX_PRODUCTO(P_ID_PRODUCTO)`
-
-**La app ya no la llama** (08/11/2026): la reemplazó `SP_KARDEX_PAGINADO`. Los
-**50** movimientos más recientes de un producto: `ID_MOVIMIENTO`, `PRODUCTO`,
-`FECHA`, `TIPO_MOVIMIENTO`, `CANTIDAD`, `EMPLEADO`, `OBSERVACION`.
-
-#### `SP_KARDEX_TODOS()`
-
-**La app ya no la llama** (08/11/2026), mismo motivo. Los **50** movimientos
-más recientes de todos los productos, mismo formato.
-
 #### `SP_KARDEX_PAGINADO(P_ID_PRODUCTO, P_PAGINA, P_POR_PAGINA)`
 
 (08/11/2026) Una página del kardex, del movimiento más nuevo al más viejo.

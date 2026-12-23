@@ -157,17 +157,17 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 | Módulo | Objetos | Qué guarda | App |
 |---|---|---|---|
 | [CATEGORIAS](<1-CATEGORIAS.md>) | 1T · 6SP | Categorías de producto. | ✅ |
-| [MARCAS](<2-MARCAS.md>) | 1T · 5SP | Marcas de producto. | ✅ |
+| [MARCAS](<2-MARCAS.md>) | 1T · 3SP | Marcas de producto. | ✅ |
 | [METODOS_PAGO](<4-METODOS_PAGO.md>) | 1T · 5SP | Efectivo, tarjeta, transferencia… | ✅ |
 | [PROVEEDORES](<5-PROVEEDORES.md>) | 1T · 4SP | Proveedores. | ✅ |
 | [CLIENTES](<7-CLIENTES.md>) | 1T · 4SP · 2TR | Clientes. | ✅ |
-| [PRODUCTOS](<9-PRODUCTOS.md>) | 2T · 17SP · 2TR · 1V | Productos, precio de venta y de compra, más el historial de estados (absorbe el 18). | ✅ |
+| [PRODUCTOS](<9-PRODUCTOS.md>) | 2T · 16SP · 2TR · 1V | Productos, precio de venta y de compra, más el historial de estados (absorbe el 18). | ✅ |
 
 ### Inventario y stock
 
 | Módulo | Objetos | Qué guarda | App |
 |---|---|---|---|
-| [INVENTARIO](<17-INVENTARIO.md>) | 2T · 6SP · 1TR · 2V · 1FN | Stock actual, mínimo y ubicación, más el kardex de movimientos (absorbe el 20). | ◐ |
+| [INVENTARIO](<17-INVENTARIO.md>) | 2T · 4SP · 1TR · 2V · 1FN | Stock actual, mínimo y ubicación, más el kardex de movimientos (absorbe el 20). | ◐ |
 | [HISTORIAL_MOVIMIENTOS_PRODUCTO](<32-HISTORIAL_MOVIMIENTOS_PRODUCTO.md>) | 2T · 4SP · 4TR | El mismo movimiento, con stock antes y después; más el mapa producto–proveedor (absorbe el 40). | ◐ |
 
 ### Compras
@@ -181,11 +181,11 @@ tablas · ◐ usa solo una parte · — **no** la usa.
 | Módulo | Objetos | Qué guarda | App |
 |---|---|---|---|
 | [VENTAS](<21-VENTAS.md>) | 3T · 4SP · 10TR · 1V | Cabecera, detalle e historial de estados (absorbe el 21.5 y el 23). | ✅ |
-| [PAGOS](<24-PAGOS.md>) | 2T · 8SP · 6TR · 1V | Cobros, anulación, reporte de ventas y la caja por turno (absorbe el 41). | ✅ |
+| [PAGOS](<24-PAGOS.md>) | 2T · 7SP · 6TR · 1V | Cobros, anulación, reporte de ventas y la caja por turno (absorbe el 41). | ✅ |
 | [GARANTIAS](<25-GARANTIAS.md>) | 4T · 13SP · 5TR | Garantía, reclamo, asignación, reparación y el flujo completo (absorbe el 27, el 34, el 35 y el 63; 13 rutinas distintas). | ✅ |
 | [DEVOLUCIONES](<26-DEVOLUCIONES.md>) | 1T · 2SP · 5TR · 2V | Devolución de mercancía del cliente. | ✅ |
 | [CREDITO](<45-CREDITO.md>) | 6T · 3TR | Ventas fiadas: política, promociones, matriz de tasas, contratos, cuotas y aplicación de abonos; permisos `CREDITO_*` (16/12/2026, fase C2); abonos por cuota (mora → interés → capital), pago anticipado con interés condonado, cancelación y reverso auditado (20/12/2026, T4a). | — |
-| [LECTURAS_VENTAS](<39-LECTURAS_VENTAS.md>) | 30SP · 2V | Las consultas de solo lectura de ventas, compras y caja (absorbe el reporte paginado del 60 y las ganancias del 38). | ✅ |
+| [LECTURAS_VENTAS](<39-LECTURAS_VENTAS.md>) | 29SP · 2V | Las consultas de solo lectura de ventas, compras y caja (absorbe el reporte paginado del 60 y las ganancias del 38). | ✅ |
 
 ### RRHH y personal
 
@@ -259,6 +259,12 @@ repetida de la base:
 
 > Si se cambia el "total con IVA", hay que cambiarlo en **todos** esos lugares.
 > No hay una función compartida: la fórmula está copiada.
+
+## Retiro de consultas antiguas
+
+Las siete consultas anteriores de marcas, stock crítico, kardex, compras y
+reporte de ventas se retiraron; sus reemplazos paginados siguen disponibles.
+En bases existentes se aplica `db/migraciones/2026-12-27-retirar-sp-viejos.sql`.
 
 ## Qué no usa la app
 

@@ -108,17 +108,9 @@ todos si `P_MES` viene `NULL` o vacío. `ITBIS`, `COSTO_TOTAL`, `TOTAL_LINEA`,
 
 ## Lecturas de compras (`compras.cpp`)
 
-### `SP_COMPRAS_ULTIMAS()`
-
-Las **20** compras más recientes de `VISTA_COMPRA_CON_IVA`: `ID_COMPRA`,
-`PROVEEDOR`, `FECHA`, `ESTADO`, `SUBTOTAL`, `ITBIS`, `TOTAL_CON_IVA`.
-
-> (08/11/2026) La app ya **no** la usa: no permitía llegar a una compra vieja.
-> Queda por compatibilidad; el listado va por los dos de abajo.
-
 ### `SP_COMPRAS_ULTIMAS_PAGINADO(P_PAGINA, P_POR_PAGINA)`
 
-Una página del mismo listado, de la más nueva a la más vieja. `P_PAGINA` nulo o
+Una página del listado de compras con IVA, de la más nueva a la más vieja. `P_PAGINA` nulo o
 `< 1` → 1; `P_POR_PAGINA` nulo o `< 1` → 10. La usa "Ver compra con IVA",
 "Devolucion de compra" y "Cancelar compra" (módulo `compras.cpp`).
 
@@ -243,7 +235,7 @@ ya definen el `24`, el `21` y el `43`, así que se retiró entero.
   rango, para el "Página 1 de N".
 
 > El reporte por rango no tiene tope y un mes de ventas no entra en una pantalla.
-> La app pasó a usar este par; `SP_REPORTE_VENTAS` queda por compatibilidad.
+> La app usa este par para recorrer el rango.
 
 ## GANANCIAS (ex módulo 38)
 

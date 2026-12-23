@@ -564,31 +564,6 @@ BEGIN
     ORDER BY P.ID_PRODUCTO ASC; -- Ordenado numéricamente por ID de producto
 END //
 DELIMITER ;
---6. REPORTE STOCK 
-DELIMITER //
-/*
-SP_REPORTE_STOCK_CRITICO
-Lista los productos que estan por debajo del stock minimo con su cantidad
-faltante, del mas urgente al menos, para priorizar la reposicion.
-*/
--- SIN USO: SP_REPORTE_STOCK_CRITICO (08/11/2026)
--- Reemplazada por SP_REPORTE_STOCK_CRITICO_PAGINADO + SP_CONTAR_STOCK_CRITICO.
--- Se conserva sin uso desde 08/11/2026.
-DROP PROCEDURE IF EXISTS SP_REPORTE_STOCK_CRITICO ;
-CREATE PROCEDURE SP_REPORTE_STOCK_CRITICO()
-BEGIN
-    SELECT 
-        P.NOMBRE,
-        I.STOCK_ACTUAL,
-        I.STOCK_MINIMO,
-        (I.STOCK_MINIMO - I.STOCK_ACTUAL) AS CANTIDAD_FALTANTE
-    FROM INVENTARIO I
-    JOIN PRODUCTOS P ON I.ID_PRODUCTO = P.ID_PRODUCTO
-    WHERE I.STOCK_ACTUAL <= I.STOCK_MINIMO
-    ORDER BY CANTIDAD_FALTANTE DESC;
-END //
-
-DELIMITER ;
 DELIMITER //
 
 /*

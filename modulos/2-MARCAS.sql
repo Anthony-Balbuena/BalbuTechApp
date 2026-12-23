@@ -89,28 +89,6 @@ proc_label: BEGIN
 END //
 DELIMITER ;
 
---3. BUSCAR 
-/*
-SP_BUSCAR_MARCAS
-Busca marcas por nombre parcial.
-Si la busqueda viene vacia o nula, devuelve todas las marcas.
-*/
-DELIMITER //
--- SIN USO: SP_BUSCAR_MARCA (08/11/2026)
--- Reemplazada por 'Buscar Marca' con SELECT directo paginado (paginacion.h).
--- Se conserva sin uso desde 08/11/2026.
-drop PROCEDURE if EXISTS SP_BUSCAR_MARCA; 
-CREATE PROCEDURE SP_BUSCAR_MARCA(
-    IN P_BUSQUEDA VARCHAR(100)
-)
-BEGIN
-    -- Busca por coincidencia parcial en el NOMBRE
-    -- Retorna todo si P_BUSQUEDA está vacío
-    SELECT * FROM MARCAS 
-    WHERE (P_BUSQUEDA IS NULL OR P_BUSQUEDA = '') 
-       OR (NOMBRE LIKE CONCAT('%', P_BUSQUEDA, '%'));
-END //
-DELIMITER ;
 
 --4. TOGLER ACTUALIZAR ESTADO 
 
@@ -166,16 +144,4 @@ DELIMITER ;
 -- reimport fallaba con 1644 'ESTA MARCA YA EXISTE' y db/import.sh salia en 1
 -- ANTES de inyectar las guardas de permiso.
 
------------------------------------------------------------------------------------------------------------------------
---- SP requerido por la app C++ (marcas.cpp:listarMarcas).
------------------------------------------------------------------------------------------------------------------------
-DELIMITER //
--- SIN USO: SP_LISTAR_MARCAS (08/11/2026)
--- Reemplazada por 'Listar Marcas' con SELECT directo paginado (paginacion.h).
--- Se conserva sin uso desde 08/11/2026.
-DROP PROCEDURE IF EXISTS SP_LISTAR_MARCAS ;
-CREATE PROCEDURE SP_LISTAR_MARCAS()
-BEGIN
-    SELECT ID_MARCA, NOMBRE, ESTADO FROM MARCAS ORDER BY ID_MARCA;
-END //
-DELIMITER ;
+

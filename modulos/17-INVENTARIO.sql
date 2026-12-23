@@ -370,50 +370,6 @@ DELIMITER ;
 -----------------------------------------------------------------------------------------------------------------------
 -----------------------------------------[FUNTION}---------------------------------------------------------------------
 -----------------------------------------------------------------------------------------------------------------------
-DELIMITER //
--- SIN USO: SP_KARDEX_PRODUCTO (08/11/2026)
--- Reemplazada por SP_KARDEX_PAGINADO con un ID de producto.
--- Se conserva sin uso desde 08/11/2026.
-DROP PROCEDURE IF EXISTS SP_KARDEX_PRODUCTO ;
-/*
-SP_KARDEX_PRODUCTO (14/10/2026)
-Kardex de un producto: sus movimientos de stock del mas nuevo al mas viejo,
-con quien lo hizo y el motivo. Solo lectura.
-*/
-CREATE PROCEDURE SP_KARDEX_PRODUCTO(IN P_ID_PRODUCTO INT)
-BEGIN
-    SELECT M.ID_MOVIMIENTO, P.NOMBRE AS PRODUCTO, M.FECHA, M.TIPO_MOVIMIENTO,
-           M.CANTIDAD, E.NOMBRE AS EMPLEADO, M.OBSERVACION
-      FROM MOVIMIENTOS_INVENTARIO M
-      JOIN PRODUCTOS P ON P.ID_PRODUCTO = M.ID_PRODUCTO
-      JOIN EMPLEADOS E ON E.ID_EMPLEADO = M.ID_EMPLEADO
-     WHERE M.ID_PRODUCTO = P_ID_PRODUCTO
-     ORDER BY M.ID_MOVIMIENTO DESC LIMIT 50;
-END //
-DELIMITER ;
-
-DELIMITER //
--- SIN USO: SP_KARDEX_TODOS (08/11/2026)
--- Reemplazada por SP_KARDEX_PAGINADO (P_ID_PRODUCTO = 0 = todos).
--- Se conserva sin uso desde 08/11/2026.
-DROP PROCEDURE IF EXISTS SP_KARDEX_TODOS ;
-/*
-SP_KARDEX_TODOS (14/10/2026)
-Ultimos 50 movimientos de stock de todos los productos. Solo lectura.
-
-(08/11/2026) La app ya no la usa: con 47 movimientos en la viva el tope de 50
-dejaba el historial inalcanzable. La reemplaza SP_KARDEX_PAGINADO.
-*/
-CREATE PROCEDURE SP_KARDEX_TODOS()
-BEGIN
-    SELECT M.ID_MOVIMIENTO, P.NOMBRE AS PRODUCTO, M.FECHA, M.TIPO_MOVIMIENTO,
-           M.CANTIDAD, E.NOMBRE AS EMPLEADO, M.OBSERVACION
-      FROM MOVIMIENTOS_INVENTARIO M
-      JOIN PRODUCTOS P ON P.ID_PRODUCTO = M.ID_PRODUCTO
-      JOIN EMPLEADOS E ON E.ID_EMPLEADO = M.ID_EMPLEADO
-     ORDER BY M.ID_MOVIMIENTO DESC LIMIT 50;
-END //
-DELIMITER ;
 
 -- ================================================================
 -- 4.b KARDEX PAGINADO (08/11/2026)
@@ -427,7 +383,7 @@ DELIMITER //
 /*
 SP_KARDEX_PAGINADO
 Una pagina del kardex, del movimiento mas nuevo al mas viejo.
-Permiso: INVENTARIO_VER (el mismo que SP_KARDEX_TODOS / SP_KARDEX_PRODUCTO).
+Permiso: INVENTARIO_VER.
 */
 DROP PROCEDURE IF EXISTS SP_KARDEX_PAGINADO ;
 CREATE PROCEDURE SP_KARDEX_PAGINADO(

@@ -723,34 +723,6 @@ y con TOTAL el saldo quedaba negativo en ventas pagadas.
 */
 
 
-DELIMITER //
-DROP PROCEDURE IF EXISTS SP_REPORTE_VENTAS ;
-/*
-SP_REPORTE_VENTAS
-Listado de ventas por rango de fechas (ambos dias incluidos, a nivel de
-dia completo). Devuelve las mismas columnas que VW_REPORTE_VENTAS pero
-filtrado por el rango y ordenado del mas reciente al mas viejo. Corta con
-error si el rango viene invertido.
-*/
-CREATE PROCEDURE SP_REPORTE_VENTAS(
-    IN P_FECHA_INICIO DATE,
-    IN P_FECHA_FIN    DATE
-)
-proc_label: BEGIN
-    -- 1. El rango tiene sentido
-    IF P_FECHA_INICIO > P_FECHA_FIN THEN
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT = 'ERROR: LA FECHA INICIAL NO PUEDE SER MAYOR A LA FINAL.';
-    END IF;
-
-    -- 2. Listado (la fecha final entra completa: se suma 1 dia al tope)
-    SELECT *
-      FROM VW_REPORTE_VENTAS
-     WHERE FECHA >= P_FECHA_INICIO
-       AND FECHA <  P_FECHA_FIN + INTERVAL 1 DAY
-     ORDER BY FECHA DESC, ID_VENTA DESC;
-END //
-DELIMITER ;
 
 DELIMITER //
 DROP PROCEDURE IF EXISTS SP_CIERRE_CAJA ;
