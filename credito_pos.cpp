@@ -156,13 +156,14 @@ void mostrarMontoMaximo(int idCliente)
             const string capacidad = columna(r.get(), "CAPACIDAD_MENSUAL");
             const string disponible = columna(r.get(), "DISPONIBLE_LIMITE");
             if (!capacidad.empty() && !disponible.empty())
-                cout << "Capacidad mensual: RD$" << capacidad << " | Limite disponible: RD$"
-                     << disponible << endl;
+                cout << "Puede pagar por mes hasta: RD$" << capacidad
+                     << " (30% del ingreso menos lo que ya paga)" << endl
+                     << "Limite de credito disponible: RD$" << disponible << endl;
             const string monto = columna(r.get(), "MONTO_MAXIMO");
             if (!monto.empty())
-                cout << VERDE << "Se le puede fiar hasta: RD$" << monto << RESET << endl;
+                cout << VERDE << "Se le puede fiar en total hasta: RD$" << monto << RESET << endl;
             else
-                cout << "No se puede calcular el monto a fiar: " << columna(r.get(), "MOTIVO") << endl;
+                cout << "No se puede calcular cuanto se le puede fiar en total: " << columna(r.get(), "MOTIVO") << endl;
         }
         r.reset();
         drenarResultados(p.get());
@@ -501,7 +502,14 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
         ResultadoCuotas cuotas = calcularCuotas({capital, plazo, frec, tasa, fechaDeHoy(), diaPago});
         if (!cuotas.ok) { cout << ROJO << cuotas.error << RESET << endl; return false; }
         mostrarCuotas(cuotas.cuotas);
-        if (diaPago != 0 && !cuotas.cuotas.empty())
+        if (frec == Frecuencia::Quincenal) {
+            cout << "Quincenal: se paga el 15 y el ultimo dia de cada mes; por eso no se elige el dia de pago." << endl;
+            if (diaPago != 0)
+                cout << "Como pidio elegir el dia, empieza el 15 del mes siguiente." << endl;
+            else
+                cout << "La primera cuota es la proxima de esas fechas despues de hoy." << endl;
+        }
+        if ((diaPago != 0 || frec == Frecuencia::Quincenal) && !cuotas.cuotas.empty())
             cout << "Primera cuota: " << formatearFecha(cuotas.cuotas.front().vencimiento) << endl;
         plan.cuotasJson = cuotasJson(cuotas.cuotas);
 

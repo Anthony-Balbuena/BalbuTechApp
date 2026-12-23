@@ -324,8 +324,9 @@ igual "$(N "SELECT CONCAT(INGRESO_NETO_MENSUAL, '|', FECHA_INICIO_EMPLEO) FROM P
 ced2="$(N "SELECT CEDULA FROM CLIENTES WHERE ID_CLIENTE=$cli2;")"
 p4="$(sed 's/\x1b\[[0-9;]*m//g' "$out4")"
 printf '%s\n' "$p4" | grep -qF "Cliente #$cli2 | Cedula $ced2 | ZZ POSCRED DOS" && ok "S27 muestra ID, cedula y nombre al guardar el perfil" || fallo "S27 perfil" "no mostro ID, cedula y nombre"
-printf '%s\n' "$p4" | grep -qF "Capacidad mensual: RD\$30000.00 | Limite disponible: RD\$100000.00" && ok "S27 muestra capacidad y limite disponible" || fallo "S27 perfil" "no mostro capacidad y limite"
-printf '%s\n' "$p4" | grep -qE "^(Se le puede fiar hasta: RD\\$[0-9]+00\.00|No se puede calcular el monto a fiar: .+)$" && ok "S27 muestra el monto a fiar (multiplo de 500) o el motivo" || fallo "S27 perfil" "no mostro el monto a fiar"
+printf '%s\n' "$p4" | grep -qxF 'Puede pagar por mes hasta: RD$30000.00 (30% del ingreso menos lo que ya paga)' && ok "S38 muestra capacidad mensual" || fallo "S38 perfil" "no mostro capacidad mensual"
+printf '%s\n' "$p4" | grep -qxF 'Limite de credito disponible: RD$100000.00' && ok "S38 muestra limite disponible" || fallo "S38 perfil" "no mostro limite disponible"
+printf '%s\n' "$p4" | grep -qE '^(Se le puede fiar en total hasta: RD\$[0-9]+00\.00|No se puede calcular cuanto se le puede fiar en total: .+)$' && ok "S27 muestra el monto a fiar (multiplo de 500) o el motivo" || fallo "S27 perfil" "no mostro el monto a fiar"
 
 # Una candidata rechazada no sustituye la recomendada.
 out5="$TMP/rechazada.txt"
@@ -451,6 +452,9 @@ for caso in mensual quincenal normal; do
     out="$TMP/s37-$caso.txt"
     anterior="$(N "SELECT COALESCE(MAX(ID_VENTA),0) FROM VENTAS WHERE ID_CLIENTE=$cli2;")"
     if fiado "$out" "$cli2" '' "$frecuencia" "$opcion"; then
+        if [ "$caso" = mensual ]; then
+            grep -qF 'Quincenal:' "$out" && fallo 'S39 mensual' 'mostro explicacion quincenal' || ok 'S39 mensual sin explicacion quincenal'
+        fi
         if [ "$caso" != normal ]; then
             grep -qF "Primera cuota: $primero" "$out" && ok "S37 $caso muestra primera cuota" || fallo "S37 $caso" "no mostro primera cuota $primero"
         else
@@ -458,6 +462,8 @@ for caso in mensual quincenal normal; do
         fi
         if [ "$caso" = quincenal ]; then
             grep -qF 'Pagara los 15 y fin de mes desde el mes siguiente.' "$out" && ok 'S37 aviso quincenal' || fallo 'S37 aviso quincenal' 'no mostro aviso'
+            grep -qxF 'Quincenal: se paga el 15 y el ultimo dia de cada mes; por eso no se elige el dia de pago.' "$out" && ok 'S39 calendario quincenal' || fallo 'S39 quincenal' 'no explico calendario'
+            grep -qxF 'Como pidio elegir el dia, empieza el 15 del mes siguiente.' "$out" && ok 'S39 opcion quincenal' || fallo 'S39 quincenal' 'no explico inicio'
             grep -qF 'Dia del mes en que paga' "$out" && fallo 'S37 quincenal' 'pidio dia' || ok 'S37 quincenal no pide dia'
         fi
         escribir 's\n'
@@ -472,6 +478,34 @@ for caso in mensual quincenal normal; do
         igual "$(N "SELECT C.VENCIMIENTO FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO=C.ID_FINANCIAMIENTO WHERE F.ID_VENTA=$venta AND C.NUMERO=2;")" "$segundo" "S37 $caso segundo vencimiento guardado"
     fi
 done
+
+# S39: sin elegir dia, la primera fecha es el proximo 15 o fin de mes.
+N "UPDATE FINANCIAMIENTOS SET ESTADO='LIQUIDADO' WHERE ID_CLIENTE=$cli2 AND ESTADO='ACTIVO';" >/dev/null
+hoy="$(N 'SELECT CURDATE();')"
+mes="${hoy%-*}-01"
+if (( 10#${hoy##*-} < 15 )); then
+    primero="${mes%-01}-15"
+else
+    primero="$(date -d "$mes +1 month -1 day" +%F)"
+    if [ "$primero" = "$hoy" ]; then
+        primero="$(date -d "$mes +1 month" +%Y-%m)-15"
+    fi
+fi
+out="$TMP/s39-quincenal-sin-opcion.txt"
+ven0="$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli2;")"
+stock0="$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO=$prod;")"
+if fiado "$out" "$cli2" '' 2 n; then
+    grep -qxF 'Quincenal: se paga el 15 y el ultimo dia de cada mes; por eso no se elige el dia de pago.' "$out" && ok 'S39 calendario sin opcion' || fallo 'S39 sin opcion' 'no explico calendario'
+    grep -qxF 'La primera cuota es la proxima de esas fechas despues de hoy.' "$out" && ok 'S39 inicio sin opcion' || fallo 'S39 sin opcion' 'no explico inicio'
+    grep -qxF "Primera cuota: $primero" "$out" && ok 'S39 primera cuota sin opcion' || fallo 'S39 sin opcion' "no mostro primera cuota $primero"
+    escribir 'n\n'
+    esperar "$out" 'Venta fiada cancelada: no se registro nada.' || fallo 'S39 sin opcion' 'no informo cancelacion'
+else
+    fallo 'S39 sin opcion' 'no llego a confirmar'
+fi
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli2;")" "$ven0" 'S39 cancelar no crea venta'
+igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO=$prod;")" "$stock0" 'S39 cancelar no cambia stock'
 
 echo
 if [ "$fail" -eq 0 ]; then
