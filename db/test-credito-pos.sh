@@ -44,6 +44,8 @@ case "$DB_NAME" in
 esac
 
 cd "$(dirname "$0")/.." || exit 1
+. db/lib-triggers-prueba.sh || exit 1
+TRIGGERS_LIMPIEZA_FALLO=0
 if [ ! -x "$APP" ]; then
     echo "FALTA el binario $APP: corre 'bash build.sh' primero." >&2
     exit 1
@@ -59,7 +61,16 @@ M -e "DELETE FROM LOG_ACCESOS WHERE USUARIO = '$BALBU_USER';" >/dev/null
 bash db/seed-admin.sh "$BALBU_USER" "$BALBU_PASS" ADMIN >/dev/null
 
 limpiar_db() {
-    M --force >/dev/null 2>&1 <<'SQL'
+    local limpieza_rc=0
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || return 1
+    if [ "$TRIGGERS_PRUEBA_LISTO" != 1 ]; then
+        if [ -n "$TRIGGERS_PRUEBA_TMP" ] || ! triggers_guardar TR_BLOQUEAR_BORRADO_VENTA; then
+            echo 'FALLO: no se guardaron los triggers; no se borro nada' >&2
+            TRIGGERS_LIMPIEZA_FALLO=1
+            return 1
+        fi
+    fi
+    M --force >/dev/null 2>&1 <<'SQL' || limpieza_rc=1
 DROP TRIGGER IF EXISTS TR_BLOQUEAR_BORRADO_VENTA;
 SET @ventas = (SELECT GROUP_CONCAT(V.ID_VENTA) FROM VENTAS V
                  JOIN CLIENTES C ON C.ID_CLIENTE = V.ID_CLIENTE
@@ -90,20 +101,23 @@ DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE IN
     (SELECT ID_CLIENTE FROM CLIENTES WHERE NOMBRE LIKE 'ZZ POSCRED%');
 DELETE FROM CLIENTES WHERE NOMBRE LIKE 'ZZ POSCRED%';
 DELETE FROM METODOS_PAGO WHERE NOMBRE = 'ZZ POSCRED EFECTIVO';
-DELIMITER //
-CREATE TRIGGER TR_BLOQUEAR_BORRADO_VENTA
-BEFORE DELETE ON VENTAS
-FOR EACH ROW
-BEGIN
-    SIGNAL SQLSTATE '45000'
-    SET MESSAGE_TEXT = 'ERROR: LA VENTA NO SE PUEDE BORRAR; USE SP_CANCELAR_VENTA PARA ANULARLA.';
-END //
-DELIMITER ;
 SQL
+    triggers_restaurar || { echo 'FALLO: restauracion de triggers' >&2; TRIGGERS_LIMPIEZA_FALLO=1; limpieza_rc=1; }
+    [ "$limpieza_rc" = 0 ] || { TRIGGERS_LIMPIEZA_FALLO=1; return 1; }
 }
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/credito-pos.XXXXXX")"
 . db/lib-turno-prueba.sh
-limpiar() { limpiar_db; turno_prueba_limpiar; rm -rf "$TMP"; }
+limpiar() {
+    local rc=$?
+    trap - EXIT
+    limpiar_db || rc=1
+    if [ "$TRIGGERS_PRUEBA_LISTO" = 1 ]; then triggers_restaurar || { echo 'FALLO: restauracion de triggers al salir' >&2; TRIGGERS_LIMPIEZA_FALLO=1; }; fi
+    triggers_limpiar_tmp || rc=1
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || rc=1
+    turno_prueba_limpiar || rc=1
+    rm -rf "$TMP"
+    exit "$rc"
+}
 trap limpiar EXIT
 
 fail=0
@@ -117,7 +131,7 @@ igual() { if [ "$1" = "$2" ]; then ok "$3"; else fallo "$3" "obtenido '$1', espe
 # y matriz [1,13) meses x [0 %, sin tope) al 12 %.
 # ---------------------------------------------------------------------------
 echo "--- 0. escenario ---"
-limpiar_db
+limpiar_db || exit 1
 # S42: vender exige un turno abierto; si no hay ninguno se abre uno de prueba.
 turno_prueba_asegurar || { echo "FALLO: no se pudo asegurar un turno de caja de prueba." >&2; exit 1; }
 M --force >/dev/null 2>&1 <<'SQL'

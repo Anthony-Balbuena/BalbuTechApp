@@ -8,6 +8,8 @@ BALBU_USER="${BALBU_USER:?Falta BALBU_USER}" BALBU_PASS="${BALBU_PASS:?Falta BAL
 export DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD BALBU_USER BALBU_PASS BALBU_ALLOW_DEV_LOGIN=1
 case "$DB_NAME" in BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;; *) echo 'Base no autorizada' >&2; exit 2;; esac
 cd "$(dirname "$0")/.." || exit 1
+. db/lib-triggers-prueba.sh || exit 1
+TRIGGERS_LIMPIEZA_FALLO=0
 [ -x "$APP" ] || { echo "FALTA el binario $APP" >&2; exit 1; }
 case "$APP" in /*) APP_ABS="$APP";; *) APP_ABS="$(pwd)/${APP#./}";; esac
 M() { MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --default-character-set=utf8mb4 --database="$DB_NAME" "$@"; }
@@ -28,7 +30,16 @@ fallo() { echo "FALLO: $1" >&2; fail=$((fail+1)); }
 igual() { if [ "$1" = "$2" ]; then ok "$3"; else fallo "$3 (obtenido '$1', esperado '$2')"; fi; }
 detener() { exec 3>&- || true; if [ -n "$APP_PID" ]; then kill "$APP_PID" 2>/dev/null || true; wait "$APP_PID" 2>/dev/null || true; APP_PID=''; fi; }
 limpiar_db() {
-    M --force <<SQL
+    local limpieza_rc=0
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || return 1
+    if [ "$TRIGGERS_PRUEBA_LISTO" != 1 ]; then
+        if [ -n "$TRIGGERS_PRUEBA_TMP" ] || ! triggers_guardar TR_BLOQUEAR_BORRADO_COMPRA; then
+            echo 'FALLO: no se guardaron los triggers; no se borro nada' >&2
+            TRIGGERS_LIMPIEZA_FALLO=1
+            return 1
+        fi
+    fi
+    M --force <<SQL || limpieza_rc=1
 DROP TRIGGER IF EXISTS TR_BLOQUEAR_BORRADO_COMPRA;
 SET @ps=(SELECT GROUP_CONCAT(ID_PRODUCTO) FROM PRODUCTOS WHERE ID_PRODUCTO>$bp AND NOMBRE LIKE 'ZZ FORMF4C2%');
 SET @cs=(SELECT GROUP_CONCAT(DISTINCT ID_COMPRA) FROM DETALLE_COMPRA WHERE ID_COMPRA>$bc AND FIND_IN_SET(ID_PRODUCTO,@ps));
@@ -41,18 +52,17 @@ DELETE FROM HISTORIAL_ESTADOS_PRODUCTO WHERE FIND_IN_SET(ID_PRODUCTO,@ps);
 DELETE FROM INVENTARIO WHERE FIND_IN_SET(ID_PRODUCTO,@ps);
 DELETE FROM PRODUCTO_PROVEEDOR WHERE FIND_IN_SET(ID_PRODUCTO,@ps);
 DELETE FROM PRODUCTOS WHERE FIND_IN_SET(ID_PRODUCTO,@ps);
-DELIMITER //
-CREATE TRIGGER TR_BLOQUEAR_BORRADO_COMPRA BEFORE DELETE ON COMPRAS FOR EACH ROW
-BEGIN
- SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA COMPRA NO SE PUEDE BORRAR; USE SP_CANCELAR_COMPRA PARA ANULARLA.';
-END //
-DELIMITER ;
 SQL
+    triggers_restaurar || { echo 'FALLO: restauracion de triggers' >&2; TRIGGERS_LIMPIEZA_FALLO=1; limpieza_rc=1; }
+    [ "$limpieza_rc" = 0 ] || { TRIGGERS_LIMPIEZA_FALLO=1; return 1; }
 }
 limpiar() {
     local rc=$? actual
     trap - EXIT; detener
     limpiar_db >/dev/null || fallo 'limpieza DB'
+    if [ "$TRIGGERS_PRUEBA_LISTO" = 1 ]; then triggers_restaurar || { fallo 'restauracion de triggers al salir'; TRIGGERS_LIMPIEZA_FALLO=1; }; fi
+    triggers_limpiar_tmp || fallo 'limpieza temporal de triggers'
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || fallo 'limpieza de triggers incompleta'
     turno_prueba_limpiar || fallo 'limpieza turno'
     actual="$(N "SELECT (SELECT COUNT(*) FROM COMPRAS),(SELECT COUNT(*) FROM PRODUCTOS),(SELECT COUNT(*) FROM DETALLE_COMPRA),(SELECT COUNT(*) FROM PAGOS_COMPRA),(SELECT COUNT(*) FROM MOVIMIENTOS_INVENTARIO),(SELECT COUNT(*) FROM HISTORIAL_MOVIMIENTOS_PRODUCTO),(SELECT COUNT(*) FROM HISTORIAL_ESTADOS_PRODUCTO),(SELECT COUNT(*) FROM INVENTARIO),(SELECT COUNT(*) FROM PRODUCTO_PROVEEDOR),(SELECT COUNT(*) FROM HISTORIAL_ESTADOS_COMPRA),(SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='TR_BLOQUEAR_BORRADO_COMPRA');")" || actual=ERROR
     igual "$actual" "$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t1' "$cc" "$cp" "$cd" "$cpa" "$cm" "$ch" "$ce" "$ci" "$cpp" "$chc")" 'conteos y trigger restaurados'
