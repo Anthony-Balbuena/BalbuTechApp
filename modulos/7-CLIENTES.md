@@ -82,14 +82,10 @@ Inserta y devuelve `EXITO: CLIENTE "<nombre>" INSERTADO. ID: <id>`.
 > guiones puede entrar dos veces por el alta. El email sí se normaliza igual
 > en ambos (minúsculas, sin espacios).
 
-### `SP_LISTAR_CLIENTES(P_FILTRO)`
+### `SP_LISTAR_CLIENTES` — retirado
 
-**La app no la llama.** Con filtro vacío/`NULL` devuelve todos; con texto
-busca `LIKE` en nombre, teléfono **o** email. Devuelve las 7 columnas y
-ordena **por nombre**.
-
-> La app lista y busca clientes con `SELECT` directo en `clientes.cpp` (dos
-> consultas), no con este SP. La rutina existe pero quedó sin uso.
+Sin llamadas de la app; el listado de clientes sigue usando `SELECT` directo.
+En bases existentes aplicar `db/migraciones/2026-12-28-retirar-sp-listar-clientes-categorias-fecha.sql`; la migración `-rollback.sql` restaura la rutina y su permiso.
 
 ### `SP_TOGGLE_ESTADO_CLIENTES(P_ID_CLIENTE)`
 

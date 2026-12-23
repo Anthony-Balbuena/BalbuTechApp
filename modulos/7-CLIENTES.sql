@@ -213,47 +213,6 @@ END //
 
 DELIMITER ;
 
---BUSCAR
-
-DELIMITER //
-
-/*
-SP_LISTAR_CLIENTES
-Lista o busca clientes por texto libre: coincide con nombre, telefono o
-email. Si el filtro viene vacio o NULL devuelve todos, siempre ordenados
-por nombre.
-*/
-DROP PROCEDURE IF EXISTS SP_LISTAR_CLIENTES ;
-CREATE PROCEDURE SP_LISTAR_CLIENTES(
-    IN P_FILTRO VARCHAR(100)
-)
-proc_label: BEGIN
-    -- 1. LIMPIEZA DEL FILTRO
-    -- Si el filtro es NULL o está vacío, lo tratamos como vacío para la búsqueda
-    DECLARE v_filtro_limpio VARCHAR(100);
-    SET v_filtro_limpio = IFNULL(TRIM(P_FILTRO), '');
-
-    -- 2. BÚSQUEDA DINÁMICA
-    -- Usamos LIKE CONCAT para encontrar coincidencias en nombre, teléfono o email
-    SELECT 
-        ID_CLIENTE, 
-        NOMBRE, 
-        TELEFONO, 
-        EMAIL, 
-        DIRECCION, 
-        ESTADO, 
-        FECHA_REGISTRO
-    FROM CLIENTES
-    WHERE (v_filtro_limpio = '' 
-           OR NOMBRE LIKE CONCAT('%', v_filtro_limpio, '%') 
-           OR TELEFONO LIKE CONCAT('%', v_filtro_limpio, '%')
-           OR EMAIL LIKE CONCAT('%', v_filtro_limpio, '%'))
-    ORDER BY NOMBRE ASC;
-
-END //
-
-DELIMITER ;
-
 --TOGLER CAMBIAR ESTADO 
 
 /*
