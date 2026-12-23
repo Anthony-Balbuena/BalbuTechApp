@@ -3,6 +3,7 @@
 #include <memory>
 #include <stdexcept>
 #include <limits>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 #include <utility>
@@ -12,6 +13,7 @@
 
 #include "database.h"
 #include "seguridad.h"
+#include "formulario.h"
 #include "paginacion.h"
 #include "roles.h"
 #include "sesion.h"
@@ -159,41 +161,108 @@ void registrarEmpleado() {
             return v.empty() ? actual : v;
         };
 
-        if (!precargado) {
-            nombre = leerDatoSeguro("Nombre Completo: ");
-            cedula = leerDatoSeguro("Cedula: ");
-            cargo = leerDatoSeguro("Cargo: ");
-            string salStr = leerDatoSeguro("Salario: ");
-            salario = stod(salStr);
+        Formulario formulario = {
+            {"Nombre", nombre, [&]() {
+                for (;;) {
+                    string nuevo = leerDatoSeguro("Nombre Completo: ");
+                    if (!cin) throw CancelarOperacionException();
+                    if (nuevo.find_first_not_of(" \t\n\r\f\v") != string::npos) {
+                        nombre = nuevo;
+                        return nombre;
+                    }
+                    cout << "El nombre no puede estar vacio." << endl;
+                }
+            }},
+            {"Cedula", cedula, [&]() {
+                for (;;) {
+                    string nuevo = leerDatoSeguro("Cedula: ");
+                    if (!cin) throw CancelarOperacionException();
+                    if (nuevo.find_first_not_of(" \t\n\r\f\v-") != string::npos) {
+                        cedula = nuevo;
+                        return cedula;
+                    }
+                    cout << "La cedula es obligatoria." << endl;
+                }
+            }},
+            {"Cargo", cargo, [&]() {
+                cargo = leerDatoSeguro("Cargo: ");
+                if (!cin) throw CancelarOperacionException();
+                return cargo;
+            }},
+            {"Salario", precargado ? to_string(salario) : string(), [&]() {
+                for (;;) {
+                    string texto = leerDatoSeguro("Salario: ");
+                    if (!cin) throw CancelarOperacionException();
+                    try {
+                        size_t fin = 0;
+                        double nuevo = stod(texto, &fin);
+                        if (fin == texto.size() && isfinite(nuevo) &&
+                            round(nuevo * 100.0) >= 1 && round(nuevo * 100.0) <= 9999999999.0) {
+                            salario = nuevo;
+                            return to_string(salario);
+                        }
+                    } catch (const invalid_argument&) {
+                    } catch (const out_of_range&) {
+                    }
+                    cout << "El salario debe ser mayor a 0 y menor a 100,000,000." << endl;
+                }
+            }},
+            {"Telefono", telefono, [&]() {
+                telefono = pedirConDefault("Telefono: ", telefono);
+                if (!cin) throw CancelarOperacionException();
+                return telefono;
+            }},
+            {"Email", email, [&]() {
+                email = pedirConDefault("Email: ", email);
+                if (!cin) throw CancelarOperacionException();
+                return email;
+            }},
+            {"Fecha de ingreso", fechaIngreso, [&]() {
+                if (fechaIngreso.empty())
+                    fechaIngreso = leerDatoSeguro("Fecha de ingreso (AAAA-MM-DD, Enter = hoy): ");
+                else
+                    fechaIngreso = pedirConDefault("Fecha de ingreso (AAAA-MM-DD): ", fechaIngreso);
+                if (!cin) throw CancelarOperacionException();
+                return fechaIngreso;
+            }}
+        };
+        // Los primeros cuatro datos de un contrato ya estan cargados y no se
+        // preguntaban en el alta; permanecen disponibles para correccion.
+        for (size_t i = precargado ? 4 : 0; i < formulario.size(); ++i)
+            formulario[i].valor = formulario[i].pedir();
+
+        for (;;) {
+            string respuesta;
+            try {
+                std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
+                    "CALL SP_INSERTAR_EMPLEADO(?, ?, ?, ?, ?, ?, ?)"));
+                pstmt->setString(1, nombre);
+                pstmt->setString(2, cedula);
+                pstmt->setString(3, cargo);
+                pstmt->setDouble(4, salario);
+                pstmt->setString(5, telefono);
+                pstmt->setString(6, email);
+                if (fechaIngreso.empty()) pstmt->setNull(7, sql::DataType::DATE);
+                else pstmt->setString(7, fechaIngreso);
+                respuesta = Recogermensaje(pstmt.get());
+                if (respuesta.rfind("Error DB:", 0) != 0 && respuesta.rfind("ERROR:", 0) != 0) {
+                    cout << "\n--------------------------------------------" << endl;
+                    cout << ">>> " << respuesta << " <<<" << endl;
+                    cout << "--------------------------------------------" << endl;
+                    drenarResultados(pstmt.get());
+                    break;
+                }
+            } catch (const sql::SQLException& e) {
+                respuesta = e.what();
+            }
+            if (!corregirTrasError(formulario, respuesta)) {
+                cout << "Empleado no guardado." << endl;
+                return;
+            }
         }
-
-        telefono = pedirConDefault("Telefono: ", telefono);
-        email = pedirConDefault("Email: ", email);
-        if (fechaIngreso.empty()) {
-            fechaIngreso = leerDatoSeguro("Fecha de ingreso (AAAA-MM-DD, Enter = hoy): ");
-        } else {
-            fechaIngreso = pedirConDefault("Fecha de ingreso (AAAA-MM-DD): ", fechaIngreso);
-        }
-
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
-            "CALL SP_INSERTAR_EMPLEADO(?, ?, ?, ?, ?, ?, ?)"));
-        pstmt->setString(1, nombre);
-        pstmt->setString(2, cedula);
-        pstmt->setString(3, cargo);
-        pstmt->setDouble(4, salario);
-        pstmt->setString(5, telefono);
-        pstmt->setString(6, email);
-        if (fechaIngreso.empty()) pstmt->setNull(7, sql::DataType::DATE);
-        else pstmt->setString(7, fechaIngreso);
-
-        string respuesta = Recogermensaje(pstmt.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
-        drenarResultados(pstmt.get());
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        cout << "Empleado no guardado." << endl;
     } catch (const invalid_argument&) {
         cout << "\n[!] El salario debe ser numérico." << endl;
     } catch (const exception &e) {

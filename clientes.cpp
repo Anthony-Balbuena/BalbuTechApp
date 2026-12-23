@@ -71,6 +71,13 @@ static void imprimirMenuClientes(const vector<const OpcionCliente*>& visibles) {
 
 }  // namespace
 
+static bool cedulaClienteValida(const string& cedula) {
+    string limpia;
+    for (unsigned char c : cedula)
+        if (c != '-' && !isspace(c)) limpia += static_cast<char>(c);
+    return limpia.size() == 11 && limpia.find_first_not_of("0123456789") == string::npos;
+}
+
 void registrarCliente() {
     cout << "\n--- REGISTRO DE CLIENTE ---" << endl;
     try {
@@ -88,11 +95,7 @@ void registrarCliente() {
                 for (;;) {
                     cedula = leerDatoSeguro("Cedula (11 digitos): ");
                     if (!cin) throw CancelarOperacionException();
-                    string limpia;
-                    for (unsigned char c : cedula)
-                        if (c != '-' && !isspace(c)) limpia += static_cast<char>(c);
-                    if (limpia.size() == 11 && limpia.find_first_not_of("0123456789") == string::npos)
-                        return cedula;
+                    if (cedulaClienteValida(cedula)) return cedula;
                     cout << "La cedula debe tener 11 digitos." << endl;
                 }
             }},
@@ -175,12 +178,50 @@ void actualizarCliente() {
         string idStr = leerDatoSeguro("ID del cliente: ");
         int idCliente = stoi(idStr);
 
-        string nombre = leerDatoSeguro("Nuevo nombre (Enter para omitir): ");
-        string telefono = leerDatoSeguro("Nuevo telefono (Enter para omitir): ");
-        string email = leerDatoSeguro("Nuevo email (Enter para omitir): ");
-        string direccion = leerDatoSeguro("Nueva direccion (Enter para omitir): ");
-        // Enter = no tocarla; asi se le carga la cedula a un cliente viejo.
-        string cedula = leerDatoSeguro("Nueva cedula (Enter para omitir): ");
+        string nombre, telefono, email, direccion, cedula;
+        auto pedir = [](const string& prompt, string& valor) {
+            string nuevo = leerDatoSeguro(prompt);
+            if (!cin) throw CancelarOperacionException();
+            if (!nuevo.empty()) valor = nuevo;
+        };
+        Formulario formulario = {
+            {"Nombre", "", [&]() {
+                for (;;) {
+                    pedir("Nuevo nombre (Enter para omitir): ", nombre);
+                    if (nombre.empty() || nombre.find_first_not_of(" \t\n\r\f\v") != string::npos) return nombre;
+                    cout << "El nombre no puede estar vacio." << endl;
+                }
+            }},
+            {"Telefono", "", [&]() {
+                for (;;) {
+                    pedir("Nuevo telefono (Enter para omitir): ", telefono);
+                    if (telefono.empty() || telefono.find_first_not_of(" \t\n\r\f\v()-") != string::npos) return telefono;
+                    cout << "El telefono es obligatorio." << endl;
+                }
+            }},
+            {"Email", "", [&]() {
+                for (;;) {
+                    pedir("Nuevo email (Enter para omitir): ", email);
+                    string limpio;
+                    for (char c : email) if (c != ' ') limpio += c;
+                    auto arroba = limpio.find('@');
+                    if (email.empty() || (arroba != string::npos && limpio.find('.', arroba + 1) != string::npos)) return email;
+                    cout << "Email invalido: debe tener @ y un punto despues (ej: nombre@gmail.com)." << endl;
+                }
+            }},
+            {"Direccion", "", [&]() { pedir("Nueva direccion (Enter para omitir): ", direccion); return direccion; }},
+            {"Cedula", "", [&]() {
+                for (;;) {
+                    pedir("Nueva cedula (Enter para omitir): ", cedula);
+                    if (cedula.empty() || cedulaClienteValida(cedula)) return cedula;
+                    cout << "La cedula debe tener 11 digitos." << endl;
+                }
+            }}
+        };
+        pedirTodos(formulario);
+        for (;;) {
+        string respuesta;
+        try {
 
         std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_CLIENTES(?, ?, ?, ?, ?, ?)"));
         pstmt->setInt(1, idCliente);
@@ -191,14 +232,23 @@ void actualizarCliente() {
         if (direccion.empty()) pstmt->setNull(5, sql::DataType::VARCHAR); else pstmt->setString(5, direccion);
         if (cedula.empty()) pstmt->setNull(6, sql::DataType::VARCHAR); else pstmt->setString(6, cedula);
 
-        string respuesta = Recogermensaje(pstmt.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
-        drenarResultados(pstmt.get());
+        respuesta = Recogermensaje(pstmt.get());
+        if (respuesta.rfind("Error DB:", 0) != 0 && respuesta.rfind("ERROR:", 0) != 0) {
+            cout << "\n--------------------------------------------" << endl;
+            cout << ">>> " << respuesta << " <<<" << endl;
+            cout << "--------------------------------------------" << endl;
+            drenarResultados(pstmt.get());
+            break;
+        }
+        } catch (const sql::SQLException& e) { respuesta = e.what(); }
+        if (!corregirTrasError(formulario, respuesta)) {
+            cout << "Cliente no actualizado." << endl;
+            return;
+        }
+        }
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        cout << "Cliente no actualizado." << endl;
     } catch (const invalid_argument&) {
         cout << "\n[!] El ID debe ser numérico." << endl;
     } catch (const exception &e) {
