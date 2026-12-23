@@ -10,6 +10,7 @@ DB_USER=${DB_ADMIN_USER:?Falta DB_ADMIN_USER}
 DB_PASSWORD=${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD}
 cd "$(dirname "$0")/.." || exit 1
 . db/lib-sesion-prueba.sh
+. db/lib-triggers-prueba.sh || exit 1
 sesion_prueba_db() {
     MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp \
         -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --default-character-set=utf8mb4 \
@@ -38,37 +39,39 @@ met=$(Q "SELECT ID_METODO_PAGO FROM METODOS_PAGO WHERE NOMBRE='EFECTIVO' ORDER B
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/turnoventa.XXXXXX") || exit 1
 marca="turnoventa-$$-$(date +%s)"
 pida=''; pidb=''; creado=0
-limpiar() {
-    local rc=$? despues
-    trap - EXIT
-    [[ -z $pida ]] || wait "$pida" 2>/dev/null || true
-    [[ -z $pidb ]] || wait "$pidb" 2>/dev/null || true
-    if (( creado )); then
-        # Solo ventas de nuestro empleado, que no existia antes de la prueba.
-        # El trigger se recrea con el cuerpo exacto de modulos/21-VENTAS.sql.
-        if ! sesion_prueba_db --force <<SQL >/dev/null
+limpiar_fixture() {
+    local limpieza_rc=0
+    if ! triggers_guardar TR_BLOQUEAR_BORRADO_VENTA; then
+        fallo 'no se guardo el trigger; no se borro el fixture'
+        return 1
+    fi
+    # Solo ventas de nuestro empleado, que no existia antes de la prueba.
+    sesion_prueba_db --force <<SQL >/dev/null || limpieza_rc=1
 DROP TRIGGER IF EXISTS TR_BLOQUEAR_BORRADO_VENTA;
 DELETE P FROM PAGOS P JOIN VENTAS V ON V.ID_VENTA=P.ID_VENTA WHERE V.ID_EMPLEADO=$SESION_PRUEBA_ID_EMPLEADO;
 DELETE B FROM BONOS_EMPLEADOS B JOIN VENTAS V ON B.DESCRIPCION=CONCAT('Comisión por venta #',V.ID_VENTA) WHERE V.ID_EMPLEADO=$SESION_PRUEBA_ID_EMPLEADO;
 DELETE H FROM HISTORIAL_ESTADOS_VENTA H JOIN VENTAS V ON V.ID_VENTA=H.ID_VENTA WHERE V.ID_EMPLEADO=$SESION_PRUEBA_ID_EMPLEADO;
 DELETE FROM VENTAS WHERE ID_EMPLEADO=$SESION_PRUEBA_ID_EMPLEADO;
 DELETE FROM TURNO_CAJA WHERE CAJA='ZZ TURNOVENTA CAJA' AND ID_EMPLEADO_APERTURA=$SESION_PRUEBA_ID_EMPLEADO;
-DELIMITER //
-CREATE TRIGGER TR_BLOQUEAR_BORRADO_VENTA
-BEFORE DELETE ON VENTAS
-FOR EACH ROW
-BEGIN
-    SIGNAL SQLSTATE '45000'
-    SET MESSAGE_TEXT = 'ERROR: LA VENTA NO SE PUEDE BORRAR; USE SP_CANCELAR_VENTA PARA ANULARLA.';
-END //
-DELIMITER ;
 SQL
-        then fallo 'limpieza de ventas, pagos o turno'; fi
-        [[ $(Q "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='TR_BLOQUEAR_BORRADO_VENTA';") == 1 ]] || fallo 'trigger de venta no restaurado'
-        sesion_prueba_usuario_borrar || fallo 'limpieza de usuario y sesion'
-        despues=$(counts) || despues=ERROR
-        igual "$despues" "$antes" 'conteos restaurados'
+    triggers_restaurar || { fallo 'restauracion de trigger tras limpieza'; limpieza_rc=1; }
+    [[ $limpieza_rc == 0 ]] || { fallo 'limpieza de ventas, pagos o turno'; return 1; }
+    [[ $(Q "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='TR_BLOQUEAR_BORRADO_VENTA';") == 1 ]] || { fallo 'trigger de venta no restaurado'; return 1; }
+}
+limpiar() {
+    local rc=$? despues restaurado=1
+    trap - EXIT
+    [[ -z $pida ]] || wait "$pida" 2>/dev/null || true
+    [[ -z $pidb ]] || wait "$pidb" 2>/dev/null || true
+    if (( creado )); then limpiar_fixture || true; fi
+    if [[ ${TRIGGERS_PRUEBA_LISTO:-0} == 1 ]]; then
+        triggers_restaurar || { fallo 'restauracion de trigger al salir'; restaurado=0; }
     fi
+    sesion_prueba_usuario_borrar || fallo 'limpieza de usuario y sesion'
+    despues=$(counts) || despues=ERROR
+    igual "$despues" "$antes" 'conteos restaurados'
+    if (( restaurado )); then triggers_limpiar_tmp || fallo 'limpieza temporal de trigger'
+    else echo "AVISO: captura conservada en $TRIGGERS_PRUEBA_TMP" >&2; fi
     rm -f "$tmp/a" "$tmp/b" "$tmp/probe"
     rmdir "$tmp" || fallo 'directorio temporal'
     if (( fallos )); then echo "Resultado: $fallos fallo(s)"; exit 1; fi
