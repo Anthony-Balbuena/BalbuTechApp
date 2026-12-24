@@ -161,7 +161,7 @@ actual, con `ANOS_EN_EMPRESA`, ordenados por día. Sin activos →
 Enter conserva el listado anterior mediante SELECT; espacios solamente llegan al
 SP y son rechazados. Término obligatorio (si no,
 `ERROR: DEBE INGRESAR UN DATO PARA BUSCAR.`). Busca por ID exacto, cédula,
-nombre o cargo; devuelve `ID, CEDULA, NOMBRE, CARGO, ESTADO`, con los
+nombre o cargo; devuelve `ID_EMPLEADO, CEDULA, NOMBRE, CARGO, ESTADO`, con los
 `ACTIVO` primero y luego alfabético.
 
 ### `SP_GENERAR_RECIBO_EMPLEADO(P_ID_EMPLEADO)`
