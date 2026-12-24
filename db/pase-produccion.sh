@@ -84,11 +84,18 @@ log() {
   printf '%s\n' "$linea" >> "$LOG"
 }
 
-plan_b() {
+plan_b() { # [referencia]
   # Lineas de comando SIN prefijo ni hora: el dueno las copia tal cual, en orden.
   # Una linea por comando, sin '<' (fish no lo usa): se pasa el archivo con cat.
-  log "PLAN B - volver al respaldo (la app VIEJA debe seguir instalada; no instales la nueva)."
-  log "Copia cada linea tal como sale, en orden (1, 2, 3):"
+  # Con "referencia" (tras el respaldo, sin fallo) solo se dejan anotadas: borran
+  # la base, asi que no deben parecer una instruccion para correr ahora.
+  if [ "${1:-}" = referencia ]; then
+    log "PLAN B anotado SOLO por si algo falla. NO CORRAS ESTAS LINEAS AHORA: borran la base."
+    log "Si el pase falla, el script te lo dice y te muestra estas mismas lineas."
+  else
+    log "PLAN B - volver al respaldo (la app VIEJA debe seguir instalada; no instales la nueva)."
+    log "Copia cada linea tal como sale, en orden (1, 2, 3):"
+  fi
   printf '%s\n' "sudo mariadb -e \"DROP DATABASE $DB_NAME; CREATE DATABASE $DB_NAME CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\"" | tee -a "$LOG"
   printf '%s\n' "cat $RESPALDO | sudo mariadb --default-character-set=utf8mb4 $DB_NAME" | tee -a "$LOG"
   printf '%s\n' "cat $GRANTS_ANTES | sudo mariadb" | tee -a "$LOG"
@@ -385,7 +392,7 @@ main() {
   RESPALDO_OK=1
   log "  respaldo: $RESPALDO ($(du -h "$RESPALDO" | cut -f1))"
   log "  grants de $DB_APP_USER antes del pase: $GRANTS_ANTES ($(grep -c '^GRANT ' "$GRANTS_ANTES") GRANT)"
-  plan_b
+  plan_b referencia
 
   # Paso 2: migraciones en el orden de autoria de MIGRACIONES (no por nombre);
   # se detiene en el primer error.
