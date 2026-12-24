@@ -7,7 +7,7 @@ DB_PORT="${DB_PORT:-3306}"
 DB_NAME="${DB_NAME:-BALBU_TECH_TEST}"
 DB_USER="${DB_ADMIN_USER:-balbu_admin}"
 DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD}"
-case "$DB_NAME" in BALBU_TECH_TEST*) ;; *) echo "NO correr: base no es de prueba ($DB_NAME)." >&2; exit 2;; esac
+case "$DB_NAME" in BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;; *) echo "NO correr: base no es de prueba ($DB_NAME)." >&2; exit 2;; esac
 M() { MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --default-character-set=utf8mb4 --database="$DB_NAME" "$@"; }
 N() { M -N -B -e "$1"; }
 turnos="$(N "SELECT COUNT(*) FROM TURNO_CAJA WHERE ESTADO='ABIERTO';")" || exit 1

@@ -120,9 +120,9 @@ cliente_campos() {
 }
 producto_inicio() { ir 'Actualizar Datos' && seleccionar_id "$prod" 'ID del producto a modificar (NUMERO): '; }
 producto_fin_campos() {
-    pedir 'Nuevo precio $ (Enter = omitir): ' '' && pedir 'Nueva Marca (ID NUMERO, Enter = omitir): ' '' &&
-    pedir 'Nueva Categoria (ID NUMERO, Enter = omitir): ' '' && pedir 'Nuevo Proveedor (ID NUMERO, Enter para omitir): ' '' &&
-    pedir 'Nueva Imagen (ruta o URL, Enter para omitir): ' '' && pedir 'Precio de compra $ (Enter para omitir): ' '' &&
+    pedir 'Nuevo precio $ (Enter = (sin cambio)): ' '' && pedir 'Nueva Marca (ID NUMERO, Enter = (sin cambio)): ' '' &&
+    pedir 'Nueva Categoria (ID NUMERO, Enter = (sin cambio)): ' '' && pedir 'Nuevo Proveedor (ID NUMERO, Enter = (sin cambio)): ' '' &&
+    pedir 'Nueva Imagen (ruta o URL, Enter para omitir): ' '' && pedir 'Precio de compra $ (Enter = (sin cambio)): ' '' &&
     pedir 'Es repuesto de garantia? (s/N, Enter = no cambiar): ' ''
 }
 producto_exito() {
@@ -159,6 +159,28 @@ cliente_inicio && cliente_campos '' '' || exit 1
 inicio="$cursor"; ver "$inicio" ">>> EXITO: EL CLIENTE \"ZZ FORMF1 CLI\" FUE ACTUALIZADO. (EMAIL: $mail3) <<<" 'f: cliente exito' && volver 'Actualizar Cliente' || exit 1
 valor="$(cliente_fila)" || valor=ERROR; igual "$valor" "ZZ FORMF1 CLI|$ced3|$tel1|$mail3|Calle 1" 'f: cliente conservado'
 ir 'Volver al Menu Principal' && esperar_desde "$cursor" 'Productos' && ir 'Productos' && esperar_desde "$cursor" 'Actualizar Datos' || { fallo 'menu productos'; exit 1; }
+# S3: alta rechazada por codigo duplicado; corregir codigo no repite el resumen.
+inicio_alta="$(pos)"; ir 'Agregar Productos' || exit 1
+pedir 'Nombre del Producto: ' 'ZZ FORMF1 PROD ALTA' && pedir 'Codigo del producto (Ej: CPU-001): ' "$cod1" &&
+pedir 'Descripcion del Producto: ' 'Descripcion valida alta' && pedir 'Marca del producto (ID-NUMERO): ' "$marca" &&
+pedir 'Categoria del Producto (ID-NUMERO): ' "$categoria" && pedir 'Precio de compra $ (Enter = 0): ' '12.50' &&
+pedir 'Precio de venta del Producto $ (sin ITBIS): ' '35.75' && pedir 'Exento de ITBIS? (s/N): ' 'n' &&
+pedir 'ID del Proveedor (ID-NUMERO): ' "$proveedor" && pedir 'Imagen (ruta o URL, presione Enter para omitir): ' '' &&
+pedir 'Es repuesto de garantia? (s/N): ' 'n' || exit 1
+ver "$inicio_alta" 'Que campo corrige? (numero, Enter = cancelar): ' 'S3 alta duplicada' || exit 1
+valor="$(N "SELECT COUNT(*) FROM PRODUCTOS WHERE NOMBRE='ZZ FORMF1 PROD ALTA';")" || valor=ERROR
+igual "$valor" 0 'S3 alta rechazada sin insertar'
+cursor="$(pos)"; escribir 2; pedir 'Codigo del producto (Ej: CPU-001): ' "$cod3" || exit 1
+ver "$inicio_alta" '>>> EXITO: PRODUCTO "ZZ FORMF1 PROD ALTA" REGISTRADO CORRECTAMENTE. <<<' 'S3 alta corregida' || exit 1
+resumen="$(tail -c +$((inicio_alta+1)) "$TMP/out" | grep -cF 'El cliente pagara: $')"
+igual "$resumen" 1 'S3 resumen aparece una sola vez al corregir codigo'
+valor="$(N "SELECT CONCAT(COUNT(*),'|',COALESCE(MAX(CODIGO),''),'|',COALESCE(MAX(PRECIO),0)) FROM PRODUCTOS WHERE NOMBRE='ZZ FORMF1 PROD ALTA';")" || valor=ERROR
+igual "$valor" "1|$cod3|35.75" 'S3 alta guardada una vez'
+volver 'Agregar Productos' || exit 1
+# Reservar cod3 para las ediciones siguientes sin borrar el producto creado.
+cod3="F1D${sufijo}"
+valor="$(N "SELECT COUNT(*) FROM PRODUCTOS WHERE CODIGO='$cod3';")" || valor=ERROR
+[ "$valor" = 0 ] || { fallo 'S3 codigo de edicion ya existe'; exit 1; }
 # c: descripcion corta, re-pregunta y conservacion de campos.
 producto_inicio && pedir 'Nuevo nombre: ' '' && pedir 'Nuevo codigo: ' '' || exit 1
 inicio="$cursor"; pedir 'Nueva descripcion: ' 'corta' || exit 1
@@ -166,15 +188,22 @@ ver "$inicio" 'La descripcion necesita al menos 10 caracteres (tiene 5).' 'c: de
 cod_actual="$cod1"
 pedir 'Nueva descripcion: ' 'Descripcion valida F1' && producto_fin_campos && producto_exito "$inicio" 'c' || exit 1
 valor="$(producto_fila)" || valor=ERROR; igual "$valor" "ZZ FORMF1 PROD|Descripcion valida F1|35.75|12.50|$cod1|$marca|$categoria|$proveedor" 'c: fila producto'
-# d: codigo duplicado y correccion.
-producto_inicio && pedir 'Nuevo nombre: ' '' && pedir 'Nuevo codigo: ' "$cod2" && pedir 'Nueva descripcion: ' '' && producto_fin_campos || exit 1
+# d: precio escrito, codigo duplicado, Enter al corregir precio y luego codigo.
+producto_inicio && pedir 'Nuevo nombre: ' '' && pedir 'Nuevo codigo: ' "$cod2" && pedir 'Nueva descripcion: ' '' &&
+pedir 'Nuevo precio $ (Enter = (sin cambio)): ' '48.25' && pedir 'Nueva Marca (ID NUMERO, Enter = (sin cambio)): ' '' &&
+pedir 'Nueva Categoria (ID NUMERO, Enter = (sin cambio)): ' '' && pedir 'Nuevo Proveedor (ID NUMERO, Enter = (sin cambio)): ' '' &&
+pedir 'Nueva Imagen (ruta o URL, Enter para omitir): ' '' && pedir 'Precio de compra $ (Enter = (sin cambio)): ' '' &&
+pedir 'Es repuesto de garantia? (s/N, Enter = no cambiar): ' '' || exit 1
 inicio="$cursor"; ver "$inicio" 'Que campo corrige? (numero, Enter = cancelar): ' 'd: correccion' && ver "$inicio" "3. Codigo: $cod2" 'd: resumen' || exit 1
+valor="$(producto_fila)" || valor=ERROR; igual "$valor" "ZZ FORMF1 PROD|Descripcion valida F1|35.75|12.50|$cod1|$marca|$categoria|$proveedor" 'd: rechazo sin cambios'
+cursor="$(pos)"; escribir 5; pedir 'Nuevo precio $ (Enter = 48.250000): ' '' || exit 1
+pedir 'Que campo corrige? (numero, Enter = cancelar): ' 3 || exit 1
 cod_actual="$cod3"
-cursor="$(pos)"; escribir 3; pedir 'Nuevo codigo: ' "$cod3" && producto_exito "$inicio" 'd' || exit 1
-valor="$(producto_fila)" || valor=ERROR; igual "$valor" "ZZ FORMF1 PROD|Descripcion valida F1|35.75|12.50|$cod3|$marca|$categoria|$proveedor" 'd: fila corregida'
+pedir 'Nuevo codigo: ' "$cod3" && producto_exito "$inicio" 'd' || exit 1
+valor="$(producto_fila)" || valor=ERROR; igual "$valor" "ZZ FORMF1 PROD|Descripcion valida F1|48.25|12.50|$cod3|$marca|$categoria|$proveedor" 'd: precio escrito conservado'
 producto_inicio && pedir 'Nuevo nombre: ' '' && pedir 'Nuevo codigo: ' '' && pedir 'Nueva descripcion: ' '' && producto_fin_campos || exit 1
 inicio="$cursor"; producto_exito "$inicio" 'f: producto' || exit 1
-valor="$(producto_fila)" || valor=ERROR; igual "$valor" "ZZ FORMF1 PROD|Descripcion valida F1|35.75|12.50|$cod3|$marca|$categoria|$proveedor" 'f: producto conservado'
+valor="$(producto_fila)" || valor=ERROR; igual "$valor" "ZZ FORMF1 PROD|Descripcion valida F1|48.25|12.50|$cod3|$marca|$categoria|$proveedor" 'f: producto conservado'
 ir 'Volver Al Menu Principal' && esperar_desde "$cursor" 'Empleados' && ir 'Empleados' && esperar_desde "$cursor" 'Agregar Empleado' || { fallo 'menu empleados'; exit 1; }
 empleado_inicio() {
     local i tramo

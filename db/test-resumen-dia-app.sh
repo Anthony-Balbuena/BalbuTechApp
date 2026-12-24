@@ -13,6 +13,8 @@ BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS}"
 export DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD BALBU_USER BALBU_PASS BALBU_ALLOW_DEV_LOGIN=1
 case "$DB_NAME" in BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;; *) echo "NO correr: base no es de prueba ($DB_NAME)." >&2; exit 2;; esac
 cd "$(dirname "$0")/.." || exit 1
+. db/lib-triggers-prueba.sh || exit 1
+TRIGGERS_LIMPIEZA_FALLO=0
 [ -x "$APP" ] || { echo "FALTA el binario $APP" >&2; exit 1; }
 APP_ABS="$(pwd)/${APP#./}"
 M() { MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --default-character-set=utf8mb4 --database="$DB_NAME" "$@"; }
@@ -31,32 +33,39 @@ fail=0
 ok() { echo "OK: $1"; }
 fallo() { echo "FALLO: $1" >&2; fail=$((fail+1)); }
 limpiar_db() {
+    local limpieza_rc=0
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || return 1
+    if [ "$TRIGGERS_PRUEBA_LISTO" != 1 ]; then
+        if [ -n "$TRIGGERS_PRUEBA_TMP" ] || ! triggers_guardar TR_BLOQUEAR_BORRADO_VENTA; then
+            echo 'FALLO: no se guardaron los triggers; no se borro nada' >&2
+            TRIGGERS_LIMPIEZA_FALLO=1
+            return 1
+        fi
+    fi
     # Las ventas no se borran (TR_BLOQUEAR_BORRADO_VENTA): como test-credito-cobro-app,
     # se quita el trigger, se borra solo la venta ZZ RESDIA y se recrea igual.
-    M --force <<'SQL'
+    M --force <<'SQL' || limpieza_rc=1
 DROP TRIGGER IF EXISTS TR_BLOQUEAR_BORRADO_VENTA;
 SET @v = (SELECT ID_VENTA FROM VENTAS WHERE FACTURA = 'ZZ RESDIA');
 DELETE FROM PAGOS WHERE ID_VENTA = @v;
 DELETE FROM BONOS_EMPLEADOS WHERE DESCRIPCION = CONCAT('Comisión por venta #', @v);
 DELETE FROM HISTORIAL_ESTADOS_VENTA WHERE ID_VENTA = @v;
 DELETE FROM VENTAS WHERE ID_VENTA = @v;
-DELIMITER //
-CREATE TRIGGER TR_BLOQUEAR_BORRADO_VENTA
-BEFORE DELETE ON VENTAS
-FOR EACH ROW
-BEGIN
-    SIGNAL SQLSTATE '45000'
-    SET MESSAGE_TEXT = 'ERROR: LA VENTA NO SE PUEDE BORRAR; USE SP_CANCELAR_VENTA PARA ANULARLA.';
-END //
-DELIMITER ;
 SQL
+    triggers_restaurar || { echo 'FALLO: restauracion de triggers' >&2; TRIGGERS_LIMPIEZA_FALLO=1; limpieza_rc=1; }
+    [ "$limpieza_rc" = 0 ] || { TRIGGERS_LIMPIEZA_FALLO=1; return 1; }
     [ "$(N "SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = 'TR_BLOQUEAR_BORRADO_VENTA';")" = 1 ]
 }
 limpiar() {
     local rc=$?
+    exec 9>&2
     exec 3>&- 2>/dev/null || true
+    exec 2>&9 9>&-
     if [ -n "$APP_PID" ]; then kill "$APP_PID" 2>/dev/null || true; wait "$APP_PID" 2>/dev/null || true; fi
     if ! limpiar_db >/dev/null; then echo 'FALLO: limpieza del fixture.' >&2; rc=1; fi
+    if [ "$TRIGGERS_PRUEBA_LISTO" = 1 ]; then triggers_restaurar || { echo 'FALLO: restauracion de triggers al salir' >&2; TRIGGERS_LIMPIEZA_FALLO=1; }; fi
+    triggers_limpiar_tmp || rc=1
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || rc=1
     rm -rf "$TMP"
     exit "$rc"
 }

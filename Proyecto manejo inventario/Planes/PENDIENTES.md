@@ -1,7 +1,7 @@
 # PENDIENTES
 
 > Solo trabajo pendiente, bloqueado o que requiere una decisión. Lo completado y su evidencia se quitaron de este archivo.
-> Revisado: 22/11/2026. Confirmá en la base viva o con el responsable los puntos que dependen de datos/decisiones externas.
+> Revisado: 23/12/2026. Confirmá en la base viva o con el responsable los puntos que dependen de datos/decisiones externas.
 
 ## 🔴 P0 — Datos reales y validación
 
@@ -24,11 +24,7 @@
 
 ## 🟠 P1 — Decisiones funcionales pendientes
 
-### 4. Desactivar roles sin borrar datos
-
-- [x] **Roles desactivables/reactivables; nunca borrar.** 06/12/2026: la app permite cambiar el estado y conserva roles, permisos e historial. No se puede desactivar un rol asignado: el error identifica a un empleado que lo tiene. Las altas y cambios de usuario rechazan roles inactivos. Verificación: `db/test-roles-estado.sh`, menú de Roles y cobertura de guardas de SP.
-
-### 5. Inventario de SP y triggers sin uso aparente
+### 4. Inventario de SP y triggers sin uso aparente
 
 - [ ] Resolver por grupo qué conservar, cablear o retirar. No borrar SP ni triggers solo porque el análisis estático diga que nadie los llama: primero revisar chequeos, tests, documentación y pantallas previstas.
 - [ ] Decidir el destino de los 8 SP exigidos por `db/check-app-sps.sh` pero que no llama la app: `SP_BUSCAR_MARCA`, `SP_LISTAR_MARCAS`, `SP_REPORTE_STOCK_CRITICO`, `SP_KARDEX_PRODUCTO`, `SP_KARDEX_TODOS`, `SP_COMPRAS_ULTIMAS`, `SP_ESTADO_BLOQUEO_LOGIN` y `SP_REPORTE_VENTAS`. Si se retiran, actualizar el chequeo y conservar los usos de `SP_ESTADO_BLOQUEO_LOGIN` en tests/mapeo.
@@ -41,13 +37,23 @@
 
 ## 🟡 P2 — Operación y mantenimiento
 
-### 6. Pendientes operativos
+### 5. Pendientes operativos
 
 - [ ] Encontrar el comando de provisión de usuarios de la máquina del trabajo y compararlo con las cuentas `balbu_app` / `balbu_admin`; `db/crear-usuarios.sh` no existe en este repo.
 - [ ] Revisar la exposición aceptada de PII: el sidecar `.borrador` guarda datos en texto plano junto al HTML. Decidir si se mantiene o si se requiere una mitigación.
 - [ ] Definir si hace falta listado, renombre o limpieza de `contratos/firmados/`; actualmente RRHH lo administra a mano.
 - [ ] P-6: decidir si se cablea o retira lo construido y no cableado. Resolverlo junto con el inventario del ítem 5 para mantener una sola lista de decisiones.
-- [ ] Después de reimportar los módulos `19` o `21` sobre una base existente, reimportar `32` (historial) y `25` (garantías) y correr `bash db/verificar-orden-triggers.sh` (solo lectura; prueba: `db/test-verificar-orden-triggers.sh`). Los antiguos `40` y `63` ya no existen como archivos: la parte del `40` está dentro de `19-COMPRAS.sql`. Comprobado el 24/12/2026: el orden del laboratorio es correcto. No modificar los módulos sin autorización.
+
+### 6. Pase a producción (crédito, caja y formularios)
+
+- [ ] Merge a `main` en este orden: `feat/credito-cuotas` → `feat/formularios-sin-perder-datos` → `fix/pruebas-rotas` → `fix/avisos-revision` (cada una sale de la anterior).
+- [ ] Guía de instalación en la tienda: respaldo, migraciones `db/migraciones/2026-12-16-*` a `2026-12-26-turno-venta-bloqueo` en orden de fecha, después `python3 db/injectar-guardas.py BALBU_TECH --aplicar`, `db/aplicar-grants.sh`, `db/verificar-esquema.sh` y `db/verificar-orden-triggers.sh`; la app nueva se instala al mismo tiempo (varias migraciones cambian firmas de SP). Desde `2026-12-25-caja-abierta-para-vender`, para vender hay que abrir la caja.
+
+### 7. Pruebas
+
+- [ ] `db/test-compra-factura.sh` y `db/test-compras-cierre-atomico.sh` clonan la base y exigen `DB_ROOT_PASSWORD` (crear bases): no corren en el laboratorio con la cuenta admin.
+- [ ] `db/test-credito-abonos-concurrencia.sh` necesita un turno abierto por una persona (fixture persistente): no corre si la caja del laboratorio está cerrada.
+- [ ] `db/test-credito-cobro-app.sh` necesita `LAB_VENDOR_USER`/`LAB_VENDOR_PASSWORD`; `db/run-all-tests.sh` la deja, junto con las tres anteriores, en la lista de condiciones especiales.
 
 ## 🔵 P3 — Bloqueado, fuera de alcance o condicional
 
@@ -56,7 +62,7 @@
 - [ ] **Lector biométrico:** bloqueado por falta de equipo y decisión entre opciones A/B. El punto de integración existente es `marcarAsistenciaAuto()`, que toma `sesionActual.idEmpleado`.
 - [ ] **Permisos por cargo:** decidir si se necesita separar reclutamiento (12) de contrataciones (13/14/15); hoy es una convención del flujo y está fuera de alcance.
 - [ ] **Cierre atómico de venta en un SP:** hacerlo solo si aparece un segundo cliente (además de la app Qt).
-- [ ] **Rama `backup-casa-20-10`:** comprobar que el merge correspondiente ya ocurrió y que no contiene trabajo único; eliminarla solo después de verificarlo.
+- [ ] **Rama `backup-casa-20-10`:** verificado el 23/12/2026 que está contenida en `main` (sin trabajo propio). Falta tu autorización para borrarla (local; no existe en GitHub).
 
 ---
 

@@ -82,6 +82,7 @@ proc_label: BEGIN
     DECLARE V_NOMBRE_EMPLEADO VARCHAR(100);
     DECLARE V_PROPIA_TRANSACCION INT DEFAULT 0;
     DECLARE V_CLAVE_EXISTE INT DEFAULT 0;
+    DECLARE V_TURNOS_ABIERTOS INT DEFAULT 0;
     DECLARE V_ID_VENTA_EXISTE INT DEFAULT 0;
     DECLARE V_ID_METODO_EXISTE INT DEFAULT 0;
     DECLARE V_MONTO_EXISTE DECIMAL(10, 2);
@@ -114,8 +115,10 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
+    -- (26/12/2026, S2/R4-002) Lectura actual antes de bloquear el turno:
+    -- no abrir una foto anterior al cierre mientras se comprueba el replay.
     SELECT COUNT(*) INTO V_CLAVE_EXISTE
-      FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = P_CLAVE_IDEMPOTENCIA;
+      FROM PAGOS WHERE CLAVE_IDEMPOTENCIA = P_CLAVE_IDEMPOTENCIA FOR UPDATE;
     IF V_CLAVE_EXISTE > 0 THEN
         SELECT ID_VENTA, ID_METODO_PAGO, MONTO, ID_EMPLEADO, MONTO_RECIBIDO, ESTADO
           INTO V_ID_VENTA_EXISTE, V_ID_METODO_EXISTE, V_MONTO_EXISTE,
@@ -144,7 +147,10 @@ proc_label: BEGIN
     -- (25/12/2026, S42) Un cobro nuevo requiere un turno abierto. Va despues
     -- de la clave: un reintento de un pago ya registrado devuelve el original
     -- aunque el turno se haya cerrado entre medio.
-    IF NOT EXISTS (SELECT 1 FROM TURNO_CAJA WHERE ESTADO = 'ABIERTO') THEN
+    -- (26/12/2026, S2/R4-002) El cierre espera hasta insertar el pago.
+    SELECT COUNT(*) INTO V_TURNOS_ABIERTOS
+      FROM TURNO_CAJA WHERE ESTADO = 'ABIERTO' FOR UPDATE;
+    IF V_TURNOS_ABIERTOS = 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO HAY UN TURNO DE CAJA ABIERTO. ABRA LA CAJA ANTES DE COBRAR.';
     END IF;
 
@@ -1030,12 +1036,35 @@ CREATE PROCEDURE SP_CERRAR_TURNO(
 )
 proc_label: BEGIN
     DECLARE V_ESPERADO DECIMAL(10, 2) DEFAULT 0.00;
+    DECLARE V_ESTADO_TURNO VARCHAR(20) DEFAULT NULL;
+    DECLARE V_CIERRE DATETIME;
+    DECLARE V_APERTURA DATETIME;
+    DECLARE V_INICIAL DECIMAL(10, 2);
+    DECLARE V_PROPIA_TRANSACCION INT DEFAULT 0;
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        IF V_PROPIA_TRANSACCION = 1 THEN ROLLBACK; END IF;
+        RESIGNAL;
+    END;
+
+    IF @@in_transaction = 0 THEN
+        START TRANSACTION;
+        SET V_PROPIA_TRANSACCION = 1;
+    END IF;
+
+    -- (26/12/2026, S2/R4-002) Primer acceso: esperar a ventas y pagos.
+    -- Una transaccion llamante con lecturas previas puede fallar con ERROR 1020;
+    -- llamar sin una foto previa, como el cierre en autocommit de la app.
+    SELECT ESTADO, FECHA_APERTURA, MONTO_INICIAL
+      INTO V_ESTADO_TURNO, V_APERTURA, V_INICIAL FROM TURNO_CAJA
+     WHERE ID_TURNO = P_ID_TURNO FOR UPDATE;
+    SET V_CIERRE = SYSDATE();
 
     -- 1. Que exista y esté abierto
-    IF NOT EXISTS (SELECT 1 FROM TURNO_CAJA WHERE ID_TURNO = P_ID_TURNO) THEN
+    IF V_ESTADO_TURNO IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO EXISTE ESE TURNO.';
     END IF;
-    IF EXISTS (SELECT 1 FROM TURNO_CAJA WHERE ID_TURNO = P_ID_TURNO AND ESTADO = 'CERRADO') THEN
+    IF V_ESTADO_TURNO = 'CERRADO' THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: ESE TURNO YA ESTA CERRADO.';
     END IF;
     IF P_SALDO_REAL IS NULL OR P_SALDO_REAL < 0 THEN
@@ -1043,23 +1072,23 @@ proc_label: BEGIN
     END IF;
 
     -- 2. Cuadre: esperado = apertura + cobrado dentro de la ventana del turno
-    SELECT MONTO_INICIAL + IFNULL(
-        (SELECT SUM(P.MONTO) FROM PAGOS P
-          WHERE P.FECHA >= (SELECT FECHA_APERTURA FROM TURNO_CAJA WHERE ID_TURNO = P_ID_TURNO)
-            AND P.FECHA <= NOW()
-            AND P.ESTADO = 'ACTIVO'), 0)
-    INTO V_ESPERADO
-    FROM TURNO_CAJA WHERE ID_TURNO = P_ID_TURNO;
+    -- Lectura actual despues de bloquear el turno, sin foto anterior.
+    SELECT V_INICIAL + IFNULL(SUM(P.MONTO), 0) INTO V_ESPERADO
+      FROM PAGOS P
+     WHERE P.FECHA >= V_APERTURA AND P.FECHA <= V_CIERRE
+       AND P.ESTADO = 'ACTIVO' FOR UPDATE;
 
     -- 3. Cerramos y guardamos el cuadre
     UPDATE TURNO_CAJA
        SET ID_EMPLEADO_CIERRE = P_ID_EMPLEADO_CIERRE,
-           FECHA_CIERRE = NOW(),
+           FECHA_CIERRE = V_CIERRE,
            SALDO_ESPERADO = V_ESPERADO,
            SALDO_REAL = P_SALDO_REAL,
            DIFERENCIA = P_SALDO_REAL - V_ESPERADO,
            ESTADO = 'CERRADO'
      WHERE ID_TURNO = P_ID_TURNO;
+
+    IF V_PROPIA_TRANSACCION = 1 THEN COMMIT; END IF;
 
     -- 4. Mensaje del cuadre (lo primero, para Recogermensaje de la app)
     SELECT CONCAT(

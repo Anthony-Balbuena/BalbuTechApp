@@ -42,6 +42,8 @@ if [ "$DB_NAME" = "BALBU_TECH" ]; then
 fi
 
 cd "$(dirname "$0")/.." || exit 1
+. db/lib-triggers-prueba.sh || exit 1
+TRIGGERS_LIMPIEZA_FALLO=0
 
 if [ ! -x "$APP" ]; then
     echo "FALTA el binario $APP: corre 'bash build.sh' primero." >&2
@@ -52,13 +54,18 @@ APP_ABS="$(pwd)/${APP#./}"
 M() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --database="$DB_NAME" "$@" 2>&1; }
 N() { mariadb -N -B -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --database="$DB_NAME" -e "$1"; }
 
-# TR_BLOQUEAR_BORRADO_VENTA no deja borrar ventas ni con bandera: se saca y se
-# vuelve a crear al final del mismo script, para que el candado vuelva aunque un
-# DELETE falle. El cuerpo tiene que ser el MISMO que declara modulos/21
-# (BEGIN ... END): si se copia la version de una sola sentencia, cada corrida de
-# la bateria deja BALBU_TECH_TEST en drift. De ahi el DELIMITER.
+# Guardar el trigger antes de quitarlo y restaurarlo aun si falla un DELETE.
 limpiar_db() {
-    M --force >/dev/null 2>&1 <<'SQL'
+    local limpieza_rc=0
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || return 1
+    if [ "$TRIGGERS_PRUEBA_LISTO" != 1 ]; then
+        if [ -n "$TRIGGERS_PRUEBA_TMP" ] || ! triggers_guardar TR_BLOQUEAR_BORRADO_VENTA; then
+            echo 'FALLO: no se guardaron los triggers; no se borro nada' >&2
+            TRIGGERS_LIMPIEZA_FALLO=1
+            return 1
+        fi
+    fi
+    M --force >/dev/null 2>&1 <<'SQL' || limpieza_rc=1
 DROP TRIGGER IF EXISTS TR_BLOQUEAR_BORRADO_VENTA;
 DELETE FROM HISTORIAL_ESTADOS_VENTA WHERE ID_VENTA IN
     (SELECT ID_VENTA FROM VENTAS WHERE ID_CLIENTE IN
@@ -73,20 +80,23 @@ DELETE FROM INVENTARIO WHERE ID_PRODUCTO IN
     (SELECT ID_PRODUCTO FROM PRODUCTOS WHERE NOMBRE LIKE 'ZZ ATOM%');
 DELETE FROM PRODUCTOS WHERE NOMBRE LIKE 'ZZ ATOM%';
 DELETE FROM CLIENTES WHERE NOMBRE = 'ZZ ATOM CLI';
-DELIMITER //
-CREATE TRIGGER TR_BLOQUEAR_BORRADO_VENTA
-BEFORE DELETE ON VENTAS
-FOR EACH ROW
-BEGIN
-    SIGNAL SQLSTATE '45000'
-    SET MESSAGE_TEXT = 'ERROR: LA VENTA NO SE PUEDE BORRAR; USE SP_CANCELAR_VENTA PARA ANULARLA.';
-END //
-DELIMITER ;
 SQL
+    triggers_restaurar || { echo 'FALLO: restauracion de triggers' >&2; TRIGGERS_LIMPIEZA_FALLO=1; limpieza_rc=1; }
+    [ "$limpieza_rc" = 0 ] || { TRIGGERS_LIMPIEZA_FALLO=1; return 1; }
 }
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cierre-atomico.XXXXXX")"
 . db/lib-turno-prueba.sh
-limpiar() { limpiar_db; turno_prueba_limpiar; rm -rf "$TMP"; }
+limpiar() {
+    local rc=$?
+    trap - EXIT
+    limpiar_db || rc=1
+    if [ "$TRIGGERS_PRUEBA_LISTO" = 1 ]; then triggers_restaurar || { echo 'FALLO: restauracion de triggers al salir' >&2; TRIGGERS_LIMPIEZA_FALLO=1; }; fi
+    triggers_limpiar_tmp || rc=1
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || rc=1
+    turno_prueba_limpiar || rc=1
+    rm -rf "$TMP"
+    exit "$rc"
+}
 trap limpiar EXIT
 
 fail=0
@@ -97,7 +107,7 @@ fallo() { echo "FALLO $1: $2"; fail=1; }
 # Escenario: un cliente y dos productos marcador con stock 10.
 # ---------------------------------------------------------------------------
 echo "--- 0. escenario ---"
-limpiar_db
+limpiar_db || exit 1
 # S42: vender exige un turno abierto; si no hay ninguno se abre uno de prueba.
 turno_prueba_asegurar || { echo "FALLO: no se pudo asegurar un turno de caja de prueba." >&2; exit 1; }
 
@@ -291,7 +301,7 @@ fi
 # Limpieza
 # ---------------------------------------------------------------------------
 echo "--- 3. limpieza ---"
-limpiar_db
+limpiar_db || exit 1
 resto="$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE IN (SELECT ID_CLIENTE FROM CLIENTES WHERE NOMBRE='ZZ ATOM CLI');")"
 prods="$(N "SELECT COUNT(*) FROM PRODUCTOS WHERE NOMBRE LIKE 'ZZ ATOM%';")"
 cli2="$(N "SELECT COUNT(*) FROM CLIENTES WHERE NOMBRE='ZZ ATOM CLI';")"

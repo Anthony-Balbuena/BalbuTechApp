@@ -10,8 +10,8 @@ DB_USER="${DB_ADMIN_USER:-balbu_admin}"
 DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD (revisar .env)}"
 
 case "$DB_NAME" in
-    BALBU_TECH_TEST*) ;;
-    *) echo "NO preparar fixtures en $DB_NAME. Usa BALBU_TECH_TEST." >&2; exit 2 ;;
+    BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;;
+    *) echo "NO preparar fixtures en $DB_NAME. Usa BALBU_TECH_TEST o BALBU_TECH_TEST_LAB." >&2; exit 2 ;;
 esac
 [[ "$DB_NAME" =~ ^[A-Za-z0-9_]+$ ]] || { echo 'DB_NAME inválido.' >&2; exit 2; }
 

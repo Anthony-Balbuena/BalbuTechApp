@@ -10,7 +10,7 @@
 # PAGOS, APLICACIONES_PAGO y CUOTAS antes y despues: nada cambia.
 #
 # Todo corre en UNA transaccion que se revierte al final: no deja datos.
-# Solo BALBU_TECH_TEST* (guarda abajo). Uso:
+# Solo BALBU_TECH_TEST o BALBU_TECH_TEST_LAB (guarda abajo). Uso:
 #   DB_NAME=BALBU_TECH_TEST_LAB DB_ADMIN_USER=... DB_ADMIN_PASSWORD=... \
 #     bash db/test-credito-abonos.sh
 set -u
@@ -22,8 +22,8 @@ DB_USER="${DB_ADMIN_USER:-balbu_admin}"
 DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD}"
 
 case "$DB_NAME" in
-    BALBU_TECH_TEST*) ;;
-    *) echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST*." >&2; exit 2 ;;
+    BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;;
+    *) echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST o BALBU_TECH_TEST_LAB." >&2; exit 2 ;;
 esac
 
 cd "$(dirname "$0")/.." || exit 1

@@ -30,7 +30,7 @@ BALBU_USER="${BALBU_USER:-admin}"
 BALBU_PASS="${BALBU_PASS:?Falta BALBU_PASS}"
 
 case "$DB_NAME" in
-    BALBU_TECH_TEST*) : ;;
+    BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) : ;;
     *)
         echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST." >&2
         exit 2
@@ -38,6 +38,8 @@ case "$DB_NAME" in
 esac
 
 cd "$(dirname "$0")/.." || exit 1
+. db/lib-triggers-prueba.sh || exit 1
+TRIGGERS_LIMPIEZA_FALLO=0
 
 if [ ! -x "$APP" ]; then
     echo "FALTA el binario $APP: corre 'bash build.sh' primero." >&2
@@ -66,6 +68,7 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/ventas-devolucion-id.XXXXXX")" || exit 1
 limpiar() {
     local rc=$? actual triggers
     trap - EXIT
+    if triggers_guardar TR_BLOQUEAR_BORRADO_VENTA TR_BLOQUEAR_BORRADO_DEVOLUCION; then
     # Materializar IDs antes de DELETE PAGOS: su trigger actualiza VENTAS.
     MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --force -N -B -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --database="$DB_NAME" <<SQL || fallo 'limpieza DB' 'error SQL; revisar residuos y triggers'
 SET @ps=(SELECT GROUP_CONCAT(ID_PRODUCTO) FROM PRODUCTOS WHERE ID_PRODUCTO>$bp AND CODIGO IN ('ZZDVF$RUN_ID','ZZDVA$RUN_ID','ZZDVR$RUN_ID'));
@@ -83,22 +86,17 @@ DELETE FROM HISTORIAL_ESTADOS_PRODUCTO WHERE ID_HISTORIAL>$bhp AND FIND_IN_SET(I
 DELETE FROM INVENTARIO WHERE ID_INVENTARIO>$bi AND FIND_IN_SET(ID_PRODUCTO,@ps);
 DELETE FROM PRODUCTO_PROVEEDOR WHERE FIND_IN_SET(ID_PRODUCTO,@ps);
 DELETE FROM PRODUCTOS WHERE ID_PRODUCTO>$bp AND FIND_IN_SET(ID_PRODUCTO,@ps);
-DELIMITER //
-CREATE TRIGGER TR_BLOQUEAR_BORRADO_VENTA
-BEFORE DELETE ON VENTAS
-FOR EACH ROW
-BEGIN
-    SIGNAL SQLSTATE '45000'
-    SET MESSAGE_TEXT = 'ERROR: LA VENTA NO SE PUEDE BORRAR; USE SP_CANCELAR_VENTA PARA ANULARLA.';
-END //
-CREATE TRIGGER TR_BLOQUEAR_BORRADO_DEVOLUCION BEFORE DELETE ON DEVOLUCIONES FOR EACH ROW
-BEGIN
- IF OLD.ESTADO IN ('APROBADA', 'REEMBOLSADA') THEN
-  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA DEVOLUCION APROBADA NO SE BORRA; EL STOCK YA FUE REINTEGRADO.';
- END IF;
-END //
-DELIMITER ;
 SQL
+        triggers_restaurar || { fallo 'triggers' 'no se pudieron restaurar'; TRIGGERS_LIMPIEZA_FALLO=1; }
+    else
+        fallo 'triggers' 'no se pudieron guardar; no se borro nada'
+        TRIGGERS_LIMPIEZA_FALLO=1
+    fi
+    if [ "$TRIGGERS_PRUEBA_LISTO" = 1 ]; then
+        triggers_restaurar || { fallo 'triggers' 'fallo la restauracion al salir'; TRIGGERS_LIMPIEZA_FALLO=1; }
+    fi
+    triggers_limpiar_tmp || { fallo 'triggers' 'fallo limpieza temporal'; TRIGGERS_LIMPIEZA_FALLO=1; }
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || fail=1
     turno_prueba_limpiar || fallo 'limpieza turno' 'no se pudo borrar el turno de prueba'
     actual="$(conteos)" || actual=ERROR
     [ "$actual" = "$antes" ] && ok 'conteos y stock restaurados' || fallo 'conteos y stock' "antes=$antes despues=$actual"

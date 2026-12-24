@@ -175,8 +175,9 @@ bool mostrarMontoMaximo(int idCliente, bool mostrarDetalle)
         }
         r.reset();
         drenarResultados(p.get());
-    } catch (const sql::SQLException &e) {
-        cout << ROJO << "No se pudo calcular el monto a fiar: " << e.what() << RESET << endl;
+    } catch (const sql::SQLException &) {
+        cout << ROJO << "No se pudo verificar si el cliente califica. Intente de nuevo." << RESET << endl;
+        return false;
     }
     return permiteContinuar;
 }

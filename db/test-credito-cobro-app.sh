@@ -16,7 +16,7 @@
 #      "Reversar abono" (no tiene CREDITO_REVERSAR).
 #
 # Datos: fixtures marcados ZZ COBRO, creados por SQL (SP de venta, inicial,
-# contrato) y borrados al salir. Solo BALBU_TECH_TEST*. Uso (lab):
+# contrato) y borrados al salir. Solo BALBU_TECH_TEST o BALBU_TECH_TEST_LAB. Uso (lab):
 #   DB_HOST=127.0.0.1 DB_PORT=3310 DB_NAME=BALBU_TECH_TEST_LAB \
 #   DB_ADMIN_USER=... DB_ADMIN_PASSWORD=... BALBU_USER=admin BALBU_PASS=... \
 #   LAB_VENDOR_USER=lab_vendedor LAB_VENDOR_PASSWORD=... bash db/test-credito-cobro-app.sh
@@ -38,14 +38,16 @@ VENDEDOR_USER="${LAB_VENDOR_USER:?Falta LAB_VENDOR_USER}"
 VENDEDOR_PASS="${LAB_VENDOR_PASSWORD:?Falta LAB_VENDOR_PASSWORD}"
 
 case "$DB_NAME" in
-    BALBU_TECH_TEST*) ;;
-    *) echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST*." >&2; exit 2 ;;
+    BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;;
+    *) echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST o BALBU_TECH_TEST_LAB." >&2; exit 2 ;;
 esac
 
 # La app lee DB_* de su entorno (database.cpp).
 export DB_HOST DB_PORT DB_NAME DB_USER="$DB_USER" DB_PASSWORD
 
 cd "$(dirname "$0")/.." || exit 1
+. db/lib-triggers-prueba.sh || exit 1
+TRIGGERS_LIMPIEZA_FALLO=0
 if [ ! -x "$APP" ]; then
     echo "FALTA el binario $APP: corre 'bash build.sh' primero." >&2
     exit 1
@@ -74,7 +76,16 @@ if [ "$TURNOS_PREVIOS" = "1" ]; then
 fi
 
 limpiar_db() {
-    M --force >"${TMP:-/dev/null}/limpieza.txt" 2>&1 <<'SQL'
+    local limpieza_rc=0
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || return 1
+    if [ "$TRIGGERS_PRUEBA_LISTO" != 1 ]; then
+        if [ -n "$TRIGGERS_PRUEBA_TMP" ] || ! triggers_guardar TR_BLOQUEAR_BORRADO_VENTA; then
+            echo 'FALLO: no se guardaron los triggers; no se borro nada' >&2
+            TRIGGERS_LIMPIEZA_FALLO=1
+            return 1
+        fi
+    fi
+    M --force >"${TMP:-/dev/null}/limpieza.txt" 2>&1 <<'SQL' || limpieza_rc=1
 DROP TRIGGER IF EXISTS TR_BLOQUEAR_BORRADO_VENTA;
 SET @ventas = (SELECT GROUP_CONCAT(V.ID_VENTA) FROM VENTAS V
                  JOIN CLIENTES C ON C.ID_CLIENTE = V.ID_CLIENTE
@@ -113,21 +124,19 @@ DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE IN
     (SELECT ID_CLIENTE FROM CLIENTES WHERE NOMBRE LIKE 'ZZ COBRO%');
 DELETE FROM CLIENTES WHERE NOMBRE LIKE 'ZZ COBRO%';
 DELETE FROM METODOS_PAGO WHERE NOMBRE = 'ZZ COBRO EFECTIVO';
-DELIMITER //
-CREATE TRIGGER TR_BLOQUEAR_BORRADO_VENTA
-BEFORE DELETE ON VENTAS
-FOR EACH ROW
-BEGIN
-    SIGNAL SQLSTATE '45000'
-    SET MESSAGE_TEXT = 'ERROR: LA VENTA NO SE PUEDE BORRAR; USE SP_CANCELAR_VENTA PARA ANULARLA.';
-END //
-DELIMITER ;
 SQL
+    triggers_restaurar || { echo 'FALLO: restauracion de triggers' >&2; TRIGGERS_LIMPIEZA_FALLO=1; limpieza_rc=1; }
+    [ "$limpieza_rc" = 0 ] || { TRIGGERS_LIMPIEZA_FALLO=1; return 1; }
 }
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/credito-cobro.XXXXXX")"
 RECIBOS_TEST=()
 limpiar() {
-    limpiar_db
+    local rc=$?
+    trap - EXIT
+    limpiar_db || rc=1
+    if [ "$TRIGGERS_PRUEBA_LISTO" = 1 ]; then triggers_restaurar || { echo 'FALLO: restauracion de triggers al salir' >&2; TRIGGERS_LIMPIEZA_FALLO=1; }; fi
+    triggers_limpiar_tmp || rc=1
+    [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || rc=1
     # La limpieza corre con --force: si algo falla, no se ve. Se verifica el resultado.
     local quedan
     quedan="$(N "SELECT COUNT(*) FROM CLIENTES WHERE NOMBRE LIKE 'ZZ COBRO%';")"
@@ -145,6 +154,8 @@ limpiar() {
     rmdir recibos 2>/dev/null || true
     # KEEP_TMP=1 deja la salida de la app para revisarla (diagnostico).
     if [ "${KEEP_TMP:-0}" = "1" ]; then echo "Salida de la app conservada en $TMP"; else rm -rf "$TMP"; fi
+    [ "${fail:-0}" = 0 ] || rc=1
+    exit "$rc"
 }
 trap limpiar EXIT
 
@@ -158,7 +169,7 @@ igual() { if [ "$1" = "$2" ]; then ok "$3"; else fallo "$3" "obtenido '$1', espe
 # contrato a 6 meses al 12 % (capital 24,000) creado con 45_SP_CREAR_FINANCIAMIENTO.
 # ---------------------------------------------------------------------------
 echo "--- 0. escenario ---"
-limpiar_db
+limpiar_db || exit 1
 # S42: el escenario vende y cobra, asi que el turno se abre antes.
 if [ "$TURNOS_PREVIOS" = "0" ]; then
     M -e "SET @emp = (SELECT ID_EMPLEADO FROM USUARIOS WHERE USUARIO = '$BALBU_USER'); CALL SP_ABRIR_TURNO('ZZ COBRO CAJA', @emp, 0.00);" >/dev/null
@@ -539,7 +550,7 @@ escribir '0\n0\n0\n'
 cerrar_app
 
 # Limpieza visible: los fixtures ZZ COBRO deben quedar borrados antes del resumen.
-limpiar_db
+limpiar_db || exit 1
 if [ "$(N "SELECT COUNT(*) FROM CLIENTES WHERE NOMBRE LIKE 'ZZ COBRO%';")" != "0" ]; then
     grep -i "error" "$TMP/limpieza.txt" 2>/dev/null | head -3 >&2
 fi
