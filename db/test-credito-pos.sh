@@ -187,6 +187,13 @@ esperar() {
     return 1
 }
 cerrar_app() { exec 3>&- 2>/dev/null || true; wait "$APP_PID" 2>/dev/null || true; }
+recibir_inicial() {
+    local out="$1" recibido="${2:-}"
+    esperar "$out" "Monto recibido (Enter = " || { fallo "monto recibido" "no pidio el efectivo entregado"; return 1; }
+    if [ -n "$recibido" ]; then escribir "$recibido\n"; else escribir '\n'; fi
+    esperar "$out" "Entregado: " || { fallo "monto recibido" "no mostro cuanto entrego el cliente"; return 1; }
+    esperar "$out" "Devuelto: " || { fallo "cambio" "no mostro el cambio"; return 1; }
+}
 
 # Deja la app esperando confirmacion, tras cotizar por el flujo independiente.
 fiado() {
@@ -203,6 +210,7 @@ fiado() {
     esperar "$out" "Tasa seleccionada: 13.000000 %" || { fallo "tasa seleccionada" "no uso recomendada"; return 1; }
     esperar "$out" "SIMULACION DE CUOTAS" || { fallo "simulacion" "no mostro las cuotas"; return 1; }
     esperar "$out" "ID metodo para la inicial: " && escribir "$met\n"
+    recibir_inicial "$out" "${6:-}" || return 1
     esperar "$out" "Confirmar la venta fiada? (s/n): " || { fallo "confirmacion" "no pidio confirmar"; return 1; }
 }
 
@@ -284,7 +292,7 @@ N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=100000, FECHA_INICIO_E
 # ===========================================================================
 echo "--- 1. venta fiada completa ---"
 out1="$TMP/caso1.txt"
-if fiado "$out1" "$cli1"; then
+if fiado "$out1" "$cli1" "" 1 "" $'2999\n3300'; then
     escribir 's\n'
     esperar "$out1" "La venta queda EN_PROCESO hasta terminar de pagar." \
         && ok "la caja confirmo el contrato" || fallo "confirmacion" "no informo el contrato"
@@ -300,7 +308,10 @@ igual "$(N "SELECT CONCAT_WS('|', ESTADO, PRECIO_TOTAL, INICIAL, CAPITAL, TASA_A
       "ACTIVO|30000.00|3000.00|27000.00|13.000000|MENSUAL|6" "S2/S19 contrato con la tasa de la promocion"
 igual "$(N "SELECT CONCAT(COUNT(*), '|', SUM(C.CAPITAL), '|', SUM(C.INTERES)) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO WHERE F.ID_VENTA = ${venta1:-0};")" \
       "6|27000.00|1032.93" "S4/S11 seis cuotas amortizadas al 13 % (12 % + 1 por plazo 6, S29) que suman el capital"
-igual "$(N "SELECT CONCAT(COUNT(*), '|', IFNULL(SUM(MONTO), 0)) FROM PAGOS WHERE ID_VENTA = ${venta1:-0};")" "1|3000.00" "S11 la inicial cobrada una vez"
+igual "$(N "SELECT CONCAT(COUNT(*), '|', IFNULL(SUM(MONTO), 0), '|', IFNULL(SUM(MONTO_RECIBIDO), 0)) FROM PAGOS WHERE ID_VENTA = ${venta1:-0};")" "1|3000.00|3300.00" "S11 se cobra solo la inicial y se registra lo recibido"
+grep -qF "El monto recibido no puede ser menor que la inicial" "$TMP/caso1.limpio" && ok "no acepta efectivo menor que la inicial" || fallo "monto recibido" "acepto menos que la inicial"
+grep -qE 'Entregado: RD\$3,?300\.00' "$TMP/caso1.limpio" && ok "muestra el efectivo entregado" || fallo "monto recibido" "no mostro RD\$3300.00"
+grep -qE 'Devuelto: RD\$300\.00' "$TMP/caso1.limpio" && ok "muestra el vuelto" || fallo "cambio" "no mostro RD\$300.00"
 igual "$(N "SELECT ID_PROMOCION FROM FINANCIAMIENTO_LINEAS L JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = L.ID_FINANCIAMIENTO WHERE F.ID_VENTA = ${venta1:-0};")" "$promo" "S19 la linea guarda la promocion aplicada"
 igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")" "9" "S10 el stock baja una sola vez"
 igual "$(N "SELECT COUNT(*) FROM VISTA_VENTAS_PENDIENTES_PAGO WHERE ID_VENTA = ${venta1:-0};")" "0" "S10 la venta fiada no aparece en pendientes de 48 h"
@@ -442,6 +453,7 @@ out8="$TMP/excepcion-cancelada.txt"
 if cotizacion "$out8" "$cli2" existente; then
     escribir 'c\n'
     esperar "$out8" "ID metodo para la inicial: " && escribir "$met\n"
+    recibir_inicial "$out8" || fallo "excepcion cancelada" "no manejo el monto inicial"
     if esperar "$out8" "Confirmar la venta fiada? (s/n): "; then
         escribir 'n\n'
         esperar "$out8" "Venta fiada cancelada: no se registro nada." || fallo "excepcion cancelada" "no informo la cancelacion"
@@ -460,6 +472,7 @@ out7="$TMP/excepcion.txt"
 if cotizacion "$out7" "$cli2" existente; then
     escribir 'c\n'
     esperar "$out7" "ID metodo para la inicial: " && escribir "$met\n"
+    recibir_inicial "$out7" || fallo "excepcion" "no manejo el monto inicial"
     esperar "$out7" "Confirmar la venta fiada? (s/n): " && escribir 's\n'
     if esperar "$out7" "Usuario del gerente (Enter = cancelar): "; then
         escribir "$BALBU_USER\n$BALBU_PASS\n\n"

@@ -70,6 +70,33 @@ bool leerMonto(const string &mensaje, Centavos &out)
     return false;
 }
 
+bool leerMontoRecibido(Centavos inicial, Centavos &recibido, Centavos &cambio)
+{
+    for (int intento = 1; intento <= MAX_INTENTOS; ++intento) {
+        string texto = leerDatoSeguro("Monto recibido (Enter = RD$" + formatearMonto(inicial) + "): ");
+        if (texto.empty()) {
+            recibido = inicial;
+            cambio = 0;
+            return true;
+        }
+        Centavos valor = 0;
+        if (!parsearDecimal(texto, 2, valor) || valor < 0) {
+            cout << ROJO << "Monto recibido invalido: usa numeros con punto, por ejemplo 3400.50"
+                 << " (intento " << intento << " de " << MAX_INTENTOS << ")." << RESET << endl;
+            continue;
+        }
+        if (valor < inicial) {
+            cout << ROJO << "El monto recibido no puede ser menor que la inicial (RD$"
+                 << formatearMonto(inicial) << ")." << RESET << endl;
+            continue;
+        }
+        recibido = valor;
+        cambio = valor - inicial;
+        return true;
+    }
+    return false;
+}
+
 string lineasJson(const vector<LineaFiado> &lineas)
 {
     string out = "[";
@@ -523,7 +550,12 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
             cout << "Primera cuota: " << formatearFecha(cuotas.cuotas.front().vencimiento) << endl;
         plan.cuotasJson = cuotasJson(cuotas.cuotas);
 
-        if (plan.inicial > 0 && !elegirMetodoPago(plan.idMetodoPago, "ID metodo para la inicial: ")) return false;
+        if (plan.inicial > 0) {
+            if (!elegirMetodoPago(plan.idMetodoPago, "ID metodo para la inicial: ")) return false;
+            if (!leerMontoRecibido(plan.inicial, plan.montoRecibido, plan.cambio)) return false;
+            cout << "Entregado: RD$" << formatearMonto(plan.montoRecibido) << endl;
+            cout << "Devuelto: RD$" << formatearMonto(plan.cambio) << endl;
+        }
         string confirmar = leerDatoSeguro("Confirmar la venta fiada? (s/n): ");
         if (confirmar != "s" && confirmar != "S") {
             cout << "Venta fiada cancelada: no se registro nada." << endl;
@@ -581,7 +613,8 @@ bool registrarFiado(int idVenta, int idEmpleado, PlanFiado &plan)
         // 2. La inicial, como cualquier cobro (misma clave de idempotencia).
         if (plan.inicial > 0) {
             plan.identidadPago = "fiado:" + to_string(idVenta) + ":" + to_string(plan.idMetodoPago) + ":" +
-                                 formatearMonto(plan.inicial) + ":" + to_string(idEmpleado);
+                                 formatearMonto(plan.inicial) + ":" + formatearMonto(plan.montoRecibido) + ":" +
+                                 to_string(idEmpleado);
             const string clave = obtenerClaveIdempotencia(plan.identidadPago);
             unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
                 "CALL 24_SP_REGISTRAR_PAGO(?, ?, ?, ?, ?, ?)"));
@@ -589,7 +622,7 @@ bool registrarFiado(int idVenta, int idEmpleado, PlanFiado &plan)
             p->setInt(2, plan.idMetodoPago);
             p->setString(3, formatearMonto(plan.inicial));
             p->setInt(4, idEmpleado);
-            p->setString(5, formatearMonto(plan.inicial));
+            p->setString(5, formatearMonto(plan.montoRecibido));
             p->setString(6, clave);
             string msg = Recogermensaje(p.get());
             drenarResultados(p.get());
