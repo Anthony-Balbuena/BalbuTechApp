@@ -70,6 +70,12 @@ GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_AUTORIZAR_CREDITO` TO 'balbu_app'@'__
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_COTIZAR_FINANCIAMIENTO` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_EVALUAR_TASA_CANDIDATA` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_CREAR_FINANCIAMIENTO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_COTIZAR_CANCELACION` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_REGISTRAR_ABONO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_REVERSAR_ABONO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_GUARDAR_PERFIL_CREDITO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_OBTENER_PERFIL_CREDITO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_MONTO_MAXIMO_FIAR` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`25_SP_PROCESAR_DEVOLUCION` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`26_SP_RECHAZAR_DEVOLUCION` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`27_SP_REGISTRAR_RECLAMO_GARANTIA` TO 'balbu_app'@'__HOST__';
@@ -106,7 +112,6 @@ GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_CANCELAR_COMPRA` TO 'balbu_app'@'__HOST_
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_CANCELAR_VENTA` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_CERRAR_SESION_SERVIDOR` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_CERRAR_TURNO` TO 'balbu_app'@'__HOST__';
-GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_CIERRE_CAJA` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_RESUMEN_VENTAS_DIA` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_COMPRAS_PENDIENTES` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_COMPRAS_PENDIENTES_PAGINADO` TO 'balbu_app'@'__HOST__';
@@ -238,6 +243,14 @@ GRANT SELECT ON `__DB__`.PERMISOS        TO 'balbu_app'@'__HOST__';
 GRANT SELECT ON `__DB__`.ROL_PERMISO     TO 'balbu_app'@'__HOST__';
 GRANT SELECT ON `__DB__`.VENTAS          TO 'balbu_app'@'__HOST__';
 GRANT SELECT ON `__DB__`.DETALLES_VENTA  TO 'balbu_app'@'__HOST__';
+
+-- Credito (cobro y cartera leen estas tablas y la vista directo). La vista es
+-- SQL SECURITY DEFINER: basta SELECT sobre la vista, no sobre sus tablas base.
+GRANT SELECT ON `__DB__`.FINANCIAMIENTOS TO 'balbu_app'@'__HOST__';
+GRANT SELECT ON `__DB__`.CUOTAS          TO 'balbu_app'@'__HOST__';
+GRANT SELECT ON `__DB__`.PAGOS           TO 'balbu_app'@'__HOST__';
+GRANT SELECT ON `__DB__`.APLICACIONES_PAGO TO 'balbu_app'@'__HOST__';
+GRANT SELECT ON `__DB__`.VW_CUOTA_SALDO  TO 'balbu_app'@'__HOST__';
 
 -- EMPLEADOS: solo las columnas que el codigo lee. Queda fuera SALARIO,
 -- asi la lista de sueldos no se puede volcar con un SELECT directo.
