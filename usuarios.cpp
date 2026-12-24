@@ -10,6 +10,7 @@
 
 #include "database.h"
 #include "seguridad.h"
+#include "formulario.h"
 #include "colores.h"
 #include "roles.h"
 
@@ -94,7 +95,29 @@ void registrarUsuario() {
 
         drenarResultados(pstmt.get());
 
-        string nombre = leerDatoSeguro("Nombre del Usuario: ");
+        string nombre, idRolStr, idEmpStr;
+        int idRol = 0, idEmpleado = 0;
+        auto pedirTexto = [](const string& prompt, string& valor, bool conservar) {
+            string nuevo = leerDatoSeguro(prompt);
+            if (!cin) throw CancelarOperacionException();
+            if (!conservar || !nuevo.empty()) valor = nuevo;
+            return valor;
+        };
+        auto pedirId = [&](const string& prompt, string& valor, int& id) {
+            for (;;) {
+                pedirTexto(prompt, valor, false);
+                try { id = stoi(valor); return valor; }
+                catch (const invalid_argument&) {}
+                catch (const out_of_range&) {}
+                cout << "[!] Error: Formato numérico inválido en los campos ID." << endl;
+            }
+        };
+        Formulario formulario = {
+            {"Usuario", "", [&]() { return pedirTexto("Nombre del Usuario: ", nombre, false); }},
+            {"Rol", "", [&]() { return pedirId("ID del rol (Numero): ", idRolStr, idRol); }},
+            {"Empleado", "", [&]() { return pedirId("ID del empleado (NUMERO): ", idEmpStr, idEmpleado); }}
+        };
+        formulario[0].valor = formulario[0].pedir();
         string clavePlana = leerDatoSeguro("Clave: ");
         // (05/11/2026) El alta guarda el derivado en el formato serializado
         // (pbkdf2$iter$sal$hash) para que el login del modulo 65 lo pueda
@@ -106,25 +129,34 @@ void registrarUsuario() {
             return;
         }
 
-        string idRolStr = leerDatoSeguro("ID del rol (Numero): ");
-        int idRol = stoi(idRolStr);
+        formulario[1].valor = formulario[1].pedir();
+        formulario[2].valor = formulario[2].pedir();
 
-        string idEmpStr = leerDatoSeguro("ID del empleado (NUMERO): ");
-        int idEmpleado = stoi(idEmpStr);
-
-        std::unique_ptr<sql::PreparedStatement> pstmtInsert(globalCon->prepareStatement("CALL SP_INSERTAR_USUARIO(?, ?, ?, ?)"));
-        pstmtInsert->setInt(1, idEmpleado);
-        pstmtInsert->setInt(2, idRol);
-        pstmtInsert->setString(3, nombre);
-        pstmtInsert->setString(4, claveHash);
-
-        string respuesta = Recogermensaje(pstmtInsert.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
+        for (;;) {
+            string respuesta;
+            try {
+                std::unique_ptr<sql::PreparedStatement> pstmtInsert(globalCon->prepareStatement("CALL SP_INSERTAR_USUARIO(?, ?, ?, ?)"));
+                pstmtInsert->setInt(1, idEmpleado);
+                pstmtInsert->setInt(2, idRol);
+                pstmtInsert->setString(3, nombre);
+                pstmtInsert->setString(4, claveHash);
+                respuesta = Recogermensaje(pstmtInsert.get());
+                if (respuesta.rfind("Error DB:", 0) != 0 && respuesta.rfind("ERROR:", 0) != 0) {
+                    cout << "\n--------------------------------------------" << endl;
+                    cout << ">>> " << respuesta << " <<<" << endl;
+                    cout << "--------------------------------------------" << endl;
+                    drenarResultados(pstmtInsert.get());
+                    break;
+                }
+            } catch (const sql::SQLException& e) { respuesta = e.what(); }
+            if (!corregirTrasError(formulario, respuesta)) {
+                cout << "Usuario no guardado." << endl;
+                return;
+            }
+        }
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        cout << "Usuario no guardado." << endl;
     } catch (const invalid_argument&) {
         cout << "\n[!] Error: Formato numérico inválido en los campos ID." << endl;
     } catch (const exception &e) {
@@ -156,29 +188,60 @@ void actualizarUsuario() {
         int idUsuario = stoi(idStr);
 
         cout << "Nota: Presione Enter sin escribir nada para conservar el valor actual." << endl;
-        string nuevoUsuario = leerDatoSeguro("Nuevo nombre de Usuario: ");
-        string idRolStr = leerDatoSeguro("Nuevo ID Rol: ");
-        string idEmpStr = leerDatoSeguro("Nuevo ID Empleado: ");
-
-        std::unique_ptr<sql::PreparedStatement> pstmtUpdate(globalCon->prepareStatement("CALL SP_ACTUALIZAR_USUARIO(?, ?, ?, ?)"));
-        pstmtUpdate->setInt(1, idUsuario);
-
-        if (nuevoUsuario.empty()) pstmtUpdate->setNull(2, sql::DataType::VARCHAR);
-        else pstmtUpdate->setString(2, nuevoUsuario);
-
-        if (idRolStr.empty()) pstmtUpdate->setNull(3, sql::DataType::INTEGER);
-        else pstmtUpdate->setInt(3, stoi(idRolStr));
-
-        if (idEmpStr.empty()) pstmtUpdate->setNull(4, sql::DataType::INTEGER);
-        else pstmtUpdate->setInt(4, stoi(idEmpStr));
-
-        string respuesta = Recogermensaje(pstmtUpdate.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
+        string nuevoUsuario, idRolStr, idEmpStr;
+        auto pedir = [](const string& prompt, string& valor, bool numerico) {
+            for (;;) {
+                string nuevo = leerDatoSeguro(prompt);
+                if (!cin) throw CancelarOperacionException();
+                if (nuevo.empty()) return valor;
+                if (numerico) {
+                    try { (void)stoi(nuevo); }
+                    catch (const invalid_argument&) {
+                        cout << "[!] Error: Formato numérico inválido en los campos ID." << endl;
+                        continue;
+                    } catch (const out_of_range&) {
+                        cout << "[!] Error: Formato numérico inválido en los campos ID." << endl;
+                        continue;
+                    }
+                }
+                valor = nuevo;
+                return valor;
+            }
+        };
+        Formulario formulario = {
+            {"Usuario", "", [&]() { return pedir("Nuevo nombre de Usuario: ", nuevoUsuario, false); }},
+            {"Rol", "", [&]() { return pedir("Nuevo ID Rol: ", idRolStr, true); }},
+            {"Empleado", "", [&]() { return pedir("Nuevo ID Empleado: ", idEmpStr, true); }}
+        };
+        pedirTodos(formulario);
+        for (;;) {
+            string respuesta;
+            try {
+                std::unique_ptr<sql::PreparedStatement> pstmtUpdate(globalCon->prepareStatement("CALL SP_ACTUALIZAR_USUARIO(?, ?, ?, ?)"));
+                pstmtUpdate->setInt(1, idUsuario);
+                if (nuevoUsuario.empty()) pstmtUpdate->setNull(2, sql::DataType::VARCHAR);
+                else pstmtUpdate->setString(2, nuevoUsuario);
+                if (idRolStr.empty()) pstmtUpdate->setNull(3, sql::DataType::INTEGER);
+                else pstmtUpdate->setInt(3, stoi(idRolStr));
+                if (idEmpStr.empty()) pstmtUpdate->setNull(4, sql::DataType::INTEGER);
+                else pstmtUpdate->setInt(4, stoi(idEmpStr));
+                respuesta = Recogermensaje(pstmtUpdate.get());
+                if (respuesta.rfind("Error DB:", 0) != 0 && respuesta.rfind("ERROR:", 0) != 0) {
+                    cout << "\n--------------------------------------------" << endl;
+                    cout << ">>> " << respuesta << " <<<" << endl;
+                    cout << "--------------------------------------------" << endl;
+                    drenarResultados(pstmtUpdate.get());
+                    break;
+                }
+            } catch (const sql::SQLException& e) { respuesta = e.what(); }
+            if (!corregirTrasError(formulario, respuesta)) {
+                cout << "Usuario no actualizado." << endl;
+                return;
+            }
+        }
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        cout << "Usuario no actualizado." << endl;
     } catch (const invalid_argument&) {
         cout << "\n[!] Error: Formato numérico inválido en los campos ID." << endl;
     } catch (const exception &e) {

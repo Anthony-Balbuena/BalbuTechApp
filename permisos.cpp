@@ -10,6 +10,7 @@
 #include "permisos.h"
 #include "database.h"
 #include "seguridad.h"
+#include "formulario.h"
 #include "roles.h"
 #include "colores.h"
 #include "tabla.h"
@@ -41,6 +42,27 @@ static int empleadoDeSesion() {
     res.reset();
     drenarResultados(ps.get());
     return idEmpleado;
+}
+
+static bool fechaFormularioValida(const string& s) {
+    if (s.size() != 10 || s[4] != '-' || s[7] != '-') return false;
+    for (size_t i = 0; i < s.size(); ++i)
+        if (i != 4 && i != 7 && (s[i] < '0' || s[i] > '9')) return false;
+    int y = stoi(s.substr(0, 4)), m = stoi(s.substr(5, 2)), d = stoi(s.substr(8, 2));
+    if (y < 1000 || m < 1 || m > 12 || d < 1) return false;
+    const int dias[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    int maximo = dias[m - 1] + (m == 2 && (y % 400 == 0 || (y % 4 == 0 && y % 100 != 0)));
+    return d <= maximo;
+}
+
+static string pedirFechaFormulario(const string& prompt, string& valor, bool opcional = false) {
+    for (;;) {
+        string nuevo = leerDatoSeguro(prompt);
+        if (!cin) throw CancelarOperacionException();
+        if (opcional && nuevo.empty()) return valor;
+        if (fechaFormularioValida(nuevo)) { valor = nuevo; return valor; }
+        cout << "[!] Fecha invalida. Use YYYY-MM-DD." << endl;
+    }
 }
 
 static bool mensajeDeError(const string& mensaje) {
@@ -113,28 +135,54 @@ static void crearSolicitudPermiso(int idEmpleado) {
     cout << "5. SIN_SUELDO" << endl;
 
     static const char* tipos[] = {"MEDICO", "PERSONAL", "ESTUDIO", "LICENCIA", "SIN_SUELDO"};
-    int opcionTipo = (int)leerNumeroConIntentos("Tipo de permiso: ", 1, 5);
-
-    string fechaInicio = leerDatoSeguro("Fecha de inicio (YYYY-MM-DD): ");
-    string fechaFin = leerDatoSeguro("Fecha de fin (YYYY-MM-DD): ");
-    string descripcion = leerDatoSeguro("Descripcion (opcional): ");
-
-    if (fechaInicio.empty() || fechaFin.empty()) {
-        cout << ROJO << "[!] La fecha de inicio y la de fin son obligatorias." << RESET << endl;
-        return;
+    try {
+        int opcionTipo = 0;
+        string inicio, fin, descripcion;
+        Formulario formulario = {
+            {"Tipo", "", [&]() {
+                opcionTipo = (int)leerNumeroConIntentos("Tipo de permiso: ", 1, 5);
+                return string(tipos[opcionTipo - 1]);
+            }},
+            {"Fecha de inicio", "", [&]() { return pedirFechaFormulario("Fecha de inicio (YYYY-MM-DD): ", inicio); }},
+            {"Fecha de fin", "", [&]() {
+                for (;;) {
+                    pedirFechaFormulario("Fecha de fin (YYYY-MM-DD): ", fin);
+                    if (fin >= inicio) return fin;
+                    cout << "[!] La fecha de fin no puede ser menor a la de inicio." << endl;
+                }
+            }},
+            {"Descripcion", "", [&]() {
+                descripcion = leerDatoSeguro("Descripcion (opcional): ");
+                if (!cin) throw CancelarOperacionException();
+                return descripcion;
+            }}
+        };
+        pedirTodos(formulario);
+        for (;;) {
+            if (fin < inicio) {
+                cout << "[!] La fecha de fin no puede ser menor a la de inicio." << endl;
+                formulario[2].valor = formulario[2].pedir();
+            }
+            string mensaje;
+            try {
+                std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+                    "CALL SP_SOLICITAR_PERMISO(?, ?, ?, ?, ?)"));
+                ps->setInt(1, idEmpleado);
+                ps->setString(2, tipos[opcionTipo - 1]);
+                ps->setString(3, inicio);
+                ps->setString(4, fin);
+                ps->setString(5, descripcion);
+                mensaje = Recogermensaje(ps.get());
+                drenarResultados(ps.get());
+                if (!mensajeDeError(mensaje)) { mostrarMensaje(mensaje); return; }
+            } catch (const sql::SQLException& e) { mensaje = e.what(); }
+            if (!corregirTrasError(formulario, mensaje)) {
+                cout << "Solicitud no guardada." << endl; return;
+            }
+        }
+    } catch (const CancelarOperacionException&) {
+        cout << "Solicitud no guardada." << endl;
     }
-
-    std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
-        "CALL SP_SOLICITAR_PERMISO(?, ?, ?, ?, ?)"));
-    ps->setInt(1, idEmpleado);
-    ps->setString(2, tipos[opcionTipo - 1]);
-    ps->setString(3, fechaInicio);
-    ps->setString(4, fechaFin);
-    ps->setString(5, descripcion);
-
-    string mensaje = Recogermensaje(ps.get());
-    drenarResultados(ps.get());
-    mostrarMensaje(mensaje);
 }
 
 // Pantalla del empleado: historial + alta, en loop para refrescar la lista

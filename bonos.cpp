@@ -10,6 +10,7 @@
 #include "bonos.h"
 #include "database.h"
 #include "seguridad.h"
+#include "formulario.h"
 #include "colores.h"
 #include "tabla.h"
 #include "sesion.h"
@@ -41,6 +42,31 @@ static string mensajeLimpio(const string& texto) {
     const string tecnico = " (MySQL error code:";
     const size_t pos = texto.find(tecnico);
     return pos == string::npos ? texto : texto.substr(0, pos);
+}
+
+static bool fechaFormularioValida(const string& s) {
+    if (s.size() != 10 || s[4] != '-' || s[7] != '-') return false;
+    for (size_t i = 0; i < s.size(); ++i)
+        if (i != 4 && i != 7 && (s[i] < '0' || s[i] > '9')) return false;
+    int y = stoi(s.substr(0, 4)), m = stoi(s.substr(5, 2)), d = stoi(s.substr(8, 2));
+    if (y < 1000 || m < 1 || m > 12 || d < 1) return false;
+    const int dias[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    int maximo = dias[m - 1] + (m == 2 && (y % 400 == 0 || (y % 4 == 0 && y % 100 != 0)));
+    return d <= maximo;
+}
+
+static string pedirFechaFormulario(const string& prompt, string& valor, bool opcional = false) {
+    for (;;) {
+        string nuevo = leerDatoSeguro(prompt);
+        if (!cin) throw CancelarOperacionException();
+        if (opcional && nuevo.empty()) return valor;
+        if (fechaFormularioValida(nuevo)) { valor = nuevo; return valor; }
+        cout << "[!] Fecha invalida. Use YYYY-MM-DD." << endl;
+    }
+}
+
+static bool mensajeDeError(const string& mensaje) {
+    return mensaje.rfind("Error DB:", 0) == 0 || mensaje.rfind("ERROR:", 0) == 0;
 }
 
 // Los SP de este modulo contestan con tres familias de mensaje: EXITO (se hizo),
@@ -131,34 +157,53 @@ static void registrarBono() {
     cout << "\n--- REGISTRAR BONO ---" << endl;
     cout << "Tipos: 1 DOBLE_SUELDO, 2 HORAS_EXTRA, 3 BONIFICACION" << endl;
 
-    int idEmpleado = pedirId("ID del empleado (0 = volver): ");
-    if (idEmpleado == 0) return;
-
-    int tipo = (int)leerNumeroConIntentos("Tipo de bono (1-3): ", 1, 3);
-    const char* tipoBono = (tipo == 1) ? "DOBLE_SUELDO"
-                         : (tipo == 2) ? "HORAS_EXTRA"
-                                       : "BONIFICACION";
-
-    double monto = leerNumeroConIntentos("Monto (mayor a 0, maximo 100000): ", 0.01, 100000);
-
-    string fecha = leerDatoSeguro("Fecha (YYYY-MM-DD, hasta 60 dias atras): ");
-    if (fecha.empty()) {
-        cout << ROJO << "[!] La fecha es obligatoria." << RESET << endl;
-        return;
+    try {
+        int idEmpleado = 0, tipo = 0;
+        double monto = 0;
+        string fecha, descripcion;
+        Formulario formulario = {
+            {"Empleado", "", [&]() {
+                idEmpleado = pedirId("ID del empleado (0 = volver): ");
+                if (idEmpleado == 0) throw CancelarOperacionException();
+                return to_string(idEmpleado);
+            }},
+            {"Tipo", "", [&]() {
+                tipo = (int)leerNumeroConIntentos("Tipo de bono (1-3): ", 1, 3);
+                return string(tipo == 1 ? "DOBLE_SUELDO" : tipo == 2 ? "HORAS_EXTRA" : "BONIFICACION");
+            }},
+            {"Monto", "", [&]() {
+                monto = leerNumeroConIntentos("Monto (mayor a 0, maximo 100000): ", 0.01, 100000);
+                return to_string(monto);
+            }},
+            {"Fecha", "", [&]() { return pedirFechaFormulario("Fecha (YYYY-MM-DD, hasta 60 dias atras): ", fecha); }},
+            {"Descripcion", "", [&]() {
+                descripcion = leerDatoSeguro("Descripcion (opcional): ");
+                if (!cin) throw CancelarOperacionException();
+                return descripcion;
+            }}
+        };
+        pedirTodos(formulario);
+        for (;;) {
+            string mensaje;
+            try {
+                std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+                    "CALL SP_REGISTRAR_BONO(?, ?, ?, ?, ?)"));
+                ps->setInt(1, idEmpleado);
+                ps->setString(2, fecha);
+                ps->setString(3, tipo == 1 ? "DOBLE_SUELDO" : tipo == 2 ? "HORAS_EXTRA" : "BONIFICACION");
+                ps->setDouble(4, monto);
+                ps->setString(5, descripcion);
+                mensaje = Recogermensaje(ps.get());
+                drenarResultados(ps.get());
+                if (!mensajeDeError(mensaje)) { mostrarMensaje(mensaje); return; }
+            } catch (const sql::SQLException& e) { mensaje = e.what(); }
+            if (!corregirTrasError(formulario, mensaje)) {
+                cout << "Bono no guardado." << endl; return;
+            }
+        }
+    } catch (const CancelarOperacionException&) {
+        cout << "Bono no guardado." << endl;
     }
-    string descripcion = leerDatoSeguro("Descripcion (opcional): ");
-
-    std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
-        "CALL SP_REGISTRAR_BONO(?, ?, ?, ?, ?)"));
-    ps->setInt(1, idEmpleado);
-    ps->setString(2, fecha);
-    ps->setString(3, tipoBono);
-    ps->setDouble(4, monto);
-    ps->setString(5, descripcion);
-
-    string mensaje = Recogermensaje(ps.get());
-    drenarResultados(ps.get());
-    mostrarMensaje(mensaje);
 }
 
 // PENDIENTE por defecto: es la unica lista sobre la que se trabaja (pagar o

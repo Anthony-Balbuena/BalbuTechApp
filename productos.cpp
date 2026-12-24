@@ -24,6 +24,28 @@ using namespace std;
 
 namespace {
 
+// El SP normaliza espacios antes de validar el nombre y la descripcion.
+static string limpiarProducto(const string& texto) {
+    string limpio;
+    bool espacio = false;
+    for (unsigned char c : texto) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f') {
+            espacio = !limpio.empty();
+        } else {
+            if (espacio) limpio += ' ';
+            limpio += static_cast<char>(c);
+            espacio = false;
+        }
+    }
+    return limpio;
+}
+
+static size_t largoUtf8Producto(const string& texto) {
+    size_t largo = 0;
+    for (unsigned char c : texto) if ((c & 0xc0) != 0x80) ++largo;
+    return largo;
+}
+
 enum class AccionProducto {
     Agregar, Actualizar, Estado, Buscar, ConsultarInventario, ReporteStock, Volver
 };
@@ -126,31 +148,11 @@ void registrarProducto() {
         double compra = 0, precio = 0;
         bool exento = false;
 
-        // El SP limpia espacios repetidos antes de medir la descripcion.
-        auto limpiar = [](const string& texto) {
-            string limpio;
-            bool espacio = false;
-            for (unsigned char c : texto) {
-                if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f') {
-                    espacio = !limpio.empty();
-                } else {
-                    if (espacio) limpio += ' ';
-                    limpio += static_cast<char>(c);
-                    espacio = false;
-                }
-            }
-            return limpio;
-        };
-        auto largoUtf8 = [](const string& texto) {
-            size_t largo = 0;
-            for (unsigned char c : texto) if ((c & 0xc0) != 0x80) ++largo;
-            return largo;
-        };
         Formulario formulario = {
             {"Nombre", "", [&]() {
                 for (;;) {
                     nombre = leerDatoSeguro("\nNombre del Producto: ");
-                    if (!limpiar(nombre).empty()) return nombre;
+                    if (!limpiarProducto(nombre).empty()) return nombre;
                     cout << "El nombre no puede estar vacio." << endl;
                 }
             }},
@@ -161,7 +163,7 @@ void registrarProducto() {
             {"Descripcion", "", [&]() {
                 for (;;) {
                     descripcion = leerDatoSeguro("\nDescripcion del Producto: ");
-                    size_t largo = largoUtf8(limpiar(descripcion));
+                    size_t largo = largoUtf8Producto(limpiarProducto(descripcion));
                     if (largo >= 10) return descripcion;
                     cout << "La descripcion necesita al menos 10 caracteres (tiene "
                          << largo << ")." << endl;
@@ -334,70 +336,123 @@ void actualizarProducto() {
         // std::terminate y 'Aborted (core dumped)'.
         // Cancelar aca es abandonar la pantalla, no seguir pidiendo el ID.
         cout << "\n[!] " << e.what() << endl;
+        cout << "Producto no actualizado." << endl;
         return;
     } catch (const sql::SQLException &e) {
         cerr << CIAN << "Error al mostrar las listas: " << RESET << e.what() << endl;
     }
 
+    bool actualizado = false;
     try {
         int idProducto = (int)leerNumeroConIntentos("ID del producto a modificar (NUMERO): ", 1, 999999999);
 
         cout << "\nNota: Presione Enter sin escribir nada para conservar el valor actual." << endl;
         cout << "----------------------------------------------------------------------" << endl;
 
-        string nombre = leerDatoSeguro("Nuevo nombre: ");
-        string codigo = leerDatoSeguro("Nuevo codigo: ");
-        string descripcion = leerDatoSeguro("Nueva descripcion: ");
+        string nombre, codigo, descripcion, imagenRaw, esRep;
+        double vPrecio = -1, vCosto = -1;
+        int vMarca = -1, vCat = -1, vProv = -1;
+        auto pedirTexto = [](const string& prompt, string& valor) {
+            string nuevo = leerDatoSeguro(prompt);
+            if (!cin) throw CancelarOperacionException();
+            if (!nuevo.empty()) valor = nuevo;
+        };
+        auto mostrarNumero = [](double valor) {
+            return valor < 0 ? string("(sin cambio)") : to_string(valor);
+        };
+        Formulario formulario = {
+            {"ID producto", to_string(idProducto), [&]() {
+                double actual = idProducto;
+                idProducto = (int)leerNumeroConIntentos("ID del producto a modificar (NUMERO): ", 1, 999999999, &actual);
+                return to_string(idProducto);
+            }},
+            {"Nombre", "", [&]() {
+                for (;;) {
+                    string nuevo = leerDatoSeguro("Nuevo nombre: ");
+                    if (!cin) throw CancelarOperacionException();
+                    if (nuevo.empty()) return nombre;
+                    if (!limpiarProducto(nuevo).empty()) { nombre = nuevo; return nombre; }
+                    cout << "El nombre no puede estar vacio." << endl;
+                }
+            }},
+            {"Codigo", "", [&]() { pedirTexto("Nuevo codigo: ", codigo); return codigo; }},
+            {"Descripcion", "", [&]() {
+                for (;;) {
+                    string nuevo = leerDatoSeguro("Nueva descripcion: ");
+                    if (!cin) throw CancelarOperacionException();
+                    if (nuevo.empty()) return descripcion;
+                    string limpio = limpiarProducto(nuevo);
+                    size_t largo = largoUtf8Producto(limpio);
+                    if (limpio.empty() || largo >= 10) { descripcion = nuevo; return descripcion; }
+                    cout << "La descripcion necesita al menos 10 caracteres (tiene " << largo << ")." << endl;
+                }
+            }},
+            {"Precio", "", [&]() {
+                vPrecio = leerNumeroConIntentos("Nuevo precio $ (Enter = omitir): ", 0.01, 999999999.99, &vPrecio);
+                return mostrarNumero(vPrecio);
+            }},
+            {"Marca", "", [&]() {
+                double actual = vMarca;
+                vMarca = (int)leerNumeroConIntentos("Nueva Marca (ID NUMERO, Enter = omitir): ", 1, 999999999, &actual);
+                return vMarca < 0 ? string("(sin cambio)") : to_string(vMarca);
+            }},
+            {"Categoria", "", [&]() {
+                double actual = vCat;
+                vCat = (int)leerNumeroConIntentos("Nueva Categoria (ID NUMERO, Enter = omitir): ", 1, 999999999, &actual);
+                return vCat < 0 ? string("(sin cambio)") : to_string(vCat);
+            }},
+            {"Proveedor", "", [&]() {
+                double actual = vProv;
+                vProv = (int)leerNumeroConIntentos("Nuevo Proveedor (ID NUMERO, Enter para omitir): ", 1, 999999999, &actual);
+                return vProv < 0 ? string("(sin cambio)") : to_string(vProv);
+            }},
+            {"Imagen", "", [&]() { pedirTexto("Nueva Imagen (ruta o URL, Enter para omitir): ", imagenRaw); return imagenRaw; }},
+            {"Precio de compra", "", [&]() {
+                vCosto = leerNumeroConIntentos("Precio de compra $ (Enter para omitir): ", 0, 999999999.99, &vCosto);
+                return mostrarNumero(vCosto);
+            }},
+            {"Repuesto de garantia", "", [&]() {
+                pedirTexto("Es repuesto de garantia? (s/N, Enter = no cambiar): ", esRep);
+                return esRep;
+            }}
+        };
+        // El ID ya se pidio antes de la nota; conservar el orden de pantalla.
+        for (size_t i = 1; i < formulario.size(); ++i)
+            formulario[i].valor = formulario[i].pedir();
 
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_PRODUCTOS(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
-        pstmt->setInt(1, idProducto);
-
-        if (nombre.empty()) pstmt->setNull(2, sql::DataType::VARCHAR);
-        else pstmt->setString(2, nombre);
-
-        if (descripcion.empty()) pstmt->setNull(3, sql::DataType::VARCHAR);
-        else pstmt->setString(3, descripcion);
-
-        double dMenosUno = -1;
-        double vPrecio = leerNumeroConIntentos("Nuevo precio $ (Enter = omitir): ", 0.01, 999999999.99, &dMenosUno);
-        if (vPrecio < 0) pstmt->setNull(4, sql::DataType::DOUBLE);
-        else pstmt->setDouble(4, vPrecio);
-
-        if (codigo.empty()) pstmt->setNull(5, sql::DataType::VARCHAR);
-        else pstmt->setString(5, codigo);
-
-        int vMarca = (int)leerNumeroConIntentos("Nueva Marca (ID NUMERO, Enter = omitir): ", 1, 999999999, &dMenosUno);
-        if (vMarca < 0) pstmt->setNull(6, sql::DataType::INTEGER);
-        else pstmt->setInt(6, vMarca);
-
-        int vCat = (int)leerNumeroConIntentos("Nueva Categoria (ID NUMERO, Enter = omitir): ", 1, 999999999, &dMenosUno);
-        if (vCat < 0) pstmt->setNull(7, sql::DataType::INTEGER);
-        else pstmt->setInt(7, vCat);
-
-        int vProv = (int)leerNumeroConIntentos("Nuevo Proveedor (ID NUMERO, Enter para omitir): ", 1, 999999999, &dMenosUno);
-        if (vProv < 0) pstmt->setNull(8, sql::DataType::INTEGER);
-        else pstmt->setInt(8, vProv);
-
-        string imagenRaw = leerDatoSeguro("Nueva Imagen (ruta o URL, Enter para omitir): ");
-        if (imagenRaw.empty()) pstmt->setNull(9, sql::DataType::VARCHAR);
-        else pstmt->setString(9, imagenRaw);
-
-        double vCosto = leerNumeroConIntentos("Precio de compra $ (Enter para omitir): ", 0, 999999999.99, &dMenosUno);
-        if (vCosto < 0) pstmt->setNull(10, sql::DataType::DOUBLE);
-        else pstmt->setDouble(10, vCosto);
-
-        // (15/11/2026) s/n para marcarlo como repuesto de garantia; Enter = dejarlo
-        // como esta.
-        string esRep = leerDatoSeguro("Es repuesto de garantia? (s/N, Enter = no cambiar): ");
-        if (esRep.empty()) pstmt->setNull(11, sql::DataType::INTEGER);
-        else pstmt->setInt(11, (esRep == "s" || esRep == "S" || esRep == "si" || esRep == "SI") ? 1 : 0);
-
-        string respuesta = Recogermensaje(pstmt.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
-        drenarResultados(pstmt.get());
+        for (;;) {
+            string respuesta;
+            try {
+                std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_PRODUCTOS(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+                pstmt->setInt(1, idProducto);
+                if (nombre.empty()) pstmt->setNull(2, sql::DataType::VARCHAR); else pstmt->setString(2, nombre);
+                if (descripcion.empty()) pstmt->setNull(3, sql::DataType::VARCHAR); else pstmt->setString(3, descripcion);
+                if (vPrecio < 0) pstmt->setNull(4, sql::DataType::DOUBLE); else pstmt->setDouble(4, vPrecio);
+                if (codigo.empty()) pstmt->setNull(5, sql::DataType::VARCHAR); else pstmt->setString(5, codigo);
+                if (vMarca < 0) pstmt->setNull(6, sql::DataType::INTEGER); else pstmt->setInt(6, vMarca);
+                if (vCat < 0) pstmt->setNull(7, sql::DataType::INTEGER); else pstmt->setInt(7, vCat);
+                if (vProv < 0) pstmt->setNull(8, sql::DataType::INTEGER); else pstmt->setInt(8, vProv);
+                if (imagenRaw.empty()) pstmt->setNull(9, sql::DataType::VARCHAR); else pstmt->setString(9, imagenRaw);
+                if (vCosto < 0) pstmt->setNull(10, sql::DataType::DOUBLE); else pstmt->setDouble(10, vCosto);
+                if (esRep.empty()) pstmt->setNull(11, sql::DataType::INTEGER);
+                else pstmt->setInt(11, (esRep == "s" || esRep == "S" || esRep == "si" || esRep == "SI") ? 1 : 0);
+                respuesta = Recogermensaje(pstmt.get());
+                if (respuesta.rfind("Error DB:", 0) != 0 && respuesta.rfind("ERROR:", 0) != 0) {
+                    cout << "\n--------------------------------------------" << endl;
+                    cout << ">>> " << respuesta << " <<<" << endl;
+                    cout << "--------------------------------------------" << endl;
+                    drenarResultados(pstmt.get());
+                    actualizado = true;
+                    break;
+                }
+            } catch (const sql::SQLException& e) {
+                respuesta = e.what();
+            }
+            if (!corregirTrasError(formulario, respuesta)) {
+                cout << "Producto no actualizado." << endl;
+                return;
+            }
+        }
 
         // (21/11/2026) Exencion de ITBIS: es ortogonal al UPDATE del producto (no se
         // le agrega un parametro a SP_ACTUALIZAR_PRODUCTOS), asi que se cambia con su
@@ -416,6 +471,7 @@ void actualizarProducto() {
         }
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        if (!actualizado) cout << "Producto no actualizado." << endl;
     } catch (const invalid_argument&) {
         cout << "\n[!] Error: Formato numérico incorrecto en la entrada." << endl;
     } catch (const exception &e) {

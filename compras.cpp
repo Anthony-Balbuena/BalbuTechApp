@@ -45,6 +45,7 @@ struct CierreCompra {
     double subtotal = 0.0;
     double bruto = 0.0;
     bool requiereRevision = false;
+    bool cancelada = false;
 };
 
 class EstadoCompraIncierto : public runtime_error {
@@ -110,17 +111,17 @@ public:
         try {
             globalCon->rollback();
         } catch (...) {
-            viva = false;
             requiereRevision = true;
             return false;
         }
-        viva = false;
         try {
             globalCon->setAutoCommit(true);
         } catch (...) {
             requiereRevision = true;
             return false;
         }
+        viva = false;
+        requiereRevision = false;
         return true;
     }
 
@@ -745,7 +746,36 @@ static void esperarReintentoFactura(int siguienteIntento, int codigo) {
     std::exit(EXIT_FAILURE);
 }
 
-static CierreCompra cerrarCompraNucleo(const vector<LineaCompra> &carrito, int idProvFijo, bool pedirProv) {
+// Mensajes propios de 22_SP_AGREGAR_DETALLE_COMPRA, 19-COMPRAS.sql:
+// 1812, 1821, 1826, 1831, 1836, 1847 y 1851.
+static string validacionDetalleCompra(const string &error) {
+    static const char *mensajes[] = {
+        "ERROR: EL PRODUCTO NO EXISTE.",
+        "ERROR: EL PRODUCTO NO ESTA ACTIVO.",
+        "ERROR: CANTIDAD INVALIDA.",
+        "ERROR: PRECIO INVALIDA.",
+        "ERROR: PRODUCTO YA AGREGADO.",
+        "ERROR: FALTA LA TASA ITBIS EN CONFIGURACION.",
+        "ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO."
+    };
+    for (const char *mensaje : mensajes)
+        if (error == string("Error DB: ") + mensaje) return mensaje;
+    return "";
+}
+
+// Misma consolidacion para las lineas nuevas y las corregidas.
+static void agregarLineaCompra(vector<LineaCompra> &carrito, const LineaCompra &linea) {
+    for (auto &l : carrito) {
+        if (l.idProducto == linea.idProducto && l.precioCompra == linea.precioCompra
+            && l.idProveedor == linea.idProveedor) {
+            l.cantidad += linea.cantidad;
+            return;
+        }
+    }
+    carrito.push_back(linea);
+}
+
+static CierreCompra cerrarCompraNucleo(vector<LineaCompra> &carrito, int idProvFijo, bool pedirProv) {
     CierreCompra out;
     if (carrito.empty()) return out;
     int idProv = idProvFijo, idEmp = sesionActual.idEmpleado, idCompra = 0;
@@ -856,7 +886,8 @@ static CierreCompra cerrarCompraNucleo(const vector<LineaCompra> &carrito, int i
             }
             cout << VERDE << "Compra #" << idCompra << " iniciada." << RESET << endl;
 
-            for (auto &l : carrito) {
+            for (size_t indice = 0; indice < carrito.size(); ++indice) {
+                auto &l = carrito[indice];
                 try {
                     std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
                         "CALL 22_SP_AGREGAR_DETALLE_COMPRA(?, ?, ?, ?)"));
@@ -877,6 +908,32 @@ static CierreCompra cerrarCompraNucleo(const vector<LineaCompra> &carrito, int i
                         reintentarFactura = true;
                         break;
                     }
+                    const string mensaje = validacionDetalleCompra(e.what());
+                    if (revertida && !mensaje.empty()) {
+                        cout << "Linea con problema: " << l.nombre << " x" << l.cantidad
+                             << " a RD$" << dinero(l.precioCompra).substr(1) << ": " << mensaje << endl;
+                        string opcion = leerDatoSeguro("Corregir cantidad (c), costo (o), quitar la linea (q) o Enter para cancelar la compra: ");
+                        if (opcion == "q" || opcion == "Q") {
+                            carrito.erase(carrito.begin() + indice);
+                        } else if (opcion == "c" || opcion == "C") {
+                            l.cantidad = (int)leerNumeroConIntentos("Cantidad: ", 1, 999999999);
+                        } else if (opcion == "o" || opcion == "O") {
+                            LineaCompra corregida = l;
+                            corregida.precioCompra = l.exento
+                                ? leerNumeroConIntentos("Precio c/u $ (EXENTO de ITBIS, precio neto): ", 0.01, 999999999.99)
+                                : leerNumeroConIntentos("Precio de factura c/u $ (con ITBIS): ", 0.01, 999999999.99);
+                            carrito.erase(carrito.begin() + indice);
+                            agregarLineaCompra(carrito, corregida);
+                        } else {
+                            out.cancelada = true;
+                            return out;
+                        }
+                        if (carrito.empty()) { out.cancelada = true; return out; }
+                        transaccion.reset();
+                        idCompra = 0;
+                        reintentarFactura = true;
+                        break;
+                    }
                     cout << ROJO << "Linea " << l.nombre << " fallo: " << e.what() << RESET << endl;
                     if (revertida) {
                         cout << "Compra no guardada: la factura y sus movimientos se revirtieron completos." << endl;
@@ -889,7 +946,7 @@ static CierreCompra cerrarCompraNucleo(const vector<LineaCompra> &carrito, int i
                 }
             }
             if (reintentarFactura) {
-                esperarReintentoFactura(intentoFactura + 1, codigoConflicto);
+                if (codigoConflicto != 0) esperarReintentoFactura(intentoFactura + 1, codigoConflicto);
                 continue;
             }
             break;
@@ -953,7 +1010,7 @@ static CierreCompra cerrarCompraNucleo(const vector<LineaCompra> &carrito, int i
     return out;
 }
 
-static CierreCompra cerrarCompraForzada(const vector<LineaCompra> &grupo, int idProv) {
+static CierreCompra cerrarCompraForzada(vector<LineaCompra> &grupo, int idProv) {
     return cerrarCompraNucleo(grupo, idProv, false);
 }
 
@@ -995,19 +1052,54 @@ static void pagarCompra(const CierreCompra &c) {
             "CALL SP_LISTAR_METODOS_PAGO()"));
         std::unique_ptr<sql::ResultSet> rl(pl->executeQuery());
         cout << "\n--- METODOS DE PAGO ---" << endl;
-        bool hay = false;
+        vector<int> metodos;
         while (rl->next()) {
-            hay = true;
-            cout << rl->getInt("ID_METODO_PAGO") << " | " << rl->getString("NOMBRE") << endl;
+            metodos.push_back(rl->getInt("ID_METODO_PAGO"));
+            cout << metodos.back() << " | " << rl->getString("NOMBRE") << endl;
         }
-        if (!hay) cout << "Sin metodos registrados." << endl;
+        if (metodos.empty()) cout << "Sin metodos registrados." << endl;
         drenarResultados(pl.get());
-        if (!hay) return;
+        if (metodos.empty()) return;
 
-        int idMetodo = (int)leerNumeroConIntentos("ID metodo: ", 1, 999999999);
-        cout << "A pagar: $" << c.bruto << endl;
-        double pagado = leerNumeroConIntentos("Monto pagado (Enter = " + dinero(c.bruto) + "): ", 0.01, c.bruto, &c.bruto);
-        if (pagado != c.bruto) cout << "Monto pagado: $" << pagado << endl;
+        int idMetodo = 0;
+        for (;;) {
+            double entrada = leerNumeroConIntentos("ID metodo: ", 1, 999999999);
+            for (int metodo : metodos) if (entrada == metodo) idMetodo = metodo;
+            if (idMetodo != 0) break;
+            cout << "Seleccione un metodo de la lista." << endl;
+        }
+
+        // Ambos SP ya son lecturas de la app: el bruto neto menos TODOS los
+        // movimientos coincide con el saldo que valida SP_REGISTRAR_PAGO_COMPRA.
+        std::unique_ptr<sql::PreparedStatement> encabezado(globalCon->prepareStatement(
+            "CALL SP_COMPRA_ENCABEZADO(?)"));
+        encabezado->setInt(1, c.idCompra);
+        std::unique_ptr<sql::ResultSet> cabecera(encabezado->executeQuery());
+        if (!cabecera->next()) throw runtime_error("No se pudo consultar el saldo de la compra.");
+        long long centavos = llround(cabecera->getDouble("TOTAL_CON_IVA") * 100.0);
+        cabecera.reset();
+        drenarResultados(encabezado.get());
+        std::unique_ptr<sql::PreparedStatement> pagos(globalCon->prepareStatement(
+            "CALL SP_PAGOS_POR_COMPRA(?)"));
+        pagos->setInt(1, c.idCompra);
+        std::unique_ptr<sql::ResultSet> movimientos(pagos->executeQuery());
+        while (movimientos->next()) centavos -= llround(movimientos->getDouble("MONTO") * 100.0);
+        movimientos.reset();
+        drenarResultados(pagos.get());
+        const double saldo = centavos / 100.0;
+        if (saldo <= 0) {
+            cout << "La compra no tiene saldo pendiente." << endl;
+            return;
+        }
+        cout << "A pagar: $" << saldo << endl;
+        double pagado;
+        for (;;) {
+            pagado = leerNumeroConIntentos("Monto pagado (Enter = " + dinero(saldo) + "): ", 0.01, 9999999999.99, &saldo);
+            if (pagado <= saldo) break;
+            cout << "El monto no puede ser mayor que el saldo pendiente (RD$"
+                 << dinero(saldo).substr(1) << ")." << endl;
+        }
+        if (pagado != saldo) cout << "Monto pagado: $" << pagado << endl;
         double defCero = 0.0;
         string nomDueno = etiquetaEmpleado(duenoDeCompra(c.idCompra), true);
         double empVal = leerNumeroConIntentos("ID empleado que paga (Enter = " + nomDueno + "): ", 0, 999999999, &defCero);
@@ -1044,7 +1136,7 @@ static void pagarCompra(const CierreCompra &c) {
         if (re->next()) {
             cout << "Estado final: " << re->getString("ESTADO") << endl;
             if (re->getString("ESTADO") != "RECIBIDA")
-                printf("Saldo restante: $%.2f\n", c.bruto - pagado);
+                printf("Saldo restante: $%.2f\n", saldo - pagado);
         }
         drenarResultados(pe.get());
     } catch (const CancelarOperacionException &e) {
@@ -1121,20 +1213,9 @@ static void compraRapida() {
             cout << ROJO << "Sin suplidor no hay linea." << RESET << endl;
             continue;
         }
-        bool existe = false;
-        for (auto &l : carrito) {
-            if (l.idProducto == prod.idProducto && l.precioCompra == precio
-                && l.idProveedor == prod.idProveedor) {
-                l.cantidad += cant;
-                existe = true;
-                break;
-            }
-        }
-        if (!existe) {
-            prod.cantidad = cant;
-            prod.precioCompra = precio;
-            carrito.push_back(prod);
-        }
+        prod.cantidad = cant;
+        prod.precioCompra = precio;
+        agregarLineaCompra(carrito, prod);
         mostrarCarritoCompra(carrito, tasa);
         } catch (const CancelarOperacionException &e) {
             cout << "\n[!] " << e.what() << endl;
@@ -1186,6 +1267,12 @@ static void compraRapida() {
                    (int)gi + 1, (int)suplidores.size(), sup, nomSup.c_str(), brutoGrupo);
             CierreCompra c = cerrarCompraForzada(grupo, sup);
             if (c.requiereRevision) detenerPorEstadoCompraIncierto();
+            if (c.cancelada) {
+                if (gi == 0) cout << "Compra no guardada." << endl;
+                else if (gi == 1) cout << "Cierre detenido. La factura anterior ya quedó guardada; el grupo pendiente no se guardó." << endl;
+                else cout << "Cierre detenido. " << gi << " facturas anteriores ya quedaron guardadas; el grupo pendiente no se guardó." << endl;
+                return;
+            }
             if (c.idCompra <= 0) {
                 siguienteGrupo = gi;
                 todoOk = false;

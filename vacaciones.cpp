@@ -10,6 +10,7 @@
 #include "vacaciones.h"
 #include "database.h"
 #include "seguridad.h"
+#include "formulario.h"
 #include "roles.h"
 #include "colores.h"
 #include "tabla.h"
@@ -41,6 +42,27 @@ static int empleadoDeSesion() {
     res.reset();
     drenarResultados(ps.get());
     return idEmpleado;
+}
+
+static bool fechaFormularioValida(const string& s) {
+    if (s.size() != 10 || s[4] != '-' || s[7] != '-') return false;
+    for (size_t i = 0; i < s.size(); ++i)
+        if (i != 4 && i != 7 && (s[i] < '0' || s[i] > '9')) return false;
+    int y = stoi(s.substr(0, 4)), m = stoi(s.substr(5, 2)), d = stoi(s.substr(8, 2));
+    if (y < 1000 || m < 1 || m > 12 || d < 1) return false;
+    const int dias[] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    int maximo = dias[m - 1] + (m == 2 && (y % 400 == 0 || (y % 4 == 0 && y % 100 != 0)));
+    return d <= maximo;
+}
+
+static string pedirFechaFormulario(const string& prompt, string& valor, bool opcional = false) {
+    for (;;) {
+        string nuevo = leerDatoSeguro(prompt);
+        if (!cin) throw CancelarOperacionException();
+        if (opcional && nuevo.empty()) return valor;
+        if (fechaFormularioValida(nuevo)) { valor = nuevo; return valor; }
+        cout << "[!] Fecha invalida. Use YYYY-MM-DD." << endl;
+    }
 }
 
 static bool mensajeDeError(const string& mensaje) {
@@ -105,23 +127,42 @@ static void crearSolicitudVacaciones(int idEmpleado) {
     cout << "\n--- NUEVA SOLICITUD DE VACACIONES ---" << endl;
     cout << "Las fechas se piden como YYYY-MM-DD (pueden ser futuras)." << endl;
 
-    string fechaInicio = leerDatoSeguro("Fecha de inicio (YYYY-MM-DD): ");
-    string fechaFin = leerDatoSeguro("Fecha de fin (YYYY-MM-DD): ");
-
-    if (fechaInicio.empty() || fechaFin.empty()) {
-        cout << ROJO << "[!] La fecha de inicio y la de fin son obligatorias." << RESET << endl;
-        return;
+    try {
+        string inicio, fin;
+        Formulario formulario = {
+            {"Fecha de inicio", "", [&]() { return pedirFechaFormulario("Fecha de inicio (YYYY-MM-DD): ", inicio); }},
+            {"Fecha de fin", "", [&]() {
+                for (;;) {
+                    pedirFechaFormulario("Fecha de fin (YYYY-MM-DD): ", fin);
+                    if (fin >= inicio) return fin;
+                    cout << "[!] La fecha de fin no puede ser menor a la de inicio." << endl;
+                }
+            }}
+        };
+        pedirTodos(formulario);
+        for (;;) {
+            if (fin < inicio) {
+                cout << "[!] La fecha de fin no puede ser menor a la de inicio." << endl;
+                formulario[1].valor = formulario[1].pedir();
+            }
+            string mensaje;
+            try {
+                std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+                    "CALL SP_SOLICITAR_VACACIONES(?, ?, ?)"));
+                ps->setInt(1, idEmpleado);
+                ps->setString(2, inicio);
+                ps->setString(3, fin);
+                mensaje = Recogermensaje(ps.get());
+                drenarResultados(ps.get());
+                if (!mensajeDeError(mensaje)) { mostrarMensaje(mensaje); return; }
+            } catch (const sql::SQLException& e) { mensaje = e.what(); }
+            if (!corregirTrasError(formulario, mensaje)) {
+                cout << "Solicitud no guardada." << endl; return;
+            }
+        }
+    } catch (const CancelarOperacionException&) {
+        cout << "Solicitud no guardada." << endl;
     }
-
-    std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
-        "CALL SP_SOLICITAR_VACACIONES(?, ?, ?)"));
-    ps->setInt(1, idEmpleado);
-    ps->setString(2, fechaInicio);
-    ps->setString(3, fechaFin);
-
-    string mensaje = Recogermensaje(ps.get());
-    drenarResultados(ps.get());
-    mostrarMensaje(mensaje);
 }
 
 static void editarSolicitudPropia(int idEmpleado);
@@ -276,25 +317,48 @@ static void editarFechasVacacion(const VacacionPendiente& v) {
     cout << "Actual: del " << v.fechaInicio << " al " << v.fechaFin
          << ". Deja en blanco lo que no quieras cambiar." << endl;
 
-    string nuevaInicio = leerDatoSeguro("Nueva fecha de inicio (YYYY-MM-DD, Enter = igual): ");
-    string nuevaFin = leerDatoSeguro("Nueva fecha de fin (YYYY-MM-DD, Enter = igual): ");
-
-    if (nuevaInicio.empty() && nuevaFin.empty()) {
-        cout << AMARILLO << "[!] No cambiaste ninguna fecha." << RESET << endl;
-        return;
+    try {
+        string inicio, fin;
+        Formulario formulario = {
+            {"Fecha de inicio", "", [&]() {
+                return pedirFechaFormulario("Nueva fecha de inicio (YYYY-MM-DD, Enter = igual): ", inicio, true);
+            }},
+            {"Fecha de fin", "", [&]() {
+                return pedirFechaFormulario("Nueva fecha de fin (YYYY-MM-DD, Enter = igual): ", fin, true);
+            }}
+        };
+        pedirTodos(formulario);
+        if (inicio.empty() && fin.empty()) {
+            cout << AMARILLO << "[!] No cambiaste ninguna fecha." << RESET << endl;
+            return;
+        }
+        for (;;) {
+            string mensaje;
+            const string& inicioEfectivo = inicio.empty() ? v.fechaInicio : inicio;
+            const string& finEfectivo = fin.empty() ? v.fechaFin : fin;
+            if (finEfectivo < inicioEfectivo) {
+                mensaje = "ERROR: LA FECHA DE FIN NO PUEDE SER MENOR A LA DE INICIO.";
+            } else {
+                try {
+                    std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+                        "CALL SP_ACTUALIZAR_VACACIONES(?, ?, ?)"));
+                    ps->setInt(1, v.id);
+                    if (inicio.empty()) ps->setNull(2, sql::DataType::DATE);
+                    else ps->setString(2, inicio);
+                    if (fin.empty()) ps->setNull(3, sql::DataType::DATE);
+                    else ps->setString(3, fin);
+                    mensaje = Recogermensaje(ps.get());
+                    drenarResultados(ps.get());
+                    if (!mensajeDeError(mensaje)) { mostrarMensaje(mensaje); return; }
+                } catch (const sql::SQLException& e) { mensaje = e.what(); }
+            }
+            if (!corregirTrasError(formulario, mensaje)) {
+                cout << "Solicitud no guardada." << endl; return;
+            }
+        }
+    } catch (const CancelarOperacionException&) {
+        cout << "Solicitud no guardada." << endl;
     }
-
-    std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
-        "CALL SP_ACTUALIZAR_VACACIONES(?, ?, ?)"));
-    ps->setInt(1, v.id);
-    if (nuevaInicio.empty()) ps->setNull(2, sql::DataType::DATE);
-    else ps->setString(2, nuevaInicio);
-    if (nuevaFin.empty()) ps->setNull(3, sql::DataType::DATE);
-    else ps->setString(3, nuevaFin);
-
-    string mensaje = Recogermensaje(ps.get());
-    drenarResultados(ps.get());
-    mostrarMensaje(mensaje);
 }
 
 static void editarSolicitudPropia(int idEmpleado) {
