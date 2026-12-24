@@ -24,6 +24,8 @@ git pull
 
 ## Correr el pase
 
+Estos comandos son para **fish** (la terminal de esta PC; en bash `read -P` y `set -e` significan otra cosa).
+
 Pide la contraseña de `balbu_admin` sin mostrarla:
 
 ```
