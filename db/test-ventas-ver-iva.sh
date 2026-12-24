@@ -35,6 +35,7 @@ if [ "$DB_NAME" = "BALBU_TECH" ]; then
 fi
 
 cd "$(dirname "$0")/.." || exit 1
+source db/lib-sesion-prueba.sh
 
 if [ ! -x "$APP" ]; then
     echo "FALTA el binario $APP: corre 'bash build.sh' primero." >&2
@@ -74,7 +75,7 @@ fi
 # vista sube solo por la cabecera. Se revierte al final.
 res="$(M "
 START TRANSACTION;
-SET @ID_USUARIO_ACTUAL = 1;
+$(sesion_prueba_sql ventas-ver-iva)
 SET @emp = (SELECT ID_EMPLEADO FROM EMPLEADOS ORDER BY ID_EMPLEADO LIMIT 1);
 SET @cli = (SELECT ID_CLIENTE FROM CLIENTES ORDER BY ID_CLIENTE LIMIT 1);
 INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA)

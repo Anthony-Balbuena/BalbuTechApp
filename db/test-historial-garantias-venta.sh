@@ -23,6 +23,7 @@ if [ "$DB_NAME" = "BALBU_TECH" ]; then
 fi
 
 cd "$(dirname "$0")/.." || exit 1
+source db/lib-sesion-prueba.sh
 
 M() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --database="$DB_NAME" "$@" 2>&1; }
 
@@ -37,9 +38,7 @@ if [ "$faltan" != "5" ]; then
 fi
 
 # --force lets the batch assert expected SIGNAL cases and continue to rollback.
-salida=$(M --force -N <<'SQL'
-START TRANSACTION;
-
+salida=$({ printf '%s\n' 'START TRANSACTION;'; sesion_prueba_sql historial-principal; printf '%s\n' "INSERT INTO TURNO_CAJA (CAJA,ID_EMPLEADO_APERTURA,MONTO_INICIAL) SELECT 'ZZ HISTORIAL TEST',@emp,0 WHERE NOT EXISTS (SELECT 1 FROM TURNO_CAJA WHERE ESTADO='ABIERTO');"; cat <<'SQL'
 SET @emp = (SELECT MIN(ID_EMPLEADO) FROM EMPLEADOS);
 INSERT INTO CLIENTES (NOMBRE, TELEFONO, EMAIL) VALUES ('ZZHVG CLI', '0000000000', 'zzhvg@test.local');
 SET @cli = LAST_INSERT_ID();
@@ -92,7 +91,17 @@ SELECT 'FASE_FIN';
 
 ROLLBACK;
 SQL
-)
+} | M --force -N)
+
+# La salida del login no forma parte de las filas de los sondeos paginados.
+sondeo() {
+    M -N -e "START TRANSACTION;
+$(sesion_prueba_sql historial-sondeo)
+SELECT 'ZZ_SONDEO_INICIO';
+$1
+SELECT 'ZZ_SONDEO_FIN';
+ROLLBACK;" | awk '/^ZZ_SONDEO_INICIO$/ { dentro=1; next } /^ZZ_SONDEO_FIN$/ { dentro=0 } dentro'
+}
 
 seccion() {
     printf '%s\n' "$salida" | awk -v ini="$1" -v fin="$2" '
@@ -208,7 +217,7 @@ fi
 # El conteo del SP tiene que cuadrar con la tabla, con el mismo JOIN.
 total_hist="$(M -N -e "SELECT COUNT(*) FROM HISTORIAL_ESTADOS_VENTA H
                          JOIN EMPLEADOS E ON E.ID_EMPLEADO = H.ID_EMPLEADO;")"
-conteo_sp="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_CONTAR_HISTORIAL_VENTA(0);" \
+conteo_sp="$(sondeo "CALL SP_CONTAR_HISTORIAL_VENTA(0);" \
              | awk 'NF{print $1; exit}')"
 if [ "$conteo_sp" = "$total_hist" ]; then
     ok "SP_CONTAR_HISTORIAL_VENTA cuadra con la tabla ($conteo_sp)"
@@ -217,7 +226,7 @@ else
 fi
 
 # Una pagina del tamano del total trae TODO: el LIMIT no recorta de mas.
-todos_hist="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_HISTORIAL_VENTA_PAGINADO(0, 1, 1000);" \
+todos_hist="$(sondeo "CALL SP_HISTORIAL_VENTA_PAGINADO(0, 1, 1000);" \
               | grep -c .)"
 if [ "$todos_hist" = "$total_hist" ]; then
     ok "con una pagina grande devuelve el total ($todos_hist)"
@@ -226,9 +235,9 @@ else
 fi
 
 # Paginas 1-3 de 10: cada una respeta el limite, incluso si quedan mas filas.
-p1_hist="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_HISTORIAL_VENTA_PAGINADO(0, 1, 10);" | grep -c .)"
-p2_hist="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_HISTORIAL_VENTA_PAGINADO(0, 2, 10);" | grep -c .)"
-p3_hist="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_HISTORIAL_VENTA_PAGINADO(0, 3, 10);" | grep -c .)"
+p1_hist="$(sondeo "CALL SP_HISTORIAL_VENTA_PAGINADO(0, 1, 10);" | grep -c .)"
+p2_hist="$(sondeo "CALL SP_HISTORIAL_VENTA_PAGINADO(0, 2, 10);" | grep -c .)"
+p3_hist="$(sondeo "CALL SP_HISTORIAL_VENTA_PAGINADO(0, 3, 10);" | grep -c .)"
 p1_esp=$((total_hist < 10 ? total_hist : 10))
 p2_esp=$(((total_hist - 10) > 10 ? 10 : (total_hist > 10 ? total_hist - 10 : 0)))
 p3_esp=$(((total_hist - 20) > 10 ? 10 : (total_hist > 20 ? total_hist - 20 : 0)))
@@ -242,8 +251,8 @@ else
 fi
 
 # Nulo o 0 caen a pagina 1 con 10 por pagina, igual que la pagina 1 real.
-p_nula="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_HISTORIAL_VENTA_PAGINADO(0, NULL, NULL);" | grep -c .)"
-p_cero="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_HISTORIAL_VENTA_PAGINADO(0, 0, 0);" | grep -c .)"
+p_nula="$(sondeo "CALL SP_HISTORIAL_VENTA_PAGINADO(0, NULL, NULL);" | grep -c .)"
+p_cero="$(sondeo "CALL SP_HISTORIAL_VENTA_PAGINADO(0, 0, 0);" | grep -c .)"
 if [ "$p_nula" = "$p1_hist" ] && [ "$p_cero" = "$p1_hist" ]; then
     ok "pagina nula o 0 cae a la 1 con 10 por pagina"
 else
@@ -253,7 +262,7 @@ fi
 # Filtrar por una venta puntual acota el resultado.
 venta_ref="$(M -N -e "SELECT ID_VENTA FROM HISTORIAL_ESTADOS_VENTA ORDER BY ID_HISTORIAL_ESTADO LIMIT 1;")"
 if [ -n "$venta_ref" ]; then
-    una_venta="$(M -N -e "SET @ID_USUARIO_ACTUAL=1; CALL SP_HISTORIAL_VENTA_PAGINADO($venta_ref, 1, 1000);" | grep -c .)"
+    una_venta="$(sondeo "CALL SP_HISTORIAL_VENTA_PAGINADO($venta_ref, 1, 1000);" | grep -c .)"
     esperado_una="$(M -N -e "SELECT COUNT(*) FROM HISTORIAL_ESTADOS_VENTA H
                                JOIN EMPLEADOS E ON E.ID_EMPLEADO = H.ID_EMPLEADO
                               WHERE H.ID_VENTA = $venta_ref;")"

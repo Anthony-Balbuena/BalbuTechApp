@@ -26,6 +26,7 @@ if [ "$DB_NAME" = "BALBU_TECH" ]; then
 fi
 
 cd "$(dirname "$0")/.." || exit 1
+source db/lib-sesion-prueba.sh
 
 # Reimportar los modulos que el test toca: sobre una base existente los 1050
 # (tabla existe) y 1061 (indice/columna duplicada) son el resultado esperado.
@@ -215,9 +216,12 @@ SQL
 # Los SP que devuelven CONJUNTOS (no una celda) se verifican sobre su salida:
 # se marcan los bloques y se mira que producto aparece en cada uno.
 # ---------------------------------------------------------------------------
+ERR2=$(mktemp)
 SALIDA2=$(mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
-          --database="$DB_NAME" -N -B --force <<'SQL' 2>>"$ERR"
+          --database="$DB_NAME" -N -B --force <<SQL 2>"$ERR2"
 START TRANSACTION;
+-- Las guardas reinyectadas requieren una sesion en esta misma conexion.
+$(sesion_prueba_sql garantias-reparaciones ADMIN)
 SET @mar = (SELECT ID_MARCA FROM MARCAS ORDER BY ID_MARCA LIMIT 1);
 SET @cat = (SELECT ID_CATEGORIA FROM CATEGORIAS ORDER BY ID_CATEGORIA LIMIT 1);
 SET @prov = (SELECT ID_PROVEEDOR FROM PROVEEDORES ORDER BY ID_PROVEEDOR LIMIT 1);
@@ -299,6 +303,10 @@ if [[ "$id_tec" =~ ^[0-9]+$ ]] && printf '%s\n' "$b_tec" | awk -F '\t' -v id="$i
     $1 == id { encontrados++; valido = ($2 == "ZZ REP TECNICO" && $4 == "0") }
     END { exit !(encontrados == 1 && valido) }
 '; then r_tec=OK; fi
+if [ "$r_tec" = FAIL ]; then
+    printf '  TECNICO_LISTA diagnostico: id_tec=<%s>\n  b_tec=<%s>\n' "$id_tec" "$b_tec" >&2
+    grep '^ERROR' "$ERR2" >&2 || true
+fi
 # (15/11/2026) La fila del reporte: TRANSACCIONES SUBTOTAL ITBIS BRUTO REPUESTO REVENTA.
 # Lo que importa ademas de 15/10 es el SUBTOTAL: tiene que dar 25.00 y no 50.00.
 # Si el destino se hubiera joineado al nivel principal, SUM(C.TOTAL) se habria
@@ -334,6 +342,10 @@ done <<< "$OUT"
 # ERROR 1644) son ESPERADOS: hay casos que DEBEN fallar. Cualquier otro error es
 # estructural —el esquema o el propio test estan rotos— y sin esto se lee como
 # "el SP no inserto la fila", que manda a buscar el problema al lugar equivocado.
+# Conservar tambien el diagnostico estructural del segundo bloque.
+if [ -s "$ERR2" ]; then
+    while IFS= read -r linea || [ -n "$linea" ]; do printf '%s\n' "$linea" >>"$ERR"; done <"$ERR2"
+fi
 if [ -s "$ERR" ]; then
     estructurales=$(grep -E "^ERROR" "$ERR" | grep -vE "SQLSTATE 45000|ERROR 1644" | sort -u | head -5)
     if [ -n "$estructurales" ]; then
@@ -342,7 +354,7 @@ if [ -s "$ERR" ]; then
         printf '%s\n' "$estructurales" | sed 's/^/    /'
     fi
 fi
-rm -f "$ERR"
+rm -f "$ERR" "$ERR2"
 
 echo
 echo "  total: $total de $ESPERADOS   fallos: $fallos"
