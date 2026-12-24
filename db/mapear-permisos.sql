@@ -311,6 +311,11 @@ UPDATE PERMISO_POR_RUTINA SET PERMISO = 'COMPRAS_REGISTRAR'
 UPDATE PERMISO_POR_RUTINA SET PERMISO = 'COMPRAS_REGISTRAR', EXIGIR = 1
  WHERE RUTINA = 'SP_ASIGNAR_FACTURA_COMPRA';
 
+-- (24/12/2026) Same for sales: the app's "Asignar factura de venta" writes the
+-- invoice number, so it needs GESTIONAR_VENTAS and the guard enforced.
+UPDATE PERMISO_POR_RUTINA SET PERMISO = 'GESTIONAR_VENTAS', EXIGIR = 1
+ WHERE RUTINA = 'SP_ASIGNAR_FACTURA_VENTA';
+
 -- (08/11/2026) Ventas paginado: los tres listados los abren pantallas que
 -- exigen GESTIONAR_VENTAS (cobrar, anular pago y devolucion), y es el mismo
 -- permiso que ya tienen sus hermanas sin paginar.

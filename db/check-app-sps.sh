@@ -211,6 +211,7 @@ SP_CONSULTAR_PRODUCTOS_PAGINADO|CONSULTAR_PRODUCTOS
 SP_CONTAR_PRODUCTOS_FILTRADOS|CONSULTAR_PRODUCTOS
 SP_COMPRAS_ULTIMAS_PAGINADO|COMPRAS_VER
 SP_ASIGNAR_FACTURA_COMPRA|COMPRAS_REGISTRAR
+SP_ASIGNAR_FACTURA_VENTA|GESTIONAR_VENTAS
 SP_CONTAR_COMPRAS|COMPRAS_VER
 SP_COMPRAS_PENDIENTES_PAGINADO|COMPRAS_VER
 SP_CONTAR_COMPRAS_PENDIENTES|COMPRAS_VER
@@ -241,5 +242,13 @@ if [ "$mal_mapeo" -gt 0 ]; then
   echo "  Corre: mariadb ... --database=$DB_NAME < db/mapear-permisos.sql" >&2
   exit 1
 fi
-echo "Mapeo rutina->permiso: $checkeadas rutinas verificadas."
+# (factura de venta) La guarda de EXIGIR no la mira el mapeo de arriba: con
+# EXIGIR=0 el SP acepta llamadas sin sesion. mapear-permisos.sql la deja en 0.
+exigir_factura_venta=$(Q "SELECT IFNULL(EXIGIR,0) FROM PERMISO_POR_RUTINA WHERE RUTINA='SP_ASIGNAR_FACTURA_VENTA'")
+if [ "$exigir_factura_venta" != "1" ]; then
+  echo "GUARDA DESACTIVADA: SP_ASIGNAR_FACTURA_VENTA debe tener EXIGIR=1 (tiene '$exigir_factura_venta')." >&2
+  echo "  No correr db/mapear-permisos.sql sin corregirlo: lo deja en 0." >&2
+  exit 1
+fi
+echo "Mapeo rutina->permiso: $checkeadas rutinas verificadas; SP_ASIGNAR_FACTURA_VENTA exige GESTIONAR_VENTAS."
 exit 0
