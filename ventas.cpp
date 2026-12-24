@@ -45,7 +45,7 @@ enum class AccionVenta {
     VentaRapida, VerVentaIVA, CancelarVenta, AnularPago, Devolucion,
     ReporteRango, CierreCaja, Ganancias, CobrarVenta, ReportePeriodo,
     GananciasPeriodo, Garantias, Historial, ExportarWeb, CobrarCuota, ReimprimirRecibo,
-    ReversarAbono, CarteraCredito, EstadoCuentaCredito, CotizarCredito, Volver
+    ReversarAbono, CarteraCredito, EstadoCuentaCredito, CotizarCredito, AsignarFactura, Volver
 };
 
 struct OpcionVenta {
@@ -93,6 +93,9 @@ static const vector<OpcionVenta>& opcionesVentas() {
         {"Cartera de credito",            {"CREDITO_VER"},        AccionVenta::CarteraCredito},
         {"Estado de cuenta",              {"CREDITO_VER"},        AccionVenta::EstadoCuentaCredito},
         {"Cotizar financiamiento",       {"CREDITO_VENDER"},     AccionVenta::CotizarCredito},
+        // Factura de un numero ya asignado (SP_ASIGNAR_FACTURA_VENTA, GESTIONAR_VENTAS).
+        // Va antes de Volver: no renumera las opciones que ya existian.
+        {"Asignar factura de venta",     {"GESTIONAR_VENTAS"},  AccionVenta::AsignarFactura},
         {"Volver al Menu Principal",     {},                    AccionVenta::Volver}
     };
     return opciones;
@@ -1031,6 +1034,37 @@ static void verVentaConIVA() {
         cout << "\n[!] " << e.what() << endl;
     } catch (const exception &) {
         cout << ROJO << "Error al consultar ventas." << RESET << endl;
+    }
+}
+
+// Asigna un numero de factura ya existente a una venta. La pantalla no genera
+// NCF ni numeracion fiscal; el SP valida vacio, existencia, estado y duplicado
+// por cliente, y el resultado (EXITO o ERROR) se muestra tal cual lo devuelve.
+static void asignarFacturaVentaUI() {
+    cout << "\n--- ASIGNAR FACTURA DE VENTA ---" << endl;
+    try {
+        int idVenta = (int)leerNumeroConIntentos("ID venta: ", 1, 999999999);
+        string factura = leerDatoSeguro("Numero de factura (max. 30 caracteres): ");
+        size_t caracteres = 0;
+        for (unsigned char c : factura) {
+            if ((c & 0xC0) != 0x80) ++caracteres;
+        }
+        if (caracteres > 30) {
+            cout << ROJO << "[!] La factura admite como maximo 30 caracteres." << RESET << endl;
+            return;
+        }
+        std::unique_ptr<sql::PreparedStatement> ps(globalCon->prepareStatement(
+            "CALL SP_ASIGNAR_FACTURA_VENTA(?, ?)"));
+        ps->setInt(1, idVenta);
+        ps->setString(2, factura);
+        string mensaje = Recogermensaje(ps.get());
+        drenarResultados(ps.get());
+        const bool error = mensaje.rfind("Error DB:", 0) == 0 || mensaje.rfind("ERROR:", 0) == 0;
+        cout << (error ? ROJO : VERDE) << mensaje << RESET << endl;
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
+    } catch (const exception &e) {
+        cout << ROJO << "No se pudo asignar la factura: " << e.what() << RESET << endl;
     }
 }
 
@@ -2680,7 +2714,8 @@ void ejecutarSubmenuVentas() {
             case AccionVenta::CarteraCredito:   verCarteraCreditoUI(); break;
             case AccionVenta::EstadoCuentaCredito: verEstadoCuentaCreditoUI(); break;
             case AccionVenta::CotizarCredito:   cotizarFinanciamientoUI(); break;
-            case AccionVenta::Volver:           return;
+            case AccionVenta::AsignarFactura:   asignarFacturaVentaUI(); break;
+        case AccionVenta::Volver:           return;
         }
         pausar();
     }

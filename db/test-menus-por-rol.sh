@@ -1354,13 +1354,13 @@ elif [ "$rc_ven_gest" -ne 0 ]; then
 else
     submenu_ven_gest=$(awk '/=== MODULO DE VENTAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_ven_gest")
     n_sub_ven_gest=$(printf '%s\n' "$submenu_ven_gest" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_ven_gest" -ne 8 ]; then
-        echo "FALLO $ROL_VEN: $n_sub_ven_gest opciones en el submenu, se esperaban 8"
+    if [ "$n_sub_ven_gest" -ne 9 ]; then
+        echo "FALLO $ROL_VEN: $n_sub_ven_gest opciones en el submenu, se esperaban 9"
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Venta rapida (carrito)" "Ver venta con IVA" "Cancelar venta" \
                  "Anular pago" "Devolucion de venta" "Resumen de ventas del dia" "Cobrar venta" \
-                 "Volver al Menu Principal"; do
+                 "Asignar factura de venta" "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_ven_gest" | grep -Fq "$label"; then
             echo "FALLO $ROL_VEN: falta la opcion '$label'"
             fail=1; fallos=$((fallos+1))
@@ -1388,7 +1388,7 @@ else
     fi
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK $ROL_VEN (8 opciones, sin reportes ni garantias)"
+        echo "OK $ROL_VEN (9 opciones, sin reportes ni garantias)"
     fi
 fi
 
@@ -1440,9 +1440,9 @@ salida_ven_ven="$TMP/out-ventas-vendedor.txt"
 # CONSULTAR_HISTORIAL_VENTA: ve las 7 acciones de gestion, el historial,
 # Garantias y Volver. Entrada: Enter del "Presione Enter", 7 = Ventas (su menu
 # queda Asistencia, Mis permisos, Mis vacaciones, Clientes, Productos, Metodos
-# de pago, Ventas, Caja (turnos) y Cerrar sesion), 15 = Volver en
+# de pago, Ventas, Caja (turnos) y Cerrar sesion), 16 = Volver en
 # el submenu filtrado.
-printf '\n7\n15\n' | BALBU_USER="prueba_r7_ven" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+printf '\n7\n16\n' | BALBU_USER="prueba_r7_ven" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_ven_ven" 2>&1
 rc_ven_ven=$?
 
@@ -1455,8 +1455,8 @@ elif [ "$rc_ven_ven" -ne 0 ]; then
 else
     submenu_ven_ven=$(awk '/=== MODULO DE VENTAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_ven_ven")
     n_sub_ven_ven=$(printf '%s\n' "$submenu_ven_ven" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_ven_ven" -ne 15 ]; then
-        echo "FALLO VENDEDOR/Ventas: $n_sub_ven_ven opciones, se esperaban 15"
+    if [ "$n_sub_ven_ven" -ne 16 ]; then
+        echo "FALLO VENDEDOR/Ventas: $n_sub_ven_ven opciones, se esperaban 16"
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Venta rapida (carrito)" "Ver venta con IVA" "Cancelar venta" \
@@ -1464,7 +1464,7 @@ else
                  "Cobrar venta" "Historial de venta" "Garantias" \
                  "Cobrar cuota (credito)" "Reimprimir recibo" \
                  "Cartera de credito" "Estado de cuenta" "Cotizar financiamiento" \
-                 "Volver al Menu Principal"; do
+                 "Asignar factura de venta" "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_ven_ven" | grep -Fq "$label"; then
             echo "FALLO VENDEDOR/Ventas: falta la opcion '$label'"
             fail=1; fallos=$((fallos+1))
@@ -1480,7 +1480,7 @@ else
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK VENDEDOR/Ventas (15 opciones, sin reportes ni reverso)"
+        echo "OK VENDEDOR/Ventas (16 opciones, sin reportes ni reverso)"
     fi
 fi
 
