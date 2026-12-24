@@ -13,10 +13,10 @@
 //   1. cotizarFinanciamiento: TODO lo interactivo, ANTES de abrir la transaccion:
 //      cliente (y su cedula si le falta), inicial, plazo, frecuencia,
 //      cotizacion de la base, simulacion de cuotas (calculadora_credito),
-//      metodo de pago, confirmacion y, si hace falta, clave y motivo del
-//      gerente (despues de confirmar: cancelar no deja autorizacion).
+//      metodo de pago, monto recibido/vuelto, confirmacion y, si hace falta,
+//      clave y motivo del gerente (despues de confirmar: cancelar no deja autorizacion).
 //   2. registrarFiado: DENTRO de la transaccion del cierre (despues de las
-//      lineas): verifica el total, registra la inicial y crea el contrato.
+//      lineas): verifica el total, registra la inicial y lo recibido, y crea el contrato.
 //      Si devuelve false, el cierre revierte todo (S11).
 //   3. confirmarFiado: despues del commit, limpia la clave de idempotencia del
 //      pago inicial y muestra el resumen.
@@ -32,6 +32,8 @@ struct PlanFiado {
     int idCliente = 0;
     Centavos precio = 0;
     Centavos inicial = 0;
+    Centavos montoRecibido = 0; // efectivo entregado; el pago registrado sigue siendo la inicial
+    Centavos cambio = 0;
     int plazoMeses = 0;
     int diaPago = 0;            // 0 = calendario normal
     std::string frecuencia;     // "MENSUAL" | "QUINCENAL"
