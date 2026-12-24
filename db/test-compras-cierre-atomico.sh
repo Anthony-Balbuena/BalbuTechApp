@@ -218,7 +218,7 @@ R --database="$DB" <"$TMP/clone.sql"
 R --database="$DB" <db/mapear-permisos.sql >"$TMP/mapping.log"
 python3 - <<'PY' >"$TMP/header.sql"
 import re
-source = open('modulos/39- LECTURAS_VENTAS.sql').read()
+source = open('modulos/39-LECTURAS_VENTAS.sql').read()
 match = re.search(r'CREATE PROCEDURE SP_COMPRA_ENCABEZADO\([\s\S]*?END\s*//', source)
 assert match, 'SP_COMPRA_ENCABEZADO definition not found'
 ddl = match.group().replace('BEGIN', "BEGIN\nCALL SP_EXIGIR_PERMISO('SP_COMPRA_ENCABEZADO');", 1)
@@ -231,7 +231,7 @@ R --database="$DB" <"$TMP/header.sql"
 # permission hook as each deployed routine.
 python3 - <<'PY' >"$TMP/detail.sql"
 import re
-source = open('modulos/19- COMPRAS.sql').read()
+source = open('modulos/19-COMPRAS.sql').read()
 for name in ('22_SP_AGREGAR_DETALLE_COMPRA', 'SP_CANCELAR_COMPRA',
              'SP_QUITAR_DETALLE_COMPRA', 'SP_MODIFICAR_LINEA_COMPRA'):
     match = re.search(r'CREATE PROCEDURE ' + name + r'\([\s\S]*?END\s*//', source)
@@ -792,15 +792,15 @@ def block(path, kind, name):
     return match.group()
 def locks_product(name, ddl):
     assert re.search(r'FROM PRODUCTOS WHERE ID_PRODUCTO = \w+ FOR UPDATE', ddl), name + ' has no PRODUCTOS row lock'
-ddl = block('modulos/21- VENTAS.sql', 'PROCEDURE', 'SP_CANCELAR_VENTA')
+ddl = block('modulos/21-VENTAS.sql', 'PROCEDURE', 'SP_CANCELAR_VENTA')
 locks_product('SP_CANCELAR_VENTA', ddl)
 hook = "        RESIGNAL;\n    END;\n"
 assert hook in ddl, 'exit handler of SP_CANCELAR_VENTA not found'
 ddl = ddl.replace(hook, hook + "    CALL SP_EXIGIR_PERMISO('SP_CANCELAR_VENTA');\n", 1)
 print('DROP PROCEDURE SP_CANCELAR_VENTA;\nDELIMITER //\n' + ddl + '\nDELIMITER ;')
-for path, name, after in (('modulos/26- DEVOLUCIONES.sql', 'TR_BLOQUEAR_CAMBIO_DEVOLUCION', sys.argv[3]),
-                          ('modulos/26- DEVOLUCIONES.sql', 'TR_REINTEGRAR_STOCK_DEVOLUCION', sys.argv[1]),
-                          ('modulos/19- COMPRAS.sql', 'TR_PROCESAR_DEVOLUCION_COMPRA', sys.argv[2])):
+for path, name, after in (('modulos/26-DEVOLUCIONES.sql', 'TR_BLOQUEAR_CAMBIO_DEVOLUCION', sys.argv[3]),
+                          ('modulos/26-DEVOLUCIONES.sql', 'TR_REINTEGRAR_STOCK_DEVOLUCION', sys.argv[1]),
+                          ('modulos/19-COMPRAS.sql', 'TR_PROCESAR_DEVOLUCION_COMPRA', sys.argv[2])):
     ddl = block(path, 'TRIGGER', name)
     if name != 'TR_REINTEGRAR_STOCK_DEVOLUCION':
         locks_product(name, ddl)
@@ -1032,7 +1032,7 @@ fi
 # 32-, which declares FOLLOWS TR_MARCAR_VENTA_DEVUELTA.
 python3 - <<'PY' >"$TMP/case9.sql"
 import re
-source = open('modulos/32- HISTORIAL_MOVIMIENTOS_PRODUCTO.sql').read()
+source = open('modulos/32-HISTORIAL_MOVIMIENTOS_PRODUCTO.sql').read()
 match = re.search(r'^CREATE TRIGGER TR_HISTORIAL_DEVOLUCION\b[\s\S]*?END\s*//', source, re.M)
 assert match, 'TR_HISTORIAL_DEVOLUCION definition not found'
 ddl = match.group()

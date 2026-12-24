@@ -1,6 +1,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -17,6 +18,9 @@
 #include "sesion.h"
 #include "tabla.h"
 #include "web_export.h"
+#include "credito_pos.h"
+#include "credito_cobro.h"
+#include "credito_cartera.h"
 #include "ventas.h"
 
 using namespace std;
@@ -39,7 +43,8 @@ namespace {
 enum class AccionVenta {
     VentaRapida, VerVentaIVA, CancelarVenta, AnularPago, Devolucion,
     ReporteRango, CierreCaja, Ganancias, CobrarVenta, ReportePeriodo,
-    GananciasPeriodo, Garantias, Historial, ExportarWeb, Volver
+    GananciasPeriodo, Garantias, Historial, ExportarWeb, CobrarCuota, ReimprimirRecibo,
+    ReversarAbono, CarteraCredito, EstadoCuentaCredito, CotizarCredito, Volver
 };
 
 struct OpcionVenta {
@@ -67,7 +72,7 @@ static const vector<OpcionVenta>& opcionesVentas() {
         {"Anular pago",                  {"GESTIONAR_VENTAS"},   AccionVenta::AnularPago},
         {"Devolucion de venta",          {"GESTIONAR_VENTAS"},   AccionVenta::Devolucion},
         {"Reporte por rango",            {"CONSULTAR_REPORTES"}, AccionVenta::ReporteRango},
-        {"Cierre de caja",               {"GESTIONAR_VENTAS"},   AccionVenta::CierreCaja},
+        {"Resumen de ventas del dia",    {"GESTIONAR_VENTAS"},   AccionVenta::CierreCaja},
         {"Ganancias",                    {"CONSULTAR_REPORTES"}, AccionVenta::Ganancias},
         {"Cobrar venta",                 {"GESTIONAR_VENTAS"},   AccionVenta::CobrarVenta},
         {"Reporte por periodo",          {"CONSULTAR_REPORTES"}, AccionVenta::ReportePeriodo},
@@ -78,6 +83,15 @@ static const vector<OpcionVenta>& opcionesVentas() {
                                                                AccionVenta::Garantias},
         {"Historial de venta",           {"CONSULTAR_HISTORIAL_VENTA"}, AccionVenta::Historial},
         {"Exportar datos para la web",   {"CONSULTAR_REPORTES"}, AccionVenta::ExportarWeb},
+        // (20/12/2026, T4b) Abonos de credito: cobrar, reimprimir y reversar (S12, S13, S22).
+        // Van al final para no renumerar las opciones que ya existian.
+        {"Cobrar cuota (credito)",       {"CREDITO_COBRAR"},     AccionVenta::CobrarCuota},
+        {"Reimprimir recibo",            {"CREDITO_COBRAR", "CREDITO_VER"}, AccionVenta::ReimprimirRecibo},
+        {"Reversar abono",               {"CREDITO_REVERSAR"},   AccionVenta::ReversarAbono},
+        // (T5, S25) Consultas de cartera/estado de cuenta, solo lectura.
+        {"Cartera de credito",            {"CREDITO_VER"},        AccionVenta::CarteraCredito},
+        {"Estado de cuenta",              {"CREDITO_VER"},        AccionVenta::EstadoCuentaCredito},
+        {"Cotizar financiamiento",       {"CREDITO_VENDER"},     AccionVenta::CotizarCredito},
         {"Volver al Menu Principal",     {},                    AccionVenta::Volver}
     };
     return opciones;
@@ -411,7 +425,16 @@ public:
 //
 // No elimina el EN_PROCESO: el pago sigue siendo un paso aparte
 // (24_SP_REGISTRAR_PAGO). Lo que garantiza es que el carrito sea todo o nada.
-static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito) {
+//
+// (16/12/2026, credito C3-B) Dos parametros opcionales para la venta fiada:
+//   idClienteFijo     el cliente ya elegido (no se vuelve a pedir; un solo
+//                     intento);
+//   antesDeConfirmar  corre DENTRO de la transaccion, despues de las lineas y
+//                     antes del commit (inicial + contrato). Si devuelve false
+//                     se revierte todo, igual que una linea que falla.
+// Sin ellos, la venta de contado se comporta exactamente como antes.
+static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito, int idClienteFijo = 0,
+                               const function<bool(int idVenta)> &antesDeConfirmar = nullptr) {
     CierreVenta out;
     if (carrito.empty()) return out;
     int idEmp = sesionActual.idEmpleado, idCli = 0, idVenta = 0;
@@ -421,10 +444,11 @@ static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito) {
     }
     try {
         bool iniciada = false;
-        for (int intento = 1; intento <= MAX_INTENTOS && !iniciada; ++intento) {
+        const int intentos = idClienteFijo > 0 ? 1 : MAX_INTENTOS;
+        for (int intento = 1; intento <= intentos && !iniciada; ++intento) {
             // El ID se pide ANTES de abrir la transaccion: no se espera teclado
             // con una transaccion abierta.
-            string cliStr = leerDatoSeguro("ID cliente: ");
+            string cliStr = idClienteFijo > 0 ? to_string(idClienteFijo) : leerDatoSeguro("ID cliente: ");
             if (!esNumerico(cliStr)) {
                 cout << ROJO << "ID cliente invalido (intento " << intento << " de " << MAX_INTENTOS << ")." << RESET << endl;
                 continue;
@@ -490,6 +514,12 @@ static CierreVenta cerrarVenta(const vector<LineaCarrito> &carrito) {
             if (lineaFallo) {
                 // El guard revierte al volver: cabecera, lineas ya cargadas y su
                 // descuento de stock desaparecen juntos. No queda nada a medias.
+                cout << "No se registró nada: la venta #" << idVenta
+                     << " se revirtió completa (el stock volvió solo)." << endl;
+                return out;
+            }
+
+            if (antesDeConfirmar && !antesDeConfirmar(idVenta)) {
                 cout << "No se registró nada: la venta #" << idVenta
                      << " se revirtió completa (el stock volvió solo)." << endl;
                 return out;
@@ -580,16 +610,9 @@ static void listarProductosParaVenta(double tasa) {
     }
 }
 
-static void ventaRapida() {
-    cout << "\n--- VENTA RAPIDA ---" << endl;
-    if (!hayTurnoAbierto()) {
-        cout << "[!] Sin turno de caja abierto: la venta se guarda igual y el"
-             " cobro se anota por fecha." << endl;
-    }
-    double tasa = tasaIVA();
+static bool armarCarrito(vector<LineaCarrito> &carrito, double tasa, bool cancelarTodo) {
     listarProductosParaVenta(tasa);
     cout << "Codigo de barra, ID o nombre. Vacio para cerrar." << endl;
-    vector<LineaCarrito> carrito;
     while (true) {
         try {
         string entrada;
@@ -597,6 +620,7 @@ static void ventaRapida() {
             entrada = leerDatoSeguro("Producto: ");
         } catch (const CancelarOperacionException &e) {
             cout << "\n[!] " << e.what() << endl;
+            if (cancelarTodo) return false;
             break;
         }
         if (entrada.empty()) break;
@@ -649,12 +673,37 @@ static void ventaRapida() {
         avisoStockCritico(prod.idProducto, totalEnCarrito);
         } catch (const CancelarOperacionException &e) {
             cout << "\n[!] " << e.what() << endl;
+            if (cancelarTodo) return false;
             break;
         }
     }
     if (!carrito.empty()) mostrarCarrito(carrito, tasa);
     else cout << "Carrito vacio." << endl;
-    if (carrito.empty()) return;
+    if (carrito.empty()) return false;
+    return true;
+}
+
+static vector<LineaFiado> lineasCredito(const vector<LineaCarrito> &carrito, double tasa) {
+    vector<LineaFiado> lineas;
+    for (const auto &l : carrito) {
+        // El mismo redondeo de la vista y del cierre de venta existente.
+        const double tasaLinea = l.exento ? 0.0 : tasa;
+        const Centavos neto = llround(l.precio * l.cantidad * (100.0 - l.descuento));
+        const Centavos itbis = llround((double)neto * tasaLinea / 100.0);
+        lineas.push_back({l.idProducto, l.nombre, neto + itbis});
+    }
+    return lineas;
+}
+
+static void ventaRapida() {
+    cout << "\n--- VENTA RAPIDA ---" << endl;
+    if (!hayTurnoAbierto()) {
+        cout << ROJO << "No hay un turno de caja abierto: abra la caja antes de vender (Caja > Abrir caja)." << RESET << endl;
+        return;
+    }
+    double tasa = tasaIVA();
+    vector<LineaCarrito> carrito;
+    if (!armarCarrito(carrito, tasa, false)) return;
     while (true) {
         double dNingunoQ2 = -1;
         int qid = (int)leerNumeroConIntentos("Quitar algo? (ID producto, Enter = no): ", 1, 999999999, &dNingunoQ2);
@@ -679,6 +728,42 @@ static void ventaRapida() {
         if (pagar == "s" || pagar == "S") pagarVenta(c);
         else cout << "Queda EN_PROCESO para cobrar despues." << endl;
         return;
+    }
+}
+
+static void cotizarFinanciamientoUI() {
+    cout << "\n--- COTIZAR FINANCIAMIENTO ---" << endl;
+    if (!hayTurnoAbierto()) {
+        cout << ROJO << "No hay un turno de caja abierto: abra la caja antes de vender (Caja > Abrir caja)." << RESET << endl;
+        return;
+    }
+    int cliente = 0;
+    if (!seleccionarClienteCredito(cliente)) return;
+    double tasa = tasaIVA();
+    vector<LineaCarrito> carrito;
+    if (!armarCarrito(carrito, tasa, true)) return;
+    try {
+        while (true) {
+            double ninguno = -1;
+            int id = (int)leerNumeroConIntentos("Quitar algo? (ID producto, Enter = no): ", 1, 999999999, &ninguno);
+            if (id < 0) break;
+            bool encontrado = false;
+            for (auto it = carrito.begin(); it != carrito.end();) {
+                if (it->idProducto == id) { it = carrito.erase(it); encontrado = true; }
+                else ++it;
+            }
+            if (!encontrado) cout << ROJO << "Ese ID no esta en el carrito." << RESET << endl;
+            if (carrito.empty()) { cout << "Carrito vacio." << endl; return; }
+            mostrarCarrito(carrito, tasa);
+        }
+        PlanFiado plan;
+        if (!cotizarFinanciamiento(lineasCredito(carrito, tasa), cliente, plan)) return;
+        CierreVenta c = cerrarVenta(carrito, plan.idCliente, [&](int idVenta) {
+            return registrarFiado(idVenta, sesionActual.idEmpleado, plan);
+        });
+        if (c.idVenta > 0) confirmarFiado(c.idVenta, plan);
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
     }
 }
 
@@ -954,6 +1039,11 @@ static void anularPagoUI() {
         cout << "\n--------------------------------------------" << endl;
         cout << ">>> " << respuesta << " <<<" << endl;
         cout << "--------------------------------------------" << endl;
+        // (T4b, S13) Una venta fiada no se anula por aqui: la base lo rechaza y el abono se reversa.
+        if (respuesta.find("FIADA") != string::npos) {
+            cout << AMARILLO << "Para un abono de venta fiada use \"Reversar abono\" (motivo obligatorio)."
+                 << RESET << endl;
+        }
         drenarResultados(pstmt.get());
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
@@ -970,7 +1060,7 @@ static bool fechaValida(const string &s) {
 }
 
 static void cierreCajaUI() {
-    cout << "\n--- CIERRE DE CAJA ---" << endl;
+    cout << "\n--- RESUMEN DE VENTAS DEL DIA ---" << endl;
     try {
         string fecha = leerDatoSeguro("Fecha (AAAA-MM-DD): ");
         if (!fechaValida(fecha)) {
@@ -978,56 +1068,45 @@ static void cierreCajaUI() {
             return;
         }
         std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
-            "CALL SP_CIERRE_CAJA(?)"));
+            "CALL SP_RESUMEN_VENTAS_DIA(?)"));
         pstmt->setString(1, fecha);
-        // Result set 1: resumen del dia (se cierra antes de pedir el siguiente).
         {
             std::unique_ptr<sql::ResultSet> r1(pstmt->executeQuery());
             if (r1->next()) {
-                printf("\nFecha: %s | Ventas: %d | Realizado: $%.2f | Cobrado: $%.2f\n",
-                       r1->getString("FECHA").c_str(),
-                       r1->getInt("VENTAS_DEL_DIA"),
-                       (double)r1->getDouble("MONTO_REALIZADO"),
-                       (double)r1->getDouble("COBRADO"));
+                printf("\nFecha: %s\n\nDINERO QUE ENTRO HOY: RD$%.2f\n"
+                       "  Ventas al contado ............ RD$%.2f\n"
+                       "  Iniciales de ventas fiadas ... RD$%.2f\n"
+                       "  Cuotas cobradas .............. RD$%.2f\n",
+                       fecha.c_str(), (double)r1->getDouble("DINERO_TOTAL"),
+                       (double)r1->getDouble("CONTADO"),
+                       (double)r1->getDouble("INICIALES_FIADAS"),
+                       (double)r1->getDouble("CUOTAS"));
             }
         }
-        // Result sets 2 y 3: por estado y por metodo.
-        // (08/11/2026) tablaCelda: el nombre del metodo es texto libre y puede
-        // traer acentos.
-        const size_t W_TXT = 12, W_NUM = 8, W_MON = 10;
-        const size_t ANCHO = W_TXT + W_NUM + W_MON + 2 * 3;
+        cout << "\nPOR METODO DE PAGO\n";
         if (pstmt->getMoreResults()) {
             std::unique_ptr<sql::ResultSet> r2(pstmt->getResultSet());
-            cout << "\n"
-                 << tablaCelda("ESTADO", W_TXT) << " | "
-                 << tablaCelda("CANT", W_NUM) << " | "
-                 << tablaCelda("MONTO", W_MON) << "\n"
-                 << tablaLinea(ANCHO) << "\n";
+            bool hayCobros = false;
             while (r2 && r2->next()) {
-                char monto[24];
-                snprintf(monto, sizeof(monto), "%.2f", (double)r2->getDouble("MONTO"));
-                string estado = r2->getString("ESTADO");
-                cout << tablaColorEstado(estado) << tablaCelda(estado, W_TXT) << RESET << " | "
-                     << tablaCelda(to_string(r2->getInt("CANTIDAD")), W_NUM) << " | "
-                     << tablaCelda(monto, W_MON) << "\n"
-                     << tablaLinea(ANCHO) << "\n";
+                hayCobros = true;
+                printf("  %s (%d operaciones): RD$%.2f\n",
+                       r2->getString("METODO").c_str(), r2->getInt("OPERACIONES"),
+                       (double)r2->getDouble("COBRADO"));
             }
-            r2.reset();
+            if (!hayCobros) cout << "  Sin cobros.\n";
         }
+        cout << "\nVENTAS DEL DIA\n";
         if (pstmt->getMoreResults()) {
             std::unique_ptr<sql::ResultSet> r3(pstmt->getResultSet());
-            cout << "\n"
-                 << tablaCelda("METODO", W_TXT) << " | "
-                 << tablaCelda("OPS", W_NUM) << " | "
-                 << tablaCelda("COBRADO", W_MON) << "\n"
-                 << tablaLinea(ANCHO) << "\n";
             while (r3 && r3->next()) {
-                char cobrado[24];
-                snprintf(cobrado, sizeof(cobrado), "%.2f", (double)r3->getDouble("COBRADO"));
-                cout << tablaCelda(r3->getString("METODO"), W_TXT) << " | "
-                     << tablaCelda(to_string(r3->getInt("OPERACIONES")), W_NUM) << " | "
-                     << tablaCelda(cobrado, W_MON) << "\n"
-                     << tablaLinea(ANCHO) << "\n";
+                const string tipo = r3->getString("TIPO");
+                if (tipo == "CONTADO")
+                    printf("  Al contado: %d por RD$%.2f\n", r3->getInt("CANTIDAD"),
+                           (double)r3->getDouble("MONTO"));
+                else if (tipo == "FIADA")
+                    printf("  Fiadas: %d por RD$%.2f (falta cobrar RD$%.2f)\n",
+                           r3->getInt("CANTIDAD"), (double)r3->getDouble("MONTO"),
+                           (double)r3->getDouble("POR_COBRAR"));
             }
         }
         drenarResultados(pstmt.get());
@@ -1557,6 +1636,10 @@ void limpiarBorradoresVacios() {
 
 static void cobrarVentaUI() {
     cout << "\n--- COBRAR VENTA EN PROCESO ---" << endl;
+    if (!hayTurnoAbierto()) {
+        cout << ROJO << "No hay un turno de caja abierto: abra la caja antes de cobrar." << RESET << endl;
+        return;
+    }
     try {
         // (08/11/2026) Paginado: antes traia las 20 ventas pendientes mas
         // recientes y una vieja quedaba inalcanzable.
@@ -2435,6 +2518,12 @@ void ejecutarSubmenuVentas() {
             case AccionVenta::Garantias:        ejecutarSubmenuGarantias(); break;
             case AccionVenta::Historial:        historialVentaUI(); break;
             case AccionVenta::ExportarWeb:      exportarDatosWeb(); break;
+            case AccionVenta::CobrarCuota:      cobrarCuotaUI(); break;
+            case AccionVenta::ReimprimirRecibo: reimprimirReciboUI(); break;
+            case AccionVenta::ReversarAbono:    reversarAbonoUI(); break;
+            case AccionVenta::CarteraCredito:   verCarteraCreditoUI(); break;
+            case AccionVenta::EstadoCuentaCredito: verEstadoCuentaCreditoUI(); break;
+            case AccionVenta::CotizarCredito:   cotizarFinanciamientoUI(); break;
             case AccionVenta::Volver:           return;
         }
         pausar();

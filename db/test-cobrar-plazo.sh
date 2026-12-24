@@ -85,7 +85,8 @@ END //
 DELIMITER ;
 SQL
 }
-limpiar() { limpiar_db; rm -rf "$TMP"; }
+. db/lib-turno-prueba.sh
+limpiar() { limpiar_db; turno_prueba_limpiar; rm -rf "$TMP"; }
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cobrar-plazo.XXXXXX")"
 trap limpiar EXIT
 
@@ -241,6 +242,8 @@ fi
 # 4. La pantalla.
 # ---------------------------------------------------------------------------
 echo "--- 3. la pantalla (menu Ventas -> Cobrar venta) ---"
+# S42: Cobrar venta exige un turno abierto; si no hay ninguno se abre uno de prueba.
+turno_prueba_asegurar || { echo "FALLO: no se pudo asegurar un turno de caja de prueba." >&2; exit 1; }
 out="$TMP/cobrar.txt"
 printf '\n13\n9\n' | timeout "$LIMITE" "$APP_ABS" >"$out" 2>&1
 crudo="$out"

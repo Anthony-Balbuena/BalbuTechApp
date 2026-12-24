@@ -11,7 +11,7 @@ DB_PORT="${DB_PORT:-3306}"
 DB_NAME="${DB_NAME:-BALBU_TECH_TEST}"
 DB_USER="${DB_ADMIN_USER:-balbu_admin}"
 DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD (revisar .env)}"
-SQL_FULL="modulos/36- PERMISOS_ROLES.sql"
+SQL_FULL="modulos/36-PERMISOS_ROLES.sql"
 
 if [ "$DB_NAME" = "BALBU_TECH" ]; then
     echo "NO correr este test contra la base viva ($DB_NAME). Usa BALBU_TECH_TEST." >&2

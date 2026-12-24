@@ -85,7 +85,8 @@ DELIMITER ;
 SQL
 }
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cierre-atomico.XXXXXX")"
-limpiar() { limpiar_db; rm -rf "$TMP"; }
+. db/lib-turno-prueba.sh
+limpiar() { limpiar_db; turno_prueba_limpiar; rm -rf "$TMP"; }
 trap limpiar EXIT
 
 fail=0
@@ -97,6 +98,8 @@ fallo() { echo "FALLO $1: $2"; fail=1; }
 # ---------------------------------------------------------------------------
 echo "--- 0. escenario ---"
 limpiar_db
+# S42: vender exige un turno abierto; si no hay ninguno se abre uno de prueba.
+turno_prueba_asegurar || { echo "FALLO: no se pudo asegurar un turno de caja de prueba." >&2; exit 1; }
 
 M --force >/dev/null 2>&1 <<'SQL'
 SET @mar = (SELECT ID_MARCA FROM MARCAS ORDER BY ID_MARCA LIMIT 1);
@@ -172,7 +175,7 @@ escribir "$pb\n2\n\n"                      # producto B, cantidad 2, sin descuen
 escribir '\n'                              # Producto vacio -> cierra la carga
 escribir '\n'                              # Quitar algo? -> no
 
-if esperar "$out1" "Cerrar venta? (s/n): "; then
+if esperar "$out1" "Cerrar venta? (s/n"; then
     ok "el carrito quedo armado con los dos productos"
     escribir 's\n'
 else
@@ -253,7 +256,7 @@ escribir '\n13\n1\n'
 escribir "$pa\n3\n\n"                      # una sola linea, cantidad 3
 escribir '\n'                              # Producto vacio
 escribir '\n'                              # Quitar algo? -> no
-if esperar "$out2" "Cerrar venta? (s/n): "; then
+if esperar "$out2" "Cerrar venta? (s/n"; then
     escribir 's\n'
     if esperar "$out2" "ID cliente: "; then
         escribir "$cli\n"

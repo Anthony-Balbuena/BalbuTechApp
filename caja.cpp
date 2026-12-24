@@ -15,12 +15,13 @@
 #include "seguridad.h"
 #include "roles.h"
 #include "colores.h"
+#include "sesion.h"
 
 using namespace std;
 
-// Modulo de caja por turnos (seccion TURNO_CAJA del 24- PAGOS.sql).
+// Modulo de caja por turnos (seccion TURNO_CAJA del 24-PAGOS.sql).
 // Un turno va de la apertura al cierre; el cuadre (esperado vs real)
-// lo calcula SP_CERRAR_TURNO. La app no bloquea ventas sin turno: solo avisa.
+// lo calcula SP_CERRAR_TURNO. Las ventas requieren un turno abierto (S42).
 
 // Pide la caja con Enter = CAJA 1 (la unica por ahora).
 static string pedirCaja() {
@@ -47,8 +48,26 @@ static void abrirCajaUI() {
     cout << "\n--- ABRIR CAJA ---" << endl;
     try {
         string caja = pedirCaja();
-        double idEmp = leerNumeroConIntentos("ID empleado: ", 1, 999999999);
-        double monto = leerNumeroConIntentos("Monto inicial (Enter = 0): ", 0, 999999999, nullptr);
+        double empleadoSesion = sesionActual.idEmpleado;
+        string prompt = "ID empleado: ";
+        if (sesionActual.idEmpleado > 0) {
+            string nombre = sesionActual.nombreUsuario;
+            try {
+                std::unique_ptr<sql::PreparedStatement> q(globalCon->prepareStatement(
+                    "SELECT NOMBRE FROM EMPLEADOS WHERE ID_EMPLEADO = ?"));
+                q->setInt(1, sesionActual.idEmpleado);
+                std::unique_ptr<sql::ResultSet> r(q->executeQuery());
+                if (r->next()) nombre = r->getString("NOMBRE");
+                drenarResultados(q.get());
+            } catch (const exception &) {
+                // Sin el nombre se muestra el usuario; abrir la caja no depende de esto.
+            }
+            prompt = "Empleado (Enter = " + nombre + " #" + to_string(sesionActual.idEmpleado) + "): ";
+        }
+        double idEmp = leerNumeroConIntentos(prompt, 1, 999999999,
+                                             sesionActual.idEmpleado > 0 ? &empleadoSesion : nullptr);
+        double cero = 0;
+        double monto = leerNumeroConIntentos("Monto inicial (Enter = 0): ", 0, 999999999, &cero);
         std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
             "CALL SP_ABRIR_TURNO(?, ?, ?)"));
         pstmt->setString(1, caja);

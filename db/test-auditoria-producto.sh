@@ -21,7 +21,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 M() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --database="$DB_NAME" "$@" 2>&1; }
 
-for m in "7- CLIENTES.sql" "9- PRODUCTOS.sql"; do
+for m in "7-CLIENTES.sql" "9-PRODUCTOS.sql"; do
     if ! M --force < "modulos/$m" >/dev/null; then
         echo "FALLO: no se pudo aplicar modulos/$m" >&2
         exit 1

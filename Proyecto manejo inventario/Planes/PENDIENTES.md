@@ -47,7 +47,7 @@
 - [ ] Revisar la exposición aceptada de PII: el sidecar `.borrador` guarda datos en texto plano junto al HTML. Decidir si se mantiene o si se requiere una mitigación.
 - [ ] Definir si hace falta listado, renombre o limpieza de `contratos/firmados/`; actualmente RRHH lo administra a mano.
 - [ ] P-6: decidir si se cablea o retira lo construido y no cableado. Resolverlo junto con el inventario del ítem 5 para mantener una sola lista de decisiones.
-- [ ] Antes de reimportar módulos `19` o `21` sobre una base existente, restaurar el orden de triggers reimportando `32`, `40` y `63`, y comprobar `information_schema.TRIGGERS.ACTION_ORDER`. No modificar los módulos sin autorización.
+- [ ] Después de reimportar los módulos `19` o `21` sobre una base existente, reimportar `32` (historial) y `25` (garantías) y correr `bash db/verificar-orden-triggers.sh` (solo lectura; prueba: `db/test-verificar-orden-triggers.sh`). Los antiguos `40` y `63` ya no existen como archivos: la parte del `40` está dentro de `19-COMPRAS.sql`. Comprobado el 24/12/2026: el orden del laboratorio es correcto. No modificar los módulos sin autorización.
 
 ## 🔵 P3 — Bloqueado, fuera de alcance o condicional
 

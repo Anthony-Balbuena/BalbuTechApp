@@ -1,0 +1,357 @@
+# Módulo 45 — CREDITO
+
+Ventas fiadas: la venta se cobra en una inicial más cuotas quincenales o
+mensuales, con interés opcional.
+
+- **Fase C2/C3:** esquema, políticas, cotización, autorización y alta de la venta fiada.
+- **Fase C4/T5:** abonos, reversos auditados, cartera y estado de cuenta.
+- **T6a1:** perfil laboral/ingreso persistente, con acceso limitado a `CREDITO_VENDER`.
+- **T6a2a:** elegibilidad, capacidad mensual, historial móvil, bandas de tasa y revalidación al crear; las excepciones fallan cerradas hasta T6a2b.
+- **T6a2b:** excepción gerencial con motivo obligatorio y autorización de un solo uso ligada a la propuesta exacta (migración `2026-12-22-credito-autorizacion-a2b`).
+- **T6b/C6-B2:** cotizador independiente con perfil, alternativas y evaluación de tasa. Al confirmar usa la última tasa aplicable (o la recomendada), pide autorización gerencial cuando corresponde y cierra atómicamente venta, inicial, contrato, cuotas e inventario; la base revalida. Al cancelar solo persisten cédula y perfil ingresados expresamente. Venta rápida no ofrece fiado.
+
+- **Archivo:** `modulos/45-CREDITO.sql`. Es idempotente: se puede reimportar.
+- **Bases existentes:** `db/migraciones/2026-12-16-credito-esquema.sql` instala C2/C3; `db/migraciones/2026-12-20-credito-abonos.sql` instala C4.
+- **Incremental T6a1:** `db/migraciones/2026-12-19-credito-perfil.sql`; su rollback es `db/migraciones/2026-12-19-credito-perfil-rollback.sql` y se niega si hay perfiles guardados.
+- **Incremental T6a2a:** `db/migraciones/2026-12-21-credito-politica-a2a.sql`; rollback: `db/migraciones/2026-12-21-credito-politica-a2a-rollback.sql`.
+- Las migraciones se aplican a mano, con respaldo previo; después hay que reinyectar las guardas y reponer los grants.
+- El módulo base es idempotente y contiene los objetos de la versión actual.
+- **Cálculo:** las cuotas y la búsqueda de tasa están en
+  `calculadora_credito.{h,cpp}` (C1). Esta base guarda lo que esa calculadora
+  produce. La calculadora admite opcionalmente un día de pago (S37): sin
+  elegirlo conserva el calendario anterior; mensual elige la primera fecha del
+  día indicado al menos 15 días después de la venta y ajusta meses cortos al
+  último día. Quincenal empieza el 15 del mes siguiente y alterna con fin de
+  mes. El interés sigue por período normal. La app ofrece la opción y el alta
+  valida la forma del calendario. Migración incremental: `db/migraciones/2026-12-24-credito-calendario.sql`; rollback: `db/migraciones/2026-12-24-credito-calendario-rollback.sql`.
+
+## Principios
+
+1. **Una venta fiada es una sola venta.** Los abonos reducen una deuda: no son
+   ventas nuevas ni descuentan inventario otra vez.
+2. **El saldo no se guarda.** Saldo = cuotas − aplicaciones de pagos. No hay
+   una columna `SALDO` que se pueda desincronizar.
+3. **No se borran pagos de crédito.** `APLICACIONES_PAGO → PAGOS` es `RESTRICT`: un pago
+   con aplicaciones no se borra. El reverso auditado (C4) lo marca `ANULADO`; `SP_ANULAR_PAGO`
+   también marca `ANULADO` (T4a).
+
+## Tablas
+
+### POLITICAS_CREDITO
+
+Condiciones generales, versionadas: un cambio se carga como fila nueva y la
+anterior queda con `VIGENTE = NULL`.
+
+| Columna | Tipo | Regla |
+|---|---|---|
+| `INICIAL_MINIMA_PCT` | `DECIMAL(5,2)` | 0–100. |
+| `PLAZO_MAXIMO_MESES` | `INT` | 1–600. |
+| `LIMITE_CLIENTE` | `DECIMAL(12,2)` | > 0. Deuda máxima por cliente. |
+| `DIAS_GRACIA` | `INT` | ≥ 0. |
+| `REQUIERE_APROBACION`, `BLOQUEAR_SI_VENCIDO` | `TINYINT(1)` | Banderas. |
+| `MONTO_APROBACION` | `DECIMAL(12,2)` | > 0. Campo legado conservado en la copia de condiciones; T6a2a no usa un umbral fijo para aprobar. |
+| `VIGENTE` | `TINYINT(1)` NULL | Solo `1` o `NULL`, con `UNIQUE`: **una sola política vigente**. |
+
+**Semilla:** `POLITICA BASE`, con inicial del 20 %, 12 meses, límite global de RD$100,000 y 5 días de gracia. Desde S40 (2026-12-25), menos de seis meses de empleo impide financiar sin excepción; la mora actual requiere excepción y la falta de capacidad se rechaza (S24). El umbral fijo `MONTO_APROBACION` no decide y el tope global no admite excepción. Se carga solo si la tabla está vacía.
+
+### PROMOCIONES_CREDITO
+
+Ofertas con vigencia, por ejemplo "Navidad: 10 % de inicial".
+
+- Sus campos en `NULL` heredan de la política.
+- Alcance: todo, una categoría o un producto, nunca categoría y producto a la
+  vez (`CK_PROMOCION_ALCANCE`).
+- `FECHA_FIN ≥ FECHA_INICIO` (`CK_PROMOCION_FECHAS`).
+- Tiene su propia matriz de tasas.
+
+### TASAS_CREDITO
+
+La matriz de tasas.
+
+**Qué cubre cada fila:**
+- plazo `[PLAZO_MIN_MESES, PLAZO_MAX_MESES)` × inicial `[INICIAL_MIN_PCT, INICIAL_MAX_PCT)`;
+- el máximo en `NULL` significa sin tope;
+- la tasa es nominal anual, `DECIMAL(9,6)`.
+
+**A quién pertenece:** a la política o a una promoción, exactamente a una
+(`CK_TASA_DUENO`).
+
+**Cómo se usa:**
+- La frecuencia no cambia la tasa. La matriz determina la recomendación; T6a2a permite evaluar una tasa candidata solo dentro de la banda individual del cliente.
+- Si ninguna fila coincide, la venta **no es financiable**. La tabla arranca vacía.
+
+| Trigger | Qué hace |
+|---|---|
+| `TR_TASA_SIN_SOLAPE_INS` / `_UPD` | Rechazan una fila que se cruza con otra de la misma tabla (`a < d y c < b`), con `ERROR: EL RANGO DE PLAZO E INICIAL SE SOLAPA CON OTRA FILA DE LA MISMA TABLA DE TASAS.`. Antes de comparar bloquean la política o la promoción dueña, para que dos altas simultáneas no pasen las dos. |
+
+### FINANCIAMIENTOS
+
+El contrato de una venta fiada.
+
+| Regla | Constraint |
+|---|---|
+| Una venta, un contrato | `UQ_FINANCIAMIENTO_VENTA` |
+| `CAPITAL = PRECIO_TOTAL − INICIAL` | `CK_FINANCIAMIENTO_CAPITAL` |
+| Condiciones aceptadas (política, promoción, fila de tasa) como JSON válido | `CK_FINANCIAMIENTO_CONDICIONES` |
+
+Estados: `PENDIENTE`, `APROBADO`, `RECHAZADO`, `ACTIVO`, `LIQUIDADO`,
+`CANCELADO`. La frecuencia es `MENSUAL` o `QUINCENAL` (días 15 y fin de mes).
+
+### FINANCIAMIENTO_LINEAS
+
+Una fila por producto de la venta (S19). Guarda:
+- su monto;
+- la promoción que le tocó, o `NULL` si va con la política;
+- la fila de tasa, la tasa, la inicial mínima y el plazo máximo de su regla.
+
+Cada línea de venta entra en un solo contrato (`UQ_FINANCIAMIENTO_LINEA_DETALLE`).
+
+### AUTORIZACIONES_CREDITO
+
+Cada token dura 10 minutos y sirve una sola vez. Guarda `MOTIVO` (obligatorio) y `HUELLA`: el SHA-256 de la propuesta exacta (cliente, líneas producto/monto, inicial, plazo, frecuencia y tasa). Al crear, `45_SP_CREAR_FINANCIAMIENTO` recalcula la huella con las líneas reales de la venta y solo consume un token vigente, sin usar, con la misma huella y de un aprobador que sigue `ACTIVO` con `CREDITO_APROBAR`; si no, responde `ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA).`. Sin token, una excepción sigue fallando con `ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.`. Los tokens anteriores a T6a2b (sin huella) y la sesión abierta de un gerente no habilitan nada. Si las líneas no entran en `group_concat_max_len`, no hay huella: la autorización devuelve `PROPUESTA` y el alta no acepta ningún token (falla cerrado). La migración recrea las dos rutinas: después hay que reinyectar guardas y aplicar grants (ver su encabezado). El contrato registra el aprobador (`ID_EMPLEADO_APRUEBA`), la fecha (`FECHA_APROBACION`) y `motivo_autorizacion` en `CONDICIONES`.
+
+### PERFIL_CREDITO_CLIENTE (T6a1)
+
+Una fila por cliente con `INGRESO_NETO_MENSUAL`, `FECHA_INICIO_EMPLEO`, el empleado que
+actualizó y `FECHA_ACTUALIZACION`. El ingreso debe ser positivo y la fecha laboral no puede
+ser futura. Las puertas de consulta/actualización llaman `SP_EXIGIR_PERMISO` con
+`PERMISO_POR_RUTINA.EXIGIR = 1` para `CREDITO_VENDER`; `CREDITO_VER` no recibe sueldo ni
+antigüedad. No se consulta un buró externo.
+
+### Elegibilidad, capacidad y bandas de tasa (T6a2a)
+
+`45_SP_CONDICIONES_CREDITO` determina la recomendación `B` y el perfil a partir del historial
+móvil de 12 meses (con la gracia vigente de 5 días): un pago fuera de gracia da `ELEVADO` y
+prevalece; si no, `FAVORABLE` exige un contrato `LIQUIDADO` con todas sus cuotas cubiertas dentro de la gracia y pagos en los últimos 12 meses (T8c, S35; una cuota suelta a tiempo no alcanza); sin esos
+antecedentes se usa `ESTANDAR`. Las bandas son inclusivas: `FAVORABLE` `[B−4, B+2]`,
+`ESTANDAR` `[B−3, B+5]` y `ELEVADO` `[B, B+5]` puntos porcentuales.
+
+S29 suma a la recomendada y a ambos límites `((plazo − 1) DIV INCREMENTO_TASA_MESES) × INCREMENTO_TASA_PUNTOS`. La política configura los valores (por defecto 3 meses y 1.000000 punto); con cero puntos no hay incremento. Con los valores iniciales los plazos 1–3, 4–6, 7–9 y 10–12 suman 0, 1, 2 y 3 puntos respectivamente. El plazo máximo no cambia. Cotización, evaluación y alta usan la misma resolución de condiciones.
+
+La capacidad mensual máxima es el 30 % del ingreso neto menos la mayor obligación mensual
+activa durante el plazo. Lo vencido sin pagar (capital, interés y mora pendiente)
+cuenta en el mes actual (T8b, S34); en el alta se suma al primer mes del contrato nuevo. La deuda activa más el capital nuevo no puede superar RD$100,000; ese
+tope global no admite excepción. Desde S40 (2026-12-25), menos de seis meses de antigüedad
+impide financiar sin excepción; la mora actual requiere excepción. Superar la capacidad **no** admite excepción (T7b, S24): la cotización responde
+`NO_FINANCIABLE`, la tasa candidata `NO_APLICA` y el alta falla, aun con autorización gerencial,
+con `LA CUOTA ESTIMADA (RD$<cuota>) SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE (RD$<capacidad>).
+AUMENTE LA INICIAL O EL PLAZO.` (el alta, sin el monto de la cuota). La tasa candidata se comprueba con su propio calendario, no solo
+con `B`. Para cotización quincenal se calcula la cuota periódica con tasa anual / 2400 y
+2 × plazo períodos, redondeada al centavo; la carga mensual es dos veces esa cuota.
+Con tasa cero se divide el capital entre 2 × plazo y se redondea antes de duplicar.
+Mensual (o frecuencia NULL) conserva la estimación mensual. Una frecuencia distinta devuelve
+`LA FRECUENCIA DEBE SER MENSUAL O QUINCENAL.`. Al confirmar, el alta suma
+las cuotas reales por mes calendario.
+
+`45_SP_EVALUAR_TASA_CANDIDATA(lineas, cliente, inicial, plazo, frecuencia, tasa)` es de solo
+lectura y no reserva fondos. Devuelve `RESULTADO` (`APLICA`/`NO_APLICA`), `MOTIVO`, perfil,
+recomendada/mínima/máxima, capacidad y los datos de excepción. Fuera de banda devuelve
+`NO_APLICA`; si requiere excepción dentro de banda puede devolver `APLICA` con
+`REQUIERE_APROBACION = 1`.
+
+Al crear, `45_SP_CREAR_FINANCIAMIENTO` bloquea primero la fila `CLIENTES` (`FOR UPDATE`), vuelve
+a calcular las condiciones y valida la tasa y capacidad contra las cuotas reales dentro de la
+misma transacción. Los cierres del mismo cliente se serializan; las cotizaciones no bloquean ni
+reservan. Una excepción solo pasa con la autorización gerencial ligada a esa propuesta (T6a2b).
+
+### CUOTAS
+
+El calendario del contrato: `UNIQUE(ID_FINANCIAMIENTO, NUMERO)`, capital > 0 e
+interés ≥ 0. Los estados guardados son `PENDIENTE`, `PARCIAL` y `PAGADA`.
+"Vencida" se calcula con la fecha del día; no se guarda.
+
+(T4a) `MORA_CARGADA` (mora fijada por los abonos ACTIVO, una vez por cuota) e
+`INTERES_CONDONADO` (interés no devengado que una cuota `PAGADA` deja sin cobrar).
+`45_SP_RECALCULAR_CUOTAS` los deja al día tras cada abono y cada reverso.
+
+### APLICACIONES_PAGO
+
+Qué parte de cada `PAGOS` fue a cada cuota, con el capital y el interés por
+separado.
+
+| Regla | Dónde |
+|---|---|
+| Un pago se aplica una vez por cuota | `UQ_APLICACION_PAGO_CUOTA` |
+| Montos ≥ 0 y su suma (capital + interés + mora) > 0 | `CK_APLICACION_NO_NEGATIVA`, `CK_APLICACION_MONTO` |
+| El pago es de la misma venta que el contrato de la cuota | `TR_APLICACION_VALIDAR` → `ERROR: EL PAGO NO CORRESPONDE A LA VENTA DE ESTA CUOTA.` |
+| Lo aplicado no supera el capital ni el interés de la cuota (bloquea la cuota) | `TR_APLICACION_VALIDAR` → `ERROR: LA APLICACION SUPERA LO QUE DEBE LA CUOTA.` |
+
+(T4a) `MORA_APLICADA` es la mora cobrada en ese abono y `MORA_GENERADA` la mora que ese abono
+fijó en la cuota. El cupo del trigger cuenta solo pagos `ACTIVO`: un reverso libera la cuota.
+
+## Abonos, mora, pago anticipado y reversos (C4-A, T4a)
+
+**Copia de mora del contrato (S6).** `FINANCIAMIENTOS.MORA_PCT` y `DIAS_GRACIA` se copian de la
+política al crear el contrato. Cambiar la política después no mueve la mora de ese contrato. Un contrato
+anterior a la migración (copia `NULL`) usa la política vigente.
+
+**Recibo (S22).** `PAGOS.SALDO_RESTANTE` y `CONTRATO_ESTADO_COBRO` guardan la foto del momento del cobro;
+un replay idempotente devuelve esa foto, no el saldo de hoy.
+
+Un abono (S12) **reutiliza `PAGOS`**: el pago queda ligado al turno de caja (`PAGOS.ID_TURNO`) y
+las aplicaciones van a las cuotas en orden FIFO. Dentro de cada cuota el orden es
+**mora → interés devengado → capital** (S20, S21).
+
+| Regla | Cómo |
+|---|---|
+| Saldo de hoy (fuente única) | `VW_CUOTA_SALDO`: pendientes de mora, interés y capital por cuota, con pagos `ACTIVO` y `CURDATE()`. |
+| Interés devengado (S21) | Completo si la cuota ya venció; cero si su periodo no empezó (periodo = vencimiento anterior, o `FECHA_INICIO` en la cuota 1); proporcional a los días transcurridos si está en curso, half-up. |
+| Mora (S20) | `MORA_PCT` y `DIAS_GRACIA` **del contrato** (su copia, S6) sobre capital + interés de la cuota; una sola vez por cuota, cuando hoy supera el vencimiento + `DIAS_GRACIA`. La política vigente (5 % por defecto) solo se usa si el contrato no tiene copia (anterior a la migración). |
+| Cuota cerrada | Al quedar `PAGADA`, el interés no devengado se **condona** y se registra en `INTERES_CONDONADO`. |
+| Excedente | Se rechaza **antes de escribir**: `ERROR: EL ABONO SUPERA LO QUE DEBE EL CONTRATO.` |
+| Idempotencia | Misma `CLAVE_IDEMPOTENCIA` y mismos datos → el pago original (un pago, un recibo); otros datos → `ERROR: LA CLAVE DE IDEMPOTENCIA YA SE USO CON OTROS DATOS DE PAGO.` |
+| Turno | Abierto y validado en la base: `ERROR: NO HAY UN TURNO DE CAJA ABIERTO PARA COBRAR EL ABONO.` |
+| Liquidación | Todas las cuotas `PAGADA` → contrato `LIQUIDADO`, venta `REALIZADA` y bono del 1 % (una vez). |
+
+### `45_SP_REGISTRAR_ABONO(P_ID_FINANCIAMIENTO, P_ID_METODO_PAGO, P_MONTO, P_ID_EMPLEADO, P_ID_TURNO, P_CLAVE_IDEMPOTENCIA)`
+
+Permiso `CREDITO_COBRAR` (del empleado, en la base). Bloquea el contrato, la venta y las cuotas
+(`ORDER BY NUMERO FOR UPDATE`) en ese orden. Devuelve una fila (`MENSAJE`, `ID_PAGO`, `SALDO_RESTANTE`,
+`ESTADO_CONTRATO`) y una fila por cuota (`NUMERO`, `MORA_APLICADA`, `INTERES_APLICADO`, `CAPITAL_APLICADO`)
+para el recibo. En un replay devuelve la foto del cobro original (`SALDO_RESTANTE` y `ESTADO_CONTRATO`
+guardados en el pago), no el saldo de hoy. (T4f) Con sesión iniciada, `P_ID_EMPLEADO` debe ser el empleado
+de la sesión (`ERROR: EL EMPLEADO NO COINCIDE CON LA SESION.`). Si dos conexiones insertan la misma clave a la
+vez, el duplicado se resuelve como replay, sin pagos ni filas parciales.
+
+### `45_SP_COTIZAR_CANCELACION(P_ID_FINANCIAMIENTO)`
+
+Solo lectura. Cancelación de hoy = mora pendiente + interés devengado pendiente + capital pendiente.
+Pagar exactamente ese total liquida el contrato. Devuelve `MORA_PENDIENTE`, `INTERES_DEVENGADO_PENDIENTE`,
+`CAPITAL_PENDIENTE`, `TOTAL_CANCELACION`.
+
+### `45_SP_REVERSAR_ABONO(P_ID_PAGO, P_MOTIVO, P_ID_EMPLEADO)`
+
+Permiso `CREDITO_REVERSAR`. Motivo obligatorio. Solo si sigue `ABIERTO` el turno en que se cobró.
+No borra nada: el pago queda `ANULADO` (quién, cuándo, motivo); sus aplicaciones quedan como historia
+y dejan de contar; las cuotas que queden sin pagar vuelven a `PARCIAL`/`PENDIENTE` con su interés condonado
+restaurado; un contrato `LIQUIDADO` vuelve a `ACTIVO`, la venta a `EN_PROCESO` y se retira el bono `PENDIENTE`,
+**solo si queda deuda** (saldo > 0 o alguna cuota sin `PAGADA`; T4f, L22) (R3-001). (T4f) Con sesión iniciada,
+`P_ID_EMPLEADO` debe ser el de la sesión. Si el bono ya fue `PAGADO` no se toca y el mensaje lo avisa
+(`AVISO: EL BONO DE LA VENTA YA FUE PAGADO.`); una nueva liquidación no crea un segundo bono. Si todas las cuotas siguen `PAGADA`
+(el abono reversado solo cubría mora o interés de cuotas que otros abonos cerraron), el contrato y la
+venta quedan como están y el bono no se toca: no hay nada que cobrar, y reabrir dejaría un contrato
+`ACTIVO` sin saldo que nunca volvería a liquidar.
+
+Reglas de la venta fiada: `24_SP_REGISTRAR_PAGO` rechaza el contado (`ERROR: LA VENTA ES FIADA; LOS COBROS SE
+REGISTRAN COMO ABONO A LA CUOTA.`). Con contrato vivo el tope de `TR_VALIDAR_MONTO_PAGO` no aplica (lo pone
+el calendario), y `TR_AUTO_FINALIZAR_VENTA` y los `TR_RECALCULAR_*` no mueven el estado de la venta: la venta
+queda `EN_PROCESO` hasta liquidar.
+
+Permisos nuevos (`PERMISO_POR_RUTINA`, migración): `45_SP_REGISTRAR_ABONO` y `45_SP_COTIZAR_CANCELACION` →
+`CREDITO_COBRAR`; `45_SP_REVERSAR_ABONO` → `CREDITO_REVERSAR`; `45_SP_RECALCULAR_CUOTAS` (interno) → `CREDITO_COBRAR`.
+
+## Alta de la venta fiada (C3)
+
+La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
+- los abonos entran como `PAGOS`;
+- `TR_AUTO_FINALIZAR_VENTA` la pasa a `REALIZADA`, con el bono del 1 %, al llegar al 100 %;
+- `VISTA_VENTAS_PENDIENTES_PAGO`, redefinida en este módulo, deja afuera las
+  ventas con contrato vivo, así que no aparecen como "sin cobrar" de 48 h.
+
+### Reglas de cada línea (S19)
+
+`45_SP_CONDICIONES_CREDITO(cliente, inicial, plazo, frecuencia, fecha, ... salidas)` es interno y es la única copia de las reglas:
+- **Promoción:** cada producto toma su promoción vigente más específica
+  (producto > categoría > general). Dos al mismo nivel son un error de
+  configuración. Si no tiene promoción, va con la política.
+- **Tasa:** sale de la matriz de la promoción si tiene una propia; si no, de
+  la de la política. La fila se busca con el plazo y el **% de inicial del
+  contrato**, así que conviene que las matrices empiecen en 0 % y dejar que
+  la inicial mínima la controle la regla.
+- **Condiciones del contrato:**
+  - inicial mínima = Σ monto × % de cada línea;
+  - plazo máximo = el menor de las líneas;
+  - tasa = promedio ponderado por monto, con 6 decimales.
+- **Rechazos de elegibilidad:** sin cédula/perfil completo, antigüedad menor a seis meses (S40, 2026-12-25), sin tasa aplicable o deuda activa más capital nuevo por encima del límite global.
+- **Excepciones de autoaprobación:** mora actual (la capacidad excedida se rechaza, S24); el alta las acepta solo con la autorización gerencial ligada (T6a2b); nunca superan el tope global ni la banda de tasa.
+
+### SP públicos (permiso `CREDITO_VENDER`)
+
+| SP | Qué hace |
+|---|---|
+| `45_SP_COTIZAR_FINANCIAMIENTO(lineas JSON, cliente, inicial, plazo, frecuencia)` | Solo lee. `lineas` = `[ {"producto": id, "monto": "total con ITBIS"} ]`. Devuelve `ESTADO` (`OK`/`NO_FINANCIABLE`), `MOTIVO`, `PRECIO_TOTAL`, `INICIAL_MINIMA`, `CAPITAL`, `TASA_ANUAL`, `PLAZO_MAXIMO` y `REQUIERE_APROBACION`. |
+| `45_SP_EVALUAR_TASA_CANDIDATA(lineas, cliente, inicial, plazo, frecuencia, tasa)` | Solo lee/no reserva; devuelve `APLICA`/`NO_APLICA`, perfil, recomendada/mínima/máxima, capacidad y motivo de excepción. La tasa candidata usa su propia cuota; quincenal estima dos periodos por mes. |
+| `45_SP_MONTO_MAXIMO_FIAR(cliente)` | T7b, S27. Exige `CREDITO_VENDER` (lee el ingreso). Cuánto se le puede fiar al cliente, para mostrarlo al guardar su perfil: lo menor entre el límite por cliente menos lo que ya debe (`DISPONIBLE_LIMITE`) y el capital cuya cuota entra en la capacidad al plazo máximo de la política, con la tasa base de la política para la inicial mínima más el aumento por plazo, sin promociones (`CAPITAL_POR_CAPACIDAD`). `MONTO_MAXIMO` se redondea hacia abajo a múltiplo de 500 (8813.51 → 8500.00). Sin perfil o sin tasa base devuelve `MONTO_MAXIMO` NULL y el `MOTIVO`. Devuelve también `ID_CLIENTE`, `CEDULA`, `NOMBRE`, `CAPACIDAD_MENSUAL`, `TASA_REFERENCIA` y `PLAZO_REFERENCIA`. |
+| `45_SP_GUARDAR_PERFIL_CREDITO(cliente, ingreso, fecha_inicio_empleo)` | Guarda/actualiza el perfil; exige sesión `CREDITO_VENDER`, ingreso > 0 y fecha laboral no futura; el actor se toma de la sesión y queda auditado. |
+| `45_SP_OBTENER_PERFIL_CREDITO(cliente)` | Devuelve los datos sensibles solo con `CREDITO_VENDER`; sin perfil devuelve cero filas. `CREDITO_VER` se rechaza por la guarda de base. |
+| `45_SP_AUTORIZAR_CREDITO(usuario, credencial, cliente, lineas, inicial, plazo, frecuencia, tasa, motivo)` | Excepción gerencial (T6a2b). Sin motivo devuelve `MOTIVO` y con la propuesta incompleta `PROPUESTA`, sin intentar la clave. Clave del gerente: el derivado PBKDF2 de la app, igual que en el login, con su bloqueo de 5 fallos en 15 minutos. Bloquea la fila del usuario mientras cuenta y registra el intento, así los intentos en paralelo no se saltean el bloqueo. Exige `CREDITO_APROBAR`. Devuelve `RESULTADO` (`OK`, `CLAVE`, `BLOQUEADO`, `INACTIVO`, `SIN_PERMISO`, `MOTIVO`, `PROPUESTA`), `MINUTOS` y `TOKEN` ligado a la propuesta. |
+| `45_SP_CREAR_FINANCIAMIENTO(venta, inicial, plazo, frecuencia, tasa_cotizada, cuotas JSON, autorizacion, empleado, dia_pago)` | Corre dentro de la transacción del cierre (ver abajo). |
+
+### Lo que valida `45_SP_CREAR_FINANCIAMIENTO`
+
+Este SP no confía en la pantalla:
+- **Condiciones:** las recalcula con las líneas reales; rechaza con `ERROR: LA TASA PROPUESTA ESTA FUERA DE LA BANDA PERMITIDA.` una tasa fuera de la banda del cliente.
+- **Inicial:** lo pagado tiene que ser exactamente la inicial.
+- **Cuotas:**
+  - cantidad según la frecuencia y numeración 1..n;
+  - capital > 0 e interés ≥ 0;
+  - vencimientos futuros y crecientes;
+  - S37: `dia_pago` NULL o 0 omite la opción; 1–31 la elige, y fuera de rango devuelve `ERROR: EL DIA DE PAGO DEBE ESTAR ENTRE 1 Y 31.`. La primera fecha debe ser exactamente la calculada desde la fecha actual del servidor: mensual sin opción el mismo día del mes siguiente ajustado; con opción la primera fecha ajustada al día elegido al menos 15 días después; quincenal sin opción el próximo 15 o fin de mes estrictamente posterior, con opción el 15 del mes siguiente. Además se conserva el límite de 47 días, el mínimo mensual de 15 días, los meses consecutivos y el ancla mensual (con opción, el día elegido ajustado); quincenal alterna 15 y fin de mes. Un calendario inválido devuelve `ERROR: EL CALENDARIO DE CUOTAS NO RESPETA LA FRECUENCIA NI LOS PLAZOS PERMITIDOS.`;
+  - la suma del capital igual al capital financiado.
+  - **el calendario tiene que ser el de la calculadora de C1:** el interés de
+    cada cuota es `saldo × tasa / (100 % × periodos)`, redondeado half-up en
+    aritmética entera exacta. Las cuotas son iguales salvo la última, que no
+    se aparta más de 2 centavos por cuota.
+- **Aprobación:** mora actual exige un token de `45_SP_AUTORIZAR_CREDITO` ligado a la propuesta; sin él el alta falla con `ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.` y con uno vencido, usado, distinto o de un aprobador sin permiso, con `ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA).`. El tope global y la banda de tasa se validan antes y ninguna autorización los saltea.
+
+El contrato nace `ACTIVO` con sus líneas, sus cuotas y la copia JSON de las
+condiciones.
+
+## App: abonos, cartera y estado de cuenta (T4b/T5)
+
+Ventas (submenú) ofrece consultas de crédito y acciones de cobro con la misma regla de permisos
+que el resto del menú (`credito_cobro.cpp`, `credito_cartera.cpp`; el menú está en `ventas.cpp`):
+
+| Opción | Permiso | Qué hace |
+|---|---|---|
+| Cobrar cuota (credito) | `CREDITO_COBRAR` | Cliente por cédula o ID → contrato activo → cuotas y cancelación de hoy → monto (Enter = próxima cuota, `t` = cancelación total) → método → confirmar → `45_SP_REGISTRAR_ABONO`. Pide un turno ABIERTO (si hay varios, elige uno). Una clave `UUID` por confirmación. Ante resultado incierto por corte de conexión, no reintenta a ciegas: muestra la misma clave y pasos de conciliación. |
+| Reimprimir recibo | `CREDITO_COBRAR` o `CREDITO_VER` | Rearma el recibo desde la base (foto del cobro: `PAGOS.SALDO_RESTANTE` y `APLICACIONES_PAGO`). Un abono anulado sale marcado `ANULADO` con fecha y motivo. |
+| Reversar abono | `CREDITO_REVERSAR` | Lista los abonos de turnos ABIERTOS, pide el ID y el motivo (obligatorio) y llama a `45_SP_REVERSAR_ABONO`. Muestra su mensaje, incluido el `AVISO` si el bono ya fue pagado. |
+| Cartera de credito | `CREDITO_VER` | Lista contratos activos con saldo positivo, separa pendientes y vencidos, y muestra mora/interés/capital/total desde `VW_CUOTA_SALDO`. |
+| Estado de cuenta | `CREDITO_VER` | Por cliente y contrato, muestra condiciones, calendario, pagos y aplicaciones por cuota. Los reversos quedan visibles con fecha, actor y motivo como historia; no cuentan en el saldo vigente. |
+
+**Recibo (S22).** Número `REC-<ID_PAGO>`, fecha, cliente y cédula, contrato y venta, monto cobrado,
+método, desglose por cuota (mora, interés, capital), saldo restante, estado del contrato al cobro y
+cajero. Se muestra en pantalla y se guarda en `recibos/REC-<ID_PAGO>.txt` (UTF-8, carpeta relativa al
+directorio de trabajo; `recibos/` está en `.gitignore`). Siempre se arma desde la base, así que la
+pantalla, el archivo y la reimpresión coinciden, y un replay no cambia el contenido.
+
+**Anular pago (contado).** Para un pago de una venta fiada, la base rechaza `SP_ANULAR_PAGO` y la pantalla
+apunta a `Reversar abono`. Los pagos de contado no cambian.
+
+## Permisos
+
+Los permisos se asignan a los roles solo cuando la corrida los crea. Así,
+reimportar no devuelve un permiso que se quitó a mano.
+
+| Permiso | Roles |
+|---|---|
+| `CREDITO_VENDER` | VENDEDOR, SUBGERENTE, GERENTE, ADMIN |
+| `CREDITO_COBRAR` | VENDEDOR, SUBGERENTE, GERENTE, ADMIN |
+| `CREDITO_APROBAR` | SUBGERENTE, GERENTE, ADMIN |
+| `CREDITO_REVERSAR` | GERENTE, ADMIN |
+| `CREDITO_POLITICAS` | GERENTE, ADMIN (política, promociones y tasas) |
+| `CREDITO_VER` | CONTABILIDAD, VENDEDOR, SUBGERENTE, GERENTE, ADMIN |
+
+El abono y la cotización se abren con `CREDITO_COBRAR`; el reverso, solo con `CREDITO_REVERSAR`.
+
+## Pruebas
+
+`db/test-credito-esquema.sh` (solo `BALBU_TECH_TEST`) cubre:
+- la política base y la política vigente única;
+- las reglas de las promociones;
+- los solapes de tasas al insertar y al actualizar, con rangos contiguos permitidos;
+- la estructura de contratos, cuotas y aplicaciones;
+- la matriz de permisos exacta.
+
+`db/test-credito-alta.sh` (C3-A/T6a2a) cubre, en una transacción que se revierte:
+- el ejemplo del celular y el cargador, promociones y rechazos previos;
+- perfil, antigüedad, mora e historial móvil de 12 meses;
+- límites inclusivos de bandas y rechazo de tasas fuera de banda;
+- capacidad con la tasa candidata, cuotas mensuales/quincenales e invalidación de frecuencia;
+- revalidación de cuotas reales al crear, fallo cerrado de excepciones y mensajes exactos;
+- la vista de pendientes. El corte T6a2a pasó 68 casos en `BALBU_TECH_TEST_LAB`.
+
+`db/test-credito-pos.sh` maneja la app por FIFO y cubre cotización, cancelación, tasa y cierre:
+- venta fiada completa desde la caja (promo, inicial, cuotas y contrato);
+- fallo después del cierre de líneas, pero antes del commit (todo revierte, incluido el stock).

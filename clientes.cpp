@@ -4,12 +4,14 @@
 #include <stdexcept>
 #include <limits>
 #include <vector>
+#include <cctype>
 #include <mysql_connection.h>
 #include <cppconn/prepared_statement.h>
 #include <cppconn/resultset.h>
 
 #include "database.h"
 #include "seguridad.h"
+#include "formulario.h"
 #include "paginacion.h"
 #include "roles.h"
 #include "colores.h"
@@ -72,30 +74,85 @@ static void imprimirMenuClientes(const vector<const OpcionCliente*>& visibles) {
 void registrarCliente() {
     cout << "\n--- REGISTRO DE CLIENTE ---" << endl;
     try {
-        string nombre = leerDatoSeguro("Nombre completo: ");
-        string telefono = leerDatoSeguro("Telefono: ");
-        string email = leerDatoSeguro("Email: ");
-        string direccion = leerDatoSeguro("Direccion (Enter para omitir): ");
+        string nombre, cedula, telefono, email, direccion;
+        Formulario formulario = {
+            {"Nombre", "", [&]() {
+                for (;;) {
+                    nombre = leerDatoSeguro("Nombre completo: ");
+                    if (!cin) throw CancelarOperacionException();
+                    if (nombre.find_first_not_of(" \t\n\r\f\v") != string::npos) return nombre;
+                    cout << "El nombre no puede estar vacio." << endl;
+                }
+            }},
+            {"Cedula", "", [&]() {
+                for (;;) {
+                    cedula = leerDatoSeguro("Cedula (11 digitos): ");
+                    if (!cin) throw CancelarOperacionException();
+                    string limpia;
+                    for (unsigned char c : cedula)
+                        if (c != '-' && !isspace(c)) limpia += static_cast<char>(c);
+                    if (limpia.size() == 11 && limpia.find_first_not_of("0123456789") == string::npos)
+                        return cedula;
+                    cout << "La cedula debe tener 11 digitos." << endl;
+                }
+            }},
+            {"Telefono", "", [&]() {
+                for (;;) {
+                    telefono = leerDatoSeguro("Telefono: ");
+                    if (!cin) throw CancelarOperacionException();
+                    // TRIM de MariaDB quita espacios, no exige un formato numerico.
+                    if (telefono.find_first_not_of(' ') != string::npos) return telefono;
+                    cout << "El telefono es obligatorio." << endl;
+                }
+            }},
+            {"Email", "", [&]() {
+                for (;;) {
+                    email = leerDatoSeguro("Email: ");
+                    if (!cin) throw CancelarOperacionException();
+                    auto arroba = email.find('@');
+                    if (arroba != string::npos && email.find('.', arroba + 1) != string::npos)
+                        return email;
+                    cout << "Email invalido: debe tener @ y un punto despues (ej: nombre@gmail.com)." << endl;
+                }
+            }},
+            {"Direccion", "", [&]() {
+                direccion = leerDatoSeguro("Direccion (Enter para omitir): ");
+                if (!cin) throw CancelarOperacionException();
+                return direccion;
+            }}
+        };
+        pedirTodos(formulario);
 
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_INSERTAR_CLIENTES(?,?,?,?)"));
-        pstmt->setString(1, nombre);
-        pstmt->setString(2, telefono);
-        pstmt->setString(3, email);
+        for (;;) {
+            string respuesta;
+            try {
+                std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_INSERTAR_CLIENTES(?,?,?,?,?)"));
+                pstmt->setString(1, nombre);
+                pstmt->setString(2, telefono);
+                pstmt->setString(3, email);
+                if (direccion.empty()) pstmt->setNull(4, sql::DataType::VARCHAR);
+                else pstmt->setString(4, direccion);
+                pstmt->setString(5, cedula);
 
-        if (direccion.empty()) {
-            pstmt->setNull(4, sql::DataType::VARCHAR);
-        } else {
-            pstmt->setString(4, direccion);
+                respuesta = Recogermensaje(pstmt.get());
+                if (respuesta.rfind("Error DB:", 0) != 0) {
+                    cout << "\n--------------------------------------------" << endl;
+                    cout << ">>> " << respuesta << " <<<" << endl;
+                    cout << "--------------------------------------------" << endl;
+                    drenarResultados(pstmt.get());
+                    break;
+                }
+            } catch (const sql::SQLException& e) {
+                respuesta = e.what();
+            }
+            if (!corregirTrasError(formulario, respuesta)) {
+                cout << "Cliente no guardado." << endl;
+                return;
+            }
         }
-
-        string respuesta = Recogermensaje(pstmt.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
-        drenarResultados(pstmt.get());
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        cout << "Cliente no guardado." << endl;
     } catch (const exception &e) {
         cout << "\n[!] Error al registrar cliente: " << e.what() << endl;
     }
@@ -122,14 +179,17 @@ void actualizarCliente() {
         string telefono = leerDatoSeguro("Nuevo telefono (Enter para omitir): ");
         string email = leerDatoSeguro("Nuevo email (Enter para omitir): ");
         string direccion = leerDatoSeguro("Nueva direccion (Enter para omitir): ");
+        // Enter = no tocarla; asi se le carga la cedula a un cliente viejo.
+        string cedula = leerDatoSeguro("Nueva cedula (Enter para omitir): ");
 
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_CLIENTES(?, ?, ?, ?, ?)"));
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_ACTUALIZAR_CLIENTES(?, ?, ?, ?, ?, ?)"));
         pstmt->setInt(1, idCliente);
 
         if (nombre.empty()) pstmt->setNull(2, sql::DataType::VARCHAR); else pstmt->setString(2, nombre);
         if (telefono.empty()) pstmt->setNull(3, sql::DataType::VARCHAR); else pstmt->setString(3, telefono);
         if (email.empty()) pstmt->setNull(4, sql::DataType::VARCHAR); else pstmt->setString(4, email);
         if (direccion.empty()) pstmt->setNull(5, sql::DataType::VARCHAR); else pstmt->setString(5, direccion);
+        if (cedula.empty()) pstmt->setNull(6, sql::DataType::VARCHAR); else pstmt->setString(6, cedula);
 
         string respuesta = Recogermensaje(pstmt.get());
         cout << "\n--------------------------------------------" << endl;

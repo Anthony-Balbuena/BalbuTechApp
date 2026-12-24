@@ -6,9 +6,9 @@
 -- permisos no coincidian con BALBU_TECH_TEST (la referencia, que ya coincide
 -- con el repo):
 --
---   * PERMISOS: faltaba GESTIONAR_SUELDOS (definido en 36- PERMISOS_ROLES.sql).
+--   * PERMISOS: faltaba GESTIONAR_SUELDOS (definido en 36-PERMISOS_ROLES.sql).
 --   * ROL_PERMISO: GESTIONAR_SUELDOS va SOLO a ADMIN, CONTABILIDAD y RRHH
---     (misma matriz que 36- PERMISOS_ROLES.sql y BALBU_TECH_TEST). Se asigna
+--     (misma matriz que 36-PERMISOS_ROLES.sql y BALBU_TECH_TEST). Se asigna
 --     solo si el permiso lo crea esta corrida: no se tocan asignaciones de
 --     permisos que ya existian (ni se re-agrega uno que se quito a mano).
 --   * PERMISO_POR_RUTINA: 7 filas distintas a TEST:
@@ -19,7 +19,7 @@
 --                  -> COMPRAS_PAGAR; SP_REGISTRAR_LIQUIDACION,
 --                  SP_REPORTE_NOMINA_TOTAL -> GESTIONAR_SUELDOS
 --     y 4 filas huerfanas de rutinas ELIMINADAS el 15/11/2026 (ver
---     00- INDICE.md): 1_SP_VERIFICAR_CATEGORIA_EXISTE, 11_SP_REGISTRAR_SALIDA,
+--     00-INDICE.md): 1_SP_VERIFICAR_CATEGORIA_EXISTE, 11_SP_REGISTRAR_SALIDA,
 --     18_SP_CAMBIAR_ESTADO_PRODUCTO, SP_INSERTAR_INVENTARIO. Se borran solo si
 --     la rutina no existe en la base actual.
 --
@@ -40,7 +40,7 @@
 
 START TRANSACTION;
 
--- ---- PERMISOS: GESTIONAR_SUELDOS (36- PERMISOS_ROLES.sql) ----
+-- ---- PERMISOS: GESTIONAR_SUELDOS (36-PERMISOS_ROLES.sql) ----
 SET @nuevo_gestionar_sueldos := (
     SELECT COUNT(*) = 0 FROM PERMISOS WHERE NOMBRE_PERMISO = 'GESTIONAR_SUELDOS'
 );

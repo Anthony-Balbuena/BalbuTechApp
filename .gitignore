@@ -69,3 +69,9 @@ Proyecto manejo inventario/Reglas/
 Proyecto manejo inventario/Planes/Realizar en casa.md
 Proyecto manejo inventario/Planes/Uso practico.md
 Proyecto manejo inventario/Planes/Realizado.md
+
+# Worktrees locales de git (no son codigo: cada uno es otra rama del mismo repo)
+.worktrees/
+
+# Recibos de abonos de credito (T4b): se generan al cobrar o reimprimir; no son codigo.
+recibos/

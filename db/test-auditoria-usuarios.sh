@@ -25,8 +25,8 @@ M() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" \
     --init-command="SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci" \
     --database="$DB_NAME" "$@" 2>&1; }
 
-if ! M --force < "modulos/29- LOG_USUARIOS.sql" >/dev/null; then
-    echo "FALLO: no se pudo aplicar modulos/29- LOG_USUARIOS.sql" >&2
+if ! M --force < "modulos/29-LOG_USUARIOS.sql" >/dev/null; then
+    echo "FALLO: no se pudo aplicar modulos/29-LOG_USUARIOS.sql" >&2
     exit 1
 fi
 

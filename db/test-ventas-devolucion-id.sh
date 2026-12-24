@@ -54,7 +54,10 @@ ok()    { echo "OK    $1"; }
 fallo() { echo "FALLO $1: $2"; fail=1; }
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/ventas-devolucion-id.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+. db/lib-turno-prueba.sh
+trap 'turno_prueba_limpiar; rm -rf "$TMP"' EXIT
+# S42: vender exige un turno abierto; si no hay ninguno se abre uno de prueba.
+turno_prueba_asegurar || { echo "FALLO: no se pudo asegurar un turno de caja de prueba." >&2; exit 1; }
 correr() {   # $1 = entrada (printf), $2 = salida (sin colores)
     printf '%b' "$1" | timeout "$LIMITE" "$APP_ABS" >"$2.raw" 2>&1
     local rc=$?

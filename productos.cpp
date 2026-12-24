@@ -14,6 +14,7 @@
 #include "database.h"
 #include "sesion.h"
 #include "seguridad.h"
+#include "formulario.h"
 #include "paginacion.h"
 #include "roles.h"
 #include "colores.h"
@@ -120,79 +121,145 @@ void registrarProducto() {
     };
 
     try {
-        string nombre = leerDatoSeguro("\nNombre del Producto: ");
-        string codigo = leerDatoSeguro("\nCodigo del producto (Ej: CPU-001): ");
-        string descripcion = leerDatoSeguro("\nDescripcion del Producto: ");
+        string nombre, codigo, descripcion, imagen, exentoResp, esRep;
+        int idMarca = 0, idCategoria = 0, idProveedor = 0, esRepuesto = 0;
+        double compra = 0, precio = 0;
+        bool exento = false;
 
-        mostrarLista("MARCAS", marcas);
-        int idMarca = (int)leerNumeroConIntentos("\nMarca del producto (ID-NUMERO): ", 1, 999999999);
-
-        mostrarLista("CATEGORIAS", categorias);
-        int idCategoria = (int)leerNumeroConIntentos("\nCategoria del Producto (ID-NUMERO): ", 1, 999999999);
-
-        double dCero = 0;
-        double compra = leerNumeroConIntentos("\nPrecio de compra $ (Enter = 0): ", 0, 999999999.99, &dCero);
-
-        double precio = leerNumeroConIntentos("\nPrecio de venta del Producto $ (sin ITBIS): ", 0.01, 999999999.99);
-
-        // (21/11/2026) Exencion de ITBIS. El producto nace gravado (SP_INSERTAR_PRODUCTO
-        // no lleva el flag, ver odd/tasks/exencion-itbis.md) y, si aca se marca, se
-        // aplica despues del alta con SP_MARCAR_PRODUCTO_EXENTO.
-        string exentoResp = leerDatoSeguro("\nExento de ITBIS? (s/N): ");
-        const bool exento = (exentoResp == "s" || exentoResp == "S" ||
-                             exentoResp == "si" || exentoResp == "SI");
-
-        try {
-            std::unique_ptr<sql::PreparedStatement> pt(globalCon->prepareStatement(
-                "SELECT FN_TASA_ITBIS() AS TASA"));
-            std::unique_ptr<sql::ResultSet> rt(pt->executeQuery());
-            double tasa = 18.0;
-            if (rt->next()) tasa = rt->getDouble("TASA");
-            drenarResultados(pt.get());
-            // (21/11/2026) Un producto exento no lleva ITBIS: el cliente paga el
-            // precio tal cual, sin el recargo que se mostraba antes.
-            if (exento) {
-                cout << CIAN << "El cliente pagara: $" << (long long)llround(precio)
-                     << " (EXENTO de ITBIS)" << RESET << endl;
-            } else {
-                cout << CIAN << "El cliente pagara: $" << (long long)llround(precio * (100.0 + tasa) / 100.0)
-                     << " (ITBIS incluido)" << RESET << endl;
+        // El SP limpia espacios repetidos antes de medir la descripcion.
+        auto limpiar = [](const string& texto) {
+            string limpio;
+            bool espacio = false;
+            for (unsigned char c : texto) {
+                if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f') {
+                    espacio = !limpio.empty();
+                } else {
+                    if (espacio) limpio += ' ';
+                    limpio += static_cast<char>(c);
+                    espacio = false;
+                }
             }
-        } catch (...) {}
+            return limpio;
+        };
+        auto largoUtf8 = [](const string& texto) {
+            size_t largo = 0;
+            for (unsigned char c : texto) if ((c & 0xc0) != 0x80) ++largo;
+            return largo;
+        };
+        Formulario formulario = {
+            {"Nombre", "", [&]() {
+                for (;;) {
+                    nombre = leerDatoSeguro("\nNombre del Producto: ");
+                    if (!limpiar(nombre).empty()) return nombre;
+                    cout << "El nombre no puede estar vacio." << endl;
+                }
+            }},
+            {"Codigo", "", [&]() {
+                codigo = leerDatoSeguro("\nCodigo del producto (Ej: CPU-001): ");
+                return codigo;
+            }},
+            {"Descripcion", "", [&]() {
+                for (;;) {
+                    descripcion = leerDatoSeguro("\nDescripcion del Producto: ");
+                    size_t largo = largoUtf8(limpiar(descripcion));
+                    if (largo >= 10) return descripcion;
+                    cout << "La descripcion necesita al menos 10 caracteres (tiene "
+                         << largo << ")." << endl;
+                }
+            }},
+            {"Marca", "", [&]() {
+                mostrarLista("MARCAS", marcas);
+                idMarca = (int)leerNumeroConIntentos("\nMarca del producto (ID-NUMERO): ", 1, 999999999);
+                return to_string(idMarca);
+            }},
+            {"Categoria", "", [&]() {
+                mostrarLista("CATEGORIAS", categorias);
+                for (int intento = 0; intento < MAX_INTENTOS; ++intento) {
+                    idCategoria = (int)leerNumeroConIntentos("\nCategoria del Producto (ID-NUMERO): ", 1, 999999999);
+                    for (const auto& categoria : categorias)
+                        if (categoria.first == idCategoria) return to_string(idCategoria);
+                    cout << "La categoria no existe." << endl;
+                }
+                throw CancelarOperacionException();
+            }},
+            {"Precio de compra", "", [&]() {
+                double cero = 0;
+                compra = leerNumeroConIntentos("\nPrecio de compra $ (Enter = 0): ", 0, 999999999.99, &cero);
+                return to_string(compra);
+            }},
+            {"Precio de venta", "", [&]() {
+                precio = leerNumeroConIntentos("\nPrecio de venta del Producto $ (sin ITBIS): ", 0.01, 999999999.99);
+                return to_string(precio);
+            }},
+            {"Exento de ITBIS", "", [&]() {
+                exentoResp = leerDatoSeguro("\nExento de ITBIS? (s/N): ");
+                exento = (exentoResp == "s" || exentoResp == "S" ||
+                          exentoResp == "si" || exentoResp == "SI");
+                try {
+                    std::unique_ptr<sql::PreparedStatement> pt(globalCon->prepareStatement(
+                        "SELECT FN_TASA_ITBIS() AS TASA"));
+                    std::unique_ptr<sql::ResultSet> rt(pt->executeQuery());
+                    double tasa = 18.0;
+                    if (rt->next()) tasa = rt->getDouble("TASA");
+                    drenarResultados(pt.get());
+                    if (exento) {
+                        cout << CIAN << "El cliente pagara: $" << (long long)llround(precio)
+                             << " (EXENTO de ITBIS)" << RESET << endl;
+                    } else {
+                        cout << CIAN << "El cliente pagara: $" << (long long)llround(precio * (100.0 + tasa) / 100.0)
+                             << " (ITBIS incluido)" << RESET << endl;
+                    }
+                } catch (...) {}
+                return exentoResp;
+            }},
+            {"Proveedor", "", [&]() {
+                mostrarLista("PROVEEDORES", proveedores);
+                idProveedor = (int)leerNumeroConIntentos("\nID del Proveedor (ID-NUMERO): ", 1, 999999999);
+                return to_string(idProveedor);
+            }},
+            {"Imagen", "", [&]() {
+                imagen = leerDatoSeguro("\nImagen (ruta o URL, presione Enter para omitir): ");
+                return imagen;
+            }},
+            {"Repuesto de garantia", "", [&]() {
+                esRep = leerDatoSeguro("\nEs repuesto de garantia? (s/N): ");
+                esRepuesto = (esRep == "s" || esRep == "S" || esRep == "si" || esRep == "SI") ? 1 : 0;
+                return esRep;
+            }}
+        };
+        pedirTodos(formulario);
 
-        mostrarLista("PROVEEDORES", proveedores);
-        int idProveedor = (int)leerNumeroConIntentos("\nID del Proveedor (ID-NUMERO): ", 1, 999999999);
-
-        string imagen = leerDatoSeguro("\nImagen (ruta o URL, presione Enter para omitir): ");
-
-        // (15/11/2026) Un repuesto de garantia tiene su propio CODIGO y NO se
-        // vende: se guarda para reparar. El flujo de venta lo rechaza.
-        string esRep = leerDatoSeguro("\nEs repuesto de garantia? (s/N): ");
-        int esRepuesto = (esRep == "s" || esRep == "S" || esRep == "si" || esRep == "SI") ? 1 : 0;
-
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_INSERTAR_PRODUCTO(?,?,?,?,?,?,?,?,?,?)"));
-        pstmt->setString(1, nombre);
-        pstmt->setString(2, descripcion);
-        pstmt->setDouble(3, compra);
-        pstmt->setDouble(4, precio);
-        pstmt->setString(5, codigo);
-        pstmt->setInt(6, idMarca);
-        pstmt->setInt(7, idCategoria);
-        pstmt->setInt(8, idProveedor);
-
-        if (imagen.empty()) {
-            pstmt->setNull(9, sql::DataType::VARCHAR);
-        } else {
-            pstmt->setString(9, imagen);
+        string respuesta;
+        for (;;) {
+            try {
+                std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_INSERTAR_PRODUCTO(?,?,?,?,?,?,?,?,?,?)"));
+                pstmt->setString(1, nombre);
+                pstmt->setString(2, descripcion);
+                pstmt->setDouble(3, compra);
+                pstmt->setDouble(4, precio);
+                pstmt->setString(5, codigo);
+                pstmt->setInt(6, idMarca);
+                pstmt->setInt(7, idCategoria);
+                pstmt->setInt(8, idProveedor);
+                if (imagen.empty()) pstmt->setNull(9, sql::DataType::VARCHAR);
+                else pstmt->setString(9, imagen);
+                pstmt->setInt(10, esRepuesto);
+                respuesta = Recogermensaje(pstmt.get());
+                if (respuesta.rfind("Error DB:", 0) != 0) {
+                    cout << "\n--------------------------------------------" << endl;
+                    cout << ">>> " << respuesta << " <<<" << endl;
+                    cout << "--------------------------------------------" << endl;
+                    drenarResultados(pstmt.get());
+                    break;
+                }
+            } catch (const sql::SQLException& e) {
+                respuesta = e.what();
+            }
+            if (!corregirTrasError(formulario, respuesta)) {
+                cout << "Producto no guardado." << endl;
+                return;
+            }
         }
-        pstmt->setInt(10, esRepuesto);
-
-        string respuesta = Recogermensaje(pstmt.get());
-        cout << "\n--------------------------------------------" << endl;
-        cout << ">>> " << respuesta << " <<<" << endl;
-        cout << "--------------------------------------------" << endl;
-
-        drenarResultados(pstmt.get());
 
         // (21/11/2026) Si se marco exento y el alta salio bien, se aplica el flag
         // sobre el producto recien creado. El ID se lee con LAST_INSERT_ID() (funcion
@@ -216,6 +283,7 @@ void registrarProducto() {
         }
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
+        cout << "Producto no guardado." << endl;
     } catch (const invalid_argument&) {
         cout << "\n[!] Error: Ingresaste letras en campos numéricos (ID o Precio)." << endl;
     } catch (const exception &e) {
