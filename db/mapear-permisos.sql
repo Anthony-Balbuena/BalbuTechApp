@@ -113,7 +113,9 @@ SELECT R.ROUTINE_NAME,
        -- db/injectar-guardas.py y db/check-app-sps.sh.
        'SP_MOVER_STOCK'
    )
-ON DUPLICATE KEY UPDATE PERMISO = VALUES(PERMISO);
+-- (24/12/2026) Un PERMISO ya cargado no pasa a NULL: si la regla no matchea,
+-- VALUES(PERMISO) es NULL y pisaba p.ej. GESTIONAR_CONFIGURACION de produccion.
+ON DUPLICATE KEY UPDATE PERMISO = COALESCE(VALUES(PERMISO), PERMISO);
 
 -- Correcciones puntuales del heurístico: nombres que no siguen el patrón del
 -- área o que quedaban sin mapeo. Sin esto quedan en SIN_MAPEO y con exigencia

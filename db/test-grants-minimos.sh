@@ -29,11 +29,17 @@
 # el PATH. No usa .env ni credenciales del servidor real.
 #
 # Uso: bash db/test-grants-minimos.sh
+#      GRANTS_SOLO_ESTATICO=1 GRANT_MINIMOS_SQL=/ruta/otro.sql bash db/test-grants-minimos.sh
+#        GRANT_MINIMOS_SQL: SQL a comparar (por defecto db/grant-minimos.sql); sirve
+#        para el RED contra `git show HEAD:db/grant-minimos.sql`.
+#        GRANTS_SOLO_ESTATICO=1: corre solo la parte A (sin servidor desechable).
 # Sale 0 si todo pasa, 1 si algo falla, 2 si no se pudo armar el entorno.
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2
+GRANT_SQL="${GRANT_MINIMOS_SQL:-db/grant-minimos.sql}"
+[ -f "$GRANT_SQL" ] || { echo "ERROR: no existe $GRANT_SQL" >&2; exit 2; }
 
 fallos=0
 fallo() { echo "FALLO: $*" >&2; fallos=$((fallos + 1)); }
@@ -94,7 +100,7 @@ else
 fi
 
 # grant-minimos.sql == inventario.
-grep -oE "^GRANT EXECUTE ON (PROCEDURE|FUNCTION) \`__DB__\`\.\`[A-Za-z0-9_]+\`" db/grant-minimos.sql \
+grep -oE "^GRANT EXECUTE ON (PROCEDURE|FUNCTION) \`__DB__\`\.\`[A-Za-z0-9_]+\`" "$GRANT_SQL" \
     | sed -E 's/^GRANT EXECUTE ON (PROCEDURE|FUNCTION) `__DB__`\.`([A-Za-z0-9_]+)`/\1 \2/' \
     | sort -u > "$TMP/sql.txt"
 if [ ! -s "$TMP/sql.txt" ]; then
@@ -104,8 +110,34 @@ elif ! diff -u "$INV" "$TMP/sql.txt" > "$TMP/diff.txt"; then
 else
     ok "grant-minimos.sql otorga EXECUTE exactamente sobre el inventario"
 fi
-if grep -qiE "^GRANT[^;]*EXECUTE[^;]*ON +\`__DB__\`\.\*" db/grant-minimos.sql; then
+if grep -qiE "^GRANT[^;]*EXECUTE[^;]*ON +\`__DB__\`\.\*" "$GRANT_SQL"; then
     fallo "grant-minimos.sql todavia otorga EXECUTE sobre todo el esquema"
+fi
+[ "$fallos" -eq 0 ] && ok "ningun EXECUTE sobre todo el esquema"
+
+# Lecturas directas: toda tabla o vista que el C++ lee con FROM/JOIN necesita
+# SELECT en grant-minimos.sql (tabla completa o por columna). Si falta, la app
+# da "SELECT command denied" en cobro y cartera despues del pase.
+APP_SRC_T="${APP_SRC_DIR:-$ROOT}"
+leidas=$(for f in "$APP_SRC_T"/*.cpp "$APP_SRC_T"/*.h; do
+    [ -f "$f" ] && grep -oE '(FROM|JOIN)[[:space:]]+`?[A-Za-z_][A-Za-z0-9_]*`?' "$f"
+done | sed -E 's/^(FROM|JOIN)[[:space:]]+`?//; s/`?$//' | sort -u)
+# El GRANT de columnas ocupa varias lineas: se junta el archivo antes de buscar.
+con_select=$(tr '\n' ' ' < "$GRANT_SQL" | grep -oE 'GRANT SELECT [^;]*;' \
+    | grep -oE 'ON `__DB__`\.[A-Za-z0-9_]+' | sed -E 's/.*\.//' | sort -u)
+sin_select=$(comm -23 <(printf '%s\n' "$leidas" | grep .) <(printf '%s\n' "$con_select" | grep .))
+if [ -z "$leidas" ]; then
+    fallo "no se encontro ninguna lectura FROM/JOIN en $APP_SRC_T"
+elif [ -n "$sin_select" ]; then
+    fallo "la app lee con FROM/JOIN objetos sin GRANT SELECT en $GRANT_SQL:"
+    printf '%s\n' "$sin_select" | sed 's/^/    /' >&2
+else
+    ok "$(printf '%s\n' "$leidas" | grep -c .) objetos leidos por la app tienen SELECT"
+fi
+if [ "${GRANTS_SOLO_ESTATICO:-0}" = 1 ]; then
+    if [ "$fallos" -eq 0 ]; then echo "OK grants minimos (estatico): $GRANT_SQL = inventario C++"; exit 0; fi
+    echo "FALLARON $fallos chequeo(s) estaticos en $GRANT_SQL." >&2
+    exit 1
 fi
 
 # ---------------------------------------------------------------- B. aislado

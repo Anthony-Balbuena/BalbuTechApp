@@ -78,6 +78,12 @@ GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_REVERSAR_ABONO` TO 'balbu_app'@'__HOS
 GRANT EXECUTE ON PROCEDURE `__DB__`.`6_SP_CONSULTAR_HISTORIAL_REGISTRO` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`6_SP_LISTAR_AUDITORIA_GENERAL` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_CREAR_FINANCIAMIENTO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_COTIZAR_CANCELACION` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_REGISTRAR_ABONO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_REVERSAR_ABONO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_GUARDAR_PERFIL_CREDITO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_OBTENER_PERFIL_CREDITO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_MONTO_MAXIMO_FIAR` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`25_SP_PROCESAR_DEVOLUCION` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`26_SP_RECHAZAR_DEVOLUCION` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`27_SP_REGISTRAR_RECLAMO_GARANTIA` TO 'balbu_app'@'__HOST__';
@@ -249,6 +255,14 @@ GRANT SELECT ON `__DB__`.PERMISOS        TO 'balbu_app'@'__HOST__';
 GRANT SELECT ON `__DB__`.ROL_PERMISO     TO 'balbu_app'@'__HOST__';
 GRANT SELECT ON `__DB__`.VENTAS          TO 'balbu_app'@'__HOST__';
 GRANT SELECT ON `__DB__`.DETALLES_VENTA  TO 'balbu_app'@'__HOST__';
+
+-- Credito (cobro y cartera leen estas tablas y la vista directo). La vista es
+-- SQL SECURITY DEFINER: basta SELECT sobre la vista, no sobre sus tablas base.
+GRANT SELECT ON `__DB__`.FINANCIAMIENTOS TO 'balbu_app'@'__HOST__';
+GRANT SELECT ON `__DB__`.CUOTAS          TO 'balbu_app'@'__HOST__';
+GRANT SELECT ON `__DB__`.PAGOS           TO 'balbu_app'@'__HOST__';
+GRANT SELECT ON `__DB__`.APLICACIONES_PAGO TO 'balbu_app'@'__HOST__';
+GRANT SELECT ON `__DB__`.VW_CUOTA_SALDO  TO 'balbu_app'@'__HOST__';
 
 -- EMPLEADOS: solo las columnas que el codigo lee. Queda fuera SALARIO,
 -- asi la lista de sueldos no se puede volcar con un SELECT directo.
