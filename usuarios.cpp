@@ -290,9 +290,9 @@ void cambiarEstadoUsuario() {
 void buscarUsuario() {
     cout << "\n--- BUSCAR USUARIO ---" << endl;
     try {
-        string filtro = leerDatoSeguro("Ingrese nombre de usuario o Enter para ver todos: ");
+        string filtro = leerDatoSeguro("Ingrese nombre de usuario o empleado o Enter para ver todos: ");
 
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_BUSCAR_USUARIOS(?)"));
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_BUSCAR_USUARIOS_FILTRADO(?)"));
         pstmt->setString(1, filtro);
 
         std::unique_ptr<sql::ResultSet> res(pstmt->executeQuery());
@@ -300,7 +300,7 @@ void buscarUsuario() {
         while (res->next()) {
             encontrado = true;
             cout << res->getInt("ID_USUARIO") << " | "
-                 << res->getString("NOMBRE_USUARIO") << " | "
+                 << res->getString("USUARIO") << " | "
                  << res->getString("ESTADO") << endl;
         }
 

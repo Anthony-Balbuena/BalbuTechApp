@@ -142,6 +142,19 @@ fi
 fallos=0
 fallo() { echo "FALLO: $*"; fallos=$((fallos + 1)); }
 
+# Los SP retirados y sus permisos no deben sobrevivir en la base migrada.
+retirados="'SP_REPORTE_STOCK_CRITICO','SP_KARDEX_PRODUCTO','SP_KARDEX_TODOS','SP_COMPRAS_ULTIMAS','SP_REPORTE_VENTAS','SP_BUSCAR_MARCA','SP_LISTAR_MARCAS'"
+for tabla in rutinas permisos; do
+    if [ "$tabla" = rutinas ]; then
+        cuenta=$(QA -N -e "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE' AND ROUTINE_NAME IN ($retirados);" 2>&1)
+    else
+        cuenta=$(QA -N -e "SELECT COUNT(*) FROM PERMISO_POR_RUTINA WHERE RUTINA IN ($retirados);" 2>&1)
+    fi
+    if [ "$cuenta" != 0 ]; then
+        fallo "quedan SP retirados en $tabla o fallo la consulta: $cuenta"
+    fi
+done
+
 # --- 1) Sin token ---------------------------------------------------------
 sin_token=$(QAPP -e "CALL SP_LISTAR_METODOS_PAGO();" 2>&1); rc_sin=$?
 if ! printf '%s' "$sin_token" | grep -q "SESION INVALIDA"; then

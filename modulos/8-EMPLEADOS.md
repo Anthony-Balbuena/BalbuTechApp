@@ -148,16 +148,20 @@ cargo. Trabaja en transacción explícita: si no hay ID ni cargo →
 
 ### `SP_ANIVERSARIOS_MES()`
 
-**La app no la llama.** Lista activos que cumplen años de ingreso en el mes
+**Usada por la app** en «Aniversarios laborales del mes», con `EMPLEADOS_VER`.
+No es una pantalla de cumpleaños: `EMPLEADOS` no tiene fecha de nacimiento.
+Lista activos que cumplen años de ingreso en el mes
 actual, con `ANOS_EN_EMPRESA`, ordenados por día. Sin activos →
 `ERROR: NO HAY EMPLEADOS ACTIVOS EN LA BASE DE DATOS.`; sin aniversarios →
 `INFORMATIVO: NO HAY ANIVERSARIOS LABORALES EN EL MES ACTUAL.`
 
 ### `SP_BUSQUEDA_RAPIDA_EMPLEADOS(P_TERMINO)`
 
-**La app no la llama.** Término obligatorio (si no,
+**Usada por Buscar Empleado** para términos no vacíos, con `EMPLEADOS_VER`.
+Enter conserva el listado anterior mediante SELECT; espacios solamente llegan al
+SP y son rechazados. Término obligatorio (si no,
 `ERROR: DEBE INGRESAR UN DATO PARA BUSCAR.`). Busca por ID exacto, cédula,
-nombre o cargo; devuelve `ID, CEDULA, NOMBRE, CARGO, ESTADO`, con los
+nombre o cargo; devuelve `ID_EMPLEADO, CEDULA, NOMBRE, CARGO, ESTADO`, con los
 `ACTIVO` primero y luego alfabético.
 
 ### `SP_GENERAR_RECIBO_EMPLEADO(P_ID_EMPLEADO)`

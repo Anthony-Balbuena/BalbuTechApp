@@ -9,8 +9,8 @@ suma cubre el bruto, **la venta pasa sola a `REALIZADA`** y nace el bono del 1 %
 **Es usado por:** `ventas.cpp` (cobro, anulación, listado, cierre de caja y
 reporte del período) y `caja.cpp` (apertura, estado y cierre de turno).
 
-> **Este archivo también aloja los reportes de ventas** (`SP_REPORTE_VENTAS`,
-> `SP_CIERRE_CAJA`, `SP_REPORTE_PERIODO`), movidos desde el viejo
+> **Este archivo también aloja reportes de ventas** (`SP_CIERRE_CAJA`,
+> `SP_REPORTE_PERIODO`), movidos desde el viejo
 > `37-REPORTES_VENTAS.sql` el 12/10/2026: leen `PAGOS`, así que viven en este
 > flujo. Los nombres de SP y vista **no cambiaron**.
 
@@ -224,15 +224,6 @@ Pago con nombre del método, empleado que cobró, monto, recibido, **vuelto**
 > completo. **La app no la usa.**
 
 ## Reportes (movidos del 37)
-
-### `SP_REPORTE_VENTAS(P_FECHA_INICIO, P_FECHA_FIN)`
-
-**Usada por la app.** Listado de ventas del rango (día final **completo**,
-`< fin + 1 día`), leído de `VW_REPORTE_VENTAS` (43), del más reciente al más
-viejo. Rango invertido → `ERROR: LA FECHA INICIAL NO PUEDE SER MAYOR A LA FINAL.`
-
-> No valida nulos: con `NULL` el `WHERE` no devuelve nada y el `SIGNAL` no
-> dispara (la comparación da `NULL`).
 
 ### `SP_CIERRE_CAJA(P_FECHA)`
 

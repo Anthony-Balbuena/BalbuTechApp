@@ -146,12 +146,39 @@ revisar() {
 
 # Las listas usan | como separador; tienen que coincidir con itemsMenuPrincipal().
 revisar "ADMIN" "$BALBU_USER" 19 "Asistencia|Roles|Usuarios|Empleados|Mis permisos|Mis vacaciones|Clientes|Proveedores|Categorias|Marcas|Productos|Metodos de pago|Ventas|Compras|Inventario|Caja (turnos)|Accesos|Ver permisos|Cerrar sesión"
-revisar "GERENTE" "prueba_r7_ger" 15 "Asistencia|Empleados|Mis permisos|Mis vacaciones|Clientes|Proveedores|Categorias|Marcas|Productos|Metodos de pago|Ventas|Compras|Inventario|Caja (turnos)|Cerrar sesión"
-revisar "SUBGERENTE" "prueba_r7_sub" 15 "Asistencia|Empleados|Mis permisos|Mis vacaciones|Clientes|Proveedores|Categorias|Marcas|Productos|Metodos de pago|Ventas|Compras|Inventario|Caja (turnos)|Cerrar sesión"
-revisar "RRHH" "prueba_r7_rrhh" 5 "Asistencia|Empleados|Mis permisos|Mis vacaciones|Cerrar sesión"
+revisar "GERENTE" "prueba_r7_ger" 16 "Asistencia|Empleados|Mis permisos|Mis vacaciones|Clientes|Proveedores|Categorias|Marcas|Productos|Metodos de pago|Ventas|Compras|Inventario|Caja (turnos)|Accesos|Cerrar sesión"
+revisar "SUBGERENTE" "prueba_r7_sub" 16 "Asistencia|Empleados|Mis permisos|Mis vacaciones|Clientes|Proveedores|Categorias|Marcas|Productos|Metodos de pago|Ventas|Compras|Inventario|Caja (turnos)|Accesos|Cerrar sesión"
+revisar "RRHH" "prueba_r7_rrhh" 6 "Asistencia|Empleados|Mis permisos|Mis vacaciones|Accesos|Cerrar sesión"
 revisar "VENDEDOR" "prueba_r7_ven" 9 "Asistencia|Mis permisos|Mis vacaciones|Clientes|Productos|Metodos de pago|Ventas|Caja (turnos)|Cerrar sesión"
 revisar "ALMACEN" "prueba_r7_alm" 10 "Asistencia|Mis permisos|Mis vacaciones|Proveedores|Categorias|Marcas|Productos|Compras|Inventario|Cerrar sesión"
-revisar "CONTABILIDAD" "prueba_r7_con" 5 "Asistencia|Clientes|Productos|Ventas|Cerrar sesión"
+revisar "CONTABILIDAD" "prueba_r7_con" 6 "Asistencia|Clientes|Productos|Ventas|Accesos|Cerrar sesión"
+
+# Accesos: cada consulta usa el permiso de su propio SP.
+for caso in "ADMIN|$BALBU_USER|17|si|si" 'CONTABILIDAD|prueba_r7_con|5|si|no' 'RRHH|prueba_r7_rrhh|5|si|no'; do
+    IFS='|' read -r rol usuario numero auditoria log <<<"$caso"
+    salida="$TMP/out-accesos-$rol.txt"
+    printf '\n%s\n' "$numero" | BALBU_USER="$usuario" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+        timeout "$LIMITE" "$APP" >"$salida" 2>&1
+    rc=$?
+    if [ "$rc" -ne 0 ] || ! grep -Fq '=== MODULO DE ACCESOS ===' "$salida"; then
+        echo "FALLO $rol/Accesos: no entro al submenu (salida $rc)"; fail=1; fallos=$((fallos+1)); continue
+    fi
+    for par in "Auditoria del sistema|$auditoria" "Log de usuarios|$log"; do
+        IFS='|' read -r etiqueta esperado <<<"$par"
+        if grep -Fq "$etiqueta" "$salida"; then visto=si; else visto=no; fi
+        if [ "$visto" != "$esperado" ]; then
+            echo "FALLO $rol/Accesos: '$etiqueta' esperado $esperado, visto $visto"; fail=1; fallos=$((fallos+1))
+        fi
+    done
+    if [ "$rol" = RRHH ]; then
+        submenu_rrhh=$(awk '/=== MODULO DE ACCESOS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida")
+        n_rrhh=$(printf '%s\n' "$submenu_rrhh" | grep -c '^[0-9]\+\. ' || true)
+        if [ "$n_rrhh" -ne 2 ] || ! printf '%s\n' "$submenu_rrhh" | grep -Fq 'Volver al Menu Principal' ||
+           printf '%s\n' "$submenu_rrhh" | grep -Eq 'Ver ultimos accesos|Limpiar accesos antiguos'; then
+            echo "FALLO RRHH/Accesos: opciones incorrectas ($n_rrhh)"; fail=1; fallos=$((fallos+1))
+        fi
+    fi
+done
 
 # ---------------------------------------------------------------------------
 # Submenu Usuarios con permisos finos (22/10/2026): un rol con SOLO
@@ -177,6 +204,19 @@ SELECT '$USR_VER', '$HASH', E.ID_EMPLEADO, R.ID_ROL
  WHERE E.CEDULA='TESTUV001' AND R.NOMBRE_ROL='$ROL_VER';
 EOF
 
+# El rol solo USUARIOS_VER ve el log pero no auditoria ni administracion.
+salida_accesos_usr="$TMP/out-accesos-usr.txt"
+printf '\n2\n' | BALBU_USER="$USR_VER" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+    timeout "$LIMITE" "$APP" >"$salida_accesos_usr" 2>&1
+rc_accesos_usr=$?
+if [ "$rc_accesos_usr" -ne 0 ] || ! grep -Fq '=== MODULO DE ACCESOS ===' "$salida_accesos_usr" ||
+   ! grep -Fq 'Log de usuarios' "$salida_accesos_usr" ||
+   grep -Fq 'Auditoria del sistema' "$salida_accesos_usr" ||
+   grep -Fq 'Limpiar accesos antiguos' "$salida_accesos_usr"; then
+    echo "FALLO $ROL_VER/Accesos: visibilidad incorrecta (salida $rc_accesos_usr)"
+    fail=1; fallos=$((fallos+1))
+fi
+
 fallos_previos=$fallos
 salida_usr="$TMP/out-usuarios-ver.txt"
 # Entrada: Enter del "Presione Enter", 1 = Usuarios, 3 = Volver al Menu
@@ -196,11 +236,11 @@ else
     # sobre toda la salida mezclaria las dos listas numeradas.
     principal=$(sed -n '1,/=== MODULO DE USUARIOS ===/p' "$salida_usr")
     n_principal=$(printf '%s\n' "$principal" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_principal" -ne 2 ]; then
-        echo "FALLO $ROL_VER: $n_principal opciones en el menu principal, se esperaban 2"
+    if [ "$n_principal" -ne 3 ]; then
+        echo "FALLO $ROL_VER: $n_principal opciones en el menu principal, se esperaban 3"
         fail=1; fallos=$((fallos+1))
     fi
-    for label in "Usuarios" "Cerrar sesión"; do
+    for label in "Usuarios" "Accesos" "Cerrar sesión"; do
         if ! printf '%s\n' "$principal" | grep -Fq "$label"; then
             echo "FALLO $ROL_VER: el menu principal no muestra '$label'"
             fail=1; fallos=$((fallos+1))
@@ -2249,8 +2289,8 @@ fi
 # ---------------------------------------------------------------------------
 fallos_previos=$fallos
 salida_accesos="$TMP/out-accesos-admin.txt"
-# Entrada: Enter del "Presione Enter", 17 = Accesos, 0 = invalida, 3 = Volver.
-printf '\n17\n0\n3\n' | BALBU_USER="$BALBU_USER" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+# Entrada: Enter del "Presione Enter", 17 = Accesos, 0 = invalida, 5 = Volver.
+printf '\n17\n0\n5\n' | BALBU_USER="$BALBU_USER" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_accesos" 2>&1
 rc_accesos=$?
 
@@ -2263,8 +2303,8 @@ elif [ "$rc_accesos" -ne 0 ]; then
 else
     submenu_accesos=$(awk '/=== MODULO DE ACCESOS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_accesos")
     n_sub_accesos=$(printf '%s\n' "$submenu_accesos" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_accesos" -ne 3 ]; then
-        echo "FALLO ADMIN/Accesos: $n_sub_accesos opciones en el submenu, se esperaban 3"
+    if [ "$n_sub_accesos" -ne 5 ]; then
+        echo "FALLO ADMIN/Accesos: $n_sub_accesos opciones en el submenu, se esperaban 5"
         fail=1; fallos=$((fallos+1))
     fi
     for label in "Ver ultimos accesos" "Limpiar accesos antiguos" \
@@ -2285,7 +2325,7 @@ else
     fi
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK ADMIN/Accesos (3 opciones, el 0 reimprime)"
+        echo "OK ADMIN/Accesos (5 opciones, el 0 reimprime)"
     fi
 fi
 

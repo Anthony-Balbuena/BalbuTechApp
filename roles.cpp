@@ -5,6 +5,7 @@
 #include <limits>
 #include <vector>
 #include <cctype>
+#include <algorithm>
 #include <mysql_connection.h>
 #include <cppconn/prepared_statement.h>
 #include <cppconn/resultset.h>
@@ -211,7 +212,7 @@ static const vector<ItemMenu>& itemsMenuPrincipal() {
                               "INVENTARIO_COSTO"},                         AccionMenu::Inventario},
         {"Caja (turnos)",    {"CONSULTAR_CAJA", "ABRIR_CAJA",
                               "CERRAR_CAJA"},                              AccionMenu::Caja},
-        {"Accesos",          {"GESTIONAR_ROLES"},                          AccionMenu::LogAccesos},
+        {"Accesos",          {"GESTIONAR_ROLES", "CONSULTAR_REPORTES", "USUARIOS_VER"}, AccionMenu::LogAccesos},
         {"Ver permisos",     {"GESTIONAR_ROLES"},                          AccionMenu::VerPermisos},
         {"Cerrar sesión",    {},                                           AccionMenu::CerrarSesion}
     };
@@ -504,12 +505,30 @@ void buscarRol() {
 void listarRoles() {
     cout << "\n--- LISTADO DE ROLES ---" << endl;
     try {
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("SELECT ID_ROL, NOMBRE_ROL, ESTADO FROM ROLES ORDER BY ID_ROL"));
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("CALL SP_LISTAR_ROLES()"));
         std::unique_ptr<sql::ResultSet> res(pstmt->executeQuery());
 
-        bool encontrado = imprimirTablaRoles(res.get()) > 0;
+        struct RolListado { int id; string nombre, estado; };
+        vector<RolListado> filas;
+        while (res->next()) {
+            filas.push_back({res->getInt("ID_ROL"), res->getString("NOMBRE_ROL"),
+                             res->getString("ESTADO")});
+        }
+        sort(filas.begin(), filas.end(), [](const RolListado& a, const RolListado& b) {
+            return a.id < b.id;
+        });
+        const size_t W_ID = 5, W_NOM = 25, W_ESTADO = 10;
+        const size_t ANCHO = W_ID + W_NOM + W_ESTADO + 6;
+        cout << "\n" << tablaCelda("ID", W_ID) << " | "
+             << tablaCelda("NOMBRE DEL ROL", W_NOM) << " | "
+             << tablaCelda("ESTADO", W_ESTADO) << "\n" << tablaLinea(ANCHO) << "\n";
+        for (const RolListado& fila : filas) {
+            cout << tablaCelda(to_string(fila.id), W_ID) << " | "
+                 << tablaCelda(fila.nombre, W_NOM) << " | "
+                 << tablaCelda(fila.estado, W_ESTADO) << "\n" << tablaLinea(ANCHO) << "\n";
+        }
 
-        if (!encontrado) {
+        if (filas.empty()) {
             cout << "\n[!] No hay roles registrados." << endl;
         }
 

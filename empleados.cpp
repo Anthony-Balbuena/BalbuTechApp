@@ -10,6 +10,7 @@
 #include <mysql_connection.h>
 #include <cppconn/prepared_statement.h>
 #include <cppconn/resultset.h>
+#include <cppconn/resultset_metadata.h>
 
 #include "database.h"
 #include "seguridad.h"
@@ -35,7 +36,7 @@ using namespace std;
 namespace {
 
 enum class AccionEmpleado {
-    Agregar, Actualizar, Despedir, Reactivar, Buscar, Listar,
+    Agregar, Actualizar, Despedir, Reactivar, Buscar, Listar, Aniversarios,
     GenerarContrato, SubirContrato, VerContratos, FinalizarContrato,
     Permisos, AuditoriaPermisos, Vacaciones, Bonos, Nomina, Volver
 };
@@ -54,6 +55,7 @@ static const vector<OpcionEmpleado>& opcionesEmpleados() {
         {"Reactivar Empleado",           "EMPLEADOS_BAJA",                  AccionEmpleado::Reactivar},
         {"Buscar Empleado",              "EMPLEADOS_VER",                   AccionEmpleado::Buscar},
         {"Listar Empleados",             "EMPLEADOS_VER",                   AccionEmpleado::Listar},
+        {"Aniversarios laborales del mes", "EMPLEADOS_VER",                AccionEmpleado::Aniversarios},
         {"Generar contrato",             "GESTIONAR_CONTRATOS",             AccionEmpleado::GenerarContrato},
         {"Subir contrato (al firmar)",   "GESTIONAR_CONTRATOS",             AccionEmpleado::SubirContrato},
         {"Ver contratos",                "GESTIONAR_CONTRATOS",             AccionEmpleado::VerContratos},
@@ -440,11 +442,11 @@ void buscarEmpleado() {
     try {
         string filtro = leerDatoSeguro("Ingrese nombre, cédula o cargo o Enter para ver todos: ");
 
-        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement("SELECT ID_EMPLEADO, NOMBRE, CEDULA, CARGO, ESTADO FROM EMPLEADOS WHERE (? = '' OR NOMBRE LIKE ? OR CEDULA LIKE ? OR CARGO LIKE ?) ORDER BY ID_EMPLEADO"));
-        pstmt->setString(1, filtro);
-        pstmt->setString(2, "%" + filtro + "%");
-        pstmt->setString(3, "%" + filtro + "%");
-        pstmt->setString(4, "%" + filtro + "%");
+        // El SP rechaza blanco; conservar el listado anterior solo para Enter.
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
+            filtro.empty() ? "SELECT ID_EMPLEADO, NOMBRE, CEDULA, CARGO, ESTADO FROM EMPLEADOS ORDER BY ID_EMPLEADO"
+                           : "CALL SP_BUSQUEDA_RAPIDA_EMPLEADOS(?)"));
+        if (!filtro.empty()) pstmt->setString(1, filtro);
 
         std::unique_ptr<sql::ResultSet> res(pstmt->executeQuery());
         bool encontrado = imprimirTablaEmpleados(res.get()) > 0;
@@ -458,6 +460,31 @@ void buscarEmpleado() {
         cout << "\n[!] " << e.what() << endl;
     } catch (const exception &e) {
         cout << "\n[!] Error al buscar empleado: " << e.what() << endl;
+    }
+}
+
+static void aniversariosLaborales() {
+    cout << "\n--- ANIVERSARIOS LABORALES DEL MES ---" << endl;
+    try {
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
+            "CALL SP_ANIVERSARIOS_MES()"));
+        std::unique_ptr<sql::ResultSet> res(pstmt->executeQuery());
+        if (res->getMetaData()->getColumnCount() == 1) {
+            if (res->next()) cout << res->getString("MENSAJE") << endl;
+        } else {
+            cout << "ID | NOMBRE | CARGO | FECHA DE INGRESO | ANOS EN EMPRESA" << endl;
+            while (res->next()) {
+                cout << res->getInt("ID_EMPLEADO") << " | "
+                     << res->getString("NOMBRE") << " | "
+                     << res->getString("CARGO") << " | "
+                     << res->getString("FECHA_INGRESO") << " | "
+                     << res->getInt("ANOS_EN_EMPRESA") << endl;
+            }
+        }
+        res.reset();
+        drenarResultados(pstmt.get());
+    } catch (const exception &e) {
+        cout << "\n[!] Error al consultar aniversarios laborales: " << e.what() << endl;
     }
 }
 
@@ -809,6 +836,7 @@ void ejecutarSubmenuEmpleados() {
             case AccionEmpleado::Reactivar:         reactivarEmpleado(); break;
             case AccionEmpleado::Buscar:            buscarEmpleado(); break;
             case AccionEmpleado::Listar:            listarEmpleados(); break;
+            case AccionEmpleado::Aniversarios:      aniversariosLaborales(); break;
             case AccionEmpleado::GenerarContrato:   generarContratoUI(); break;
             case AccionEmpleado::SubirContrato:     subirContratoUI(); break;
             case AccionEmpleado::VerContratos:      consultarContratosUI(); break;

@@ -80,11 +80,11 @@ categorías; con texto busca con `LIKE '%<texto>%'` en `NOMBRE` **o**
 > **Nota:** el comentario del archivo la llama `SP_BUSCAR_CATEGORIAS` (plural),
 > pero el nombre real de la rutina es singular.
 
-### `1_SP_CATEGORIAS_POR_FECHA(P_FECHA_INICIO, P_FECHA_FIN)`
+### `1_SP_CATEGORIAS_POR_FECHA` — retirado
 
-Devuelve las categorías con `FECHA_REGISTRO BETWEEN` las dos fechas (extremos
-inclusive). Pensada para reportes por período. **La app no la llama** (no hay
-`CALL` en el código).
+Sin llamadas de la app. En bases existentes aplicar
+`db/migraciones/2026-12-28-retirar-sp-listar-clientes-categorias-fecha.sql`;
+la migración `-rollback.sql` restaura la rutina y su permiso.
 
 ### `1_SP_VERIFICAR_CATEGORIA_EXISTE` — ELIMINADO el 15/11/2026
 

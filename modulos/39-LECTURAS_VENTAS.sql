@@ -145,18 +145,6 @@ BEGIN
 END //
 DELIMITER ;
 
-DELIMITER //
--- SIN USO: SP_COMPRAS_ULTIMAS (08/11/2026)
--- Reemplazada por SP_COMPRAS_ULTIMAS_PAGINADO + SP_CONTAR_COMPRAS.
--- Se conserva sin uso desde 08/11/2026.
-DROP PROCEDURE IF EXISTS SP_COMPRAS_ULTIMAS ;
-CREATE PROCEDURE SP_COMPRAS_ULTIMAS()
-BEGIN
-    SELECT ID_COMPRA, PROVEEDOR, FECHA, ESTADO, SUBTOTAL, ITBIS, TOTAL_CON_IVA
-      FROM VISTA_COMPRA_CON_IVA
-     ORDER BY ID_COMPRA DESC LIMIT 20;
-END //
-DELIMITER ;
 
 -- ================================================================
 -- 3.b COMPRAS PAGINADAS (08/11/2026)
@@ -519,8 +507,8 @@ DELIMITER ;
 -- ================================================================
 -- REPORTE DE VENTAS PAGINADO (08/11/2026)
 -- ================================================================
--- SP_REPORTE_VENTAS no tiene tope: un rango de un mes puede traer cientos de
--- filas. Este par devuelve una pagina y el total del mismo rango. Las columnas
+-- Un rango de un mes puede traer cientos de filas. Este par devuelve una
+-- pagina y el total del mismo rango. Las columnas
 -- son las mismas de VW_REPORTE_VENTAS; el rango invertido sigue cortando.
 -- Permiso: CONSULTAR_REPORTES, el mismo que su hermana.
 DELIMITER //

@@ -5,8 +5,8 @@ valor anterior y el nuevo, y **quién** lo hizo. Se alimenta sola desde un trigg
 sobre `USUARIOS`.
 
 **Depende de:** `USUARIOS` (10).
-**Es usado por:** **la app no la consulta**. `SP_OBTENER_LOG_USUARIOS` y la vista
-no aparecen en el código C++.
+**Es usado por:** la app consulta `SP_OBTENER_LOG_USUARIOS` desde Accesos con
+el permiso `USUARIOS_VER`, en páginas de diez filas y solo lectura.
 
 Fuente: `modulos/29-LOG_USUARIOS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2026.
 
@@ -49,7 +49,7 @@ Fuente: `modulos/29-LOG_USUARIOS.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2
 > conserva el orden de su definición en MySQL. Funciona, pero el orden vive a
 > dos saltos de distancia y es frágil.
 >
-> **100 filas sin paginación.**
+> **100 filas como máximo:** el SP no pagina; la app pagina su resultado.
 
 ## Triggers
 

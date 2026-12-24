@@ -51,14 +51,6 @@ Cambia el nombre de una marca existente. **Usada por la app**.
 - Nombre usado por otra marca (excluyendo la propia) → `ERROR: ESTA MARCA YA EXISTE.`
 - Devuelve `EXITO: MARCA ID <id> ACTUALIZADA.`
 
-### `SP_BUSCAR_MARCA(P_BUSQUEDA)`
-
-**La app ya no la llama** (08/11/2026): "Buscar Marca" pasó a `SELECT` directo
-paginado. Se conserva el procedimiento, sin uso.
-
-Con `NULL` o cadena vacía devuelve todas las marcas; con texto busca por
-coincidencia parcial en `NOMBRE` (`LIKE '%<texto>%'`). Devuelve `SELECT *`.
-
 ### `SP_TOGGLE_ESTADO_MARCA(P_ID_MARCA)`
 
 Invierte el estado (`ACTIVA` ↔ `INACTIVA`). **Usada por la app**; es la única
@@ -78,17 +70,10 @@ hay `CALL` en el código).
 ### `2_SP_LISTAR_MARCAS(P_SOLO_ACTIVAS)`
 
 Lista marcas: si `P_SOLO_ACTIVAS = 1`, solo las `ACTIVA`; si no, todas.
-**La app no la llama** (usa `SP_LISTAR_MARCAS`).
+**La app no la llama** (usa consultas directas paginadas).
 
 > Las rutinas con prefijo `2_` siguen la convención de prefijo por módulo del
 > repo.
-
-### `SP_LISTAR_MARCAS()`
-
-**La app ya no la llama** (08/11/2026): "Listar Marcas" pasó a `SELECT` directo
-paginado. Se conserva el procedimiento, sin uso.
-
-Devuelve `ID_MARCA, NOMBRE, ESTADO` ordenado por ID.
 
 ## Datos iniciales (seed)
 

@@ -1,7 +1,7 @@
 # PENDIENTES
 
 > Solo trabajo pendiente, bloqueado o que requiere una decisión. Lo completado y su evidencia se quitaron de este archivo.
-> Revisado: 23/12/2026. Confirmá en la base viva o con el responsable los puntos que dependen de datos/decisiones externas.
+> Revisado: 28/12/2026. Confirmá en la base viva o con el responsable los puntos que dependen de datos/decisiones externas.
 
 ## 🔴 P0 — Datos reales y validación
 
@@ -27,10 +27,15 @@
 ### 4. Inventario de SP y triggers sin uso aparente
 
 - [ ] Resolver por grupo qué conservar, cablear o retirar. No borrar SP ni triggers solo porque el análisis estático diga que nadie los llama: primero revisar chequeos, tests, documentación y pantallas previstas.
-- [ ] Decidir el destino de los 8 SP exigidos por `db/check-app-sps.sh` pero que no llama la app: `SP_BUSCAR_MARCA`, `SP_LISTAR_MARCAS`, `SP_REPORTE_STOCK_CRITICO`, `SP_KARDEX_PRODUCTO`, `SP_KARDEX_TODOS`, `SP_COMPRAS_ULTIMAS`, `SP_ESTADO_BLOQUEO_LOGIN` y `SP_REPORTE_VENTAS`. Si se retiran, actualizar el chequeo y conservar los usos de `SP_ESTADO_BLOQUEO_LOGIN` en tests/mapeo.
-- [ ] Decidir el destino de los SP usados por tests: `6_SP_CONSULTAR_HISTORIAL_REGISTRO`, `6_SP_LISTAR_AUDITORIA_GENERAL`, `SP_LIMPIAR_AUDITORIA` y `SP_AUMENTO_POR_CARGO`. Si se retiran, retirar o adaptar sus tests en el mismo cambio. `SP_LIMPIAR_AUDITORIA` elimina auditoría antigua y no tiene llamador de app; evaluar explícitamente si se necesita una pantalla de mantenimiento.
-- [ ] Resolver el grupo de 11 SP sin referencias identificadas: `SP_LISTAR_CLIENTES`, `SP_CONSULTAR_EMPLEADOS`, `SP_BUSQUEDA_RAPIDA_EMPLEADOS`, `SP_LISTAR_ROLES`, `SP_BUSCAR_USUARIOS_FILTRADO`, `1_SP_CATEGORIAS_POR_FECHA`, `SP_ANIVERSARIOS_MES`, `SP_REPORTE_NOMINA_TOTAL`, `SP_CONSULTAR_EMPLEADOS_DE_VACACIONES`, `SP_REPORTE_DIAS_CONSUMIDOS` y `SP_OBTENER_LOG_USUARIOS`. Evitar duplicar decisiones entre este inventario y P-6.
+- [x] ~~8 SP exigidos por `db/check-app-sps.sh` sin uso en la app~~ 23/12/2026: retirados 7 (`SP_REPORTE_STOCK_CRITICO`, `SP_KARDEX_PRODUCTO`, `SP_KARDEX_TODOS`, `SP_COMPRAS_ULTIMAS`, `SP_REPORTE_VENTAS`, `SP_BUSCAR_MARCA`, `SP_LISTAR_MARCAS`; migración `2026-12-27-retirar-sp-viejos`). Se conserva `SP_ESTADO_BLOQUEO_LOGIN` (lo verifican las pruebas de seguridad).
+- [ ] SP usados solo por tests: `6_SP_CONSULTAR_HISTORIAL_REGISTRO` y `6_SP_LISTAR_AUDITORIA_GENERAL` ya los usa la pantalla Accesos → Auditoria del sistema (23/12/2026). Quedan por decidir, sin apuro: `SP_LIMPIAR_AUDITORIA` (cuánto tiempo guardar la auditoría) y `SP_AUMENTO_POR_CARGO` (aumentos por cargo); por ahora se conservan.
+- [x] ~~Conectar `SP_ANIVERSARIOS_MES`, `SP_BUSQUEDA_RAPIDA_EMPLEADOS`, `SP_LISTAR_ROLES` y `SP_BUSCAR_USUARIOS_FILTRADO`; retirar `SP_LISTAR_CLIENTES` y `1_SP_CATEGORIAS_POR_FECHA`~~ 28/12/2026: integraciones en `24c465c` y retiros con migración/rollback en `b1a4cab`; prueba FIFO QA y pruebas RED/GREEN/rollback/reaplicación pasaron. La revisión T3 quedó aprobada; la corrección de revisión T2 sigue pendiente abajo.
+- [ ] Cerrar la revisión nativa del corte T2 (`24c465c`): el revisor encontró que la documentación del resultado de búsqueda dice `ID` mientras el SP/C++ usan `ID_EMPLEADO`; el plan de corrección requiere corregir la documentación, pero el binding de captura fue rechazado y la revisión no quedó aprobada.
+- [ ] Cumpleaños reales: decidir una fuente autorizada de fecha de nacimiento y sus requisitos de privacidad antes de crear un campo o pantalla. `EMPLEADOS` no tiene esa fuente; la pantalla implementada muestra aniversarios laborales, no cumpleaños.
+- [ ] Resolver los cuatro SP todavía sin destino definido: `SP_CONSULTAR_EMPLEADOS`, `SP_REPORTE_NOMINA_TOTAL`, `SP_CONSULTAR_EMPLEADOS_DE_VACACIONES` y `SP_REPORTE_DIAS_CONSUMIDOS`. Evitar duplicar decisiones entre este inventario y P-6.
+  - 23/12/2026: `SP_OBTENER_LOG_USUARIOS` ya lo usa Accesos → Log de usuarios; `SP_CONSULTAR_EMPLEADOS` se conserva para la prueba de permisos; `SP_REPORTE_NOMINA_TOTAL` se conserva hasta decidir la nómina; los de vacaciones quedan por evaluar.
 - [ ] Decidir si las tablas de historial/auditoría que hoy no tienen lector deben conservar sus triggers: `AUDITORIA_SISTEMA`, `HISTORIAL_MOVIMIENTOS_PRODUCTO`, `HISTORIAL_ESTADOS_COMPRA`, `LOG_USUARIOS`, `HISTORIAL_ESTADOS_PRODUCTO` y `HISTORIAL_LABORAL_EMPLEADO`. Revisar los lectores existentes sin llamador antes de considerar los datos descartables.
+  - 23/12/2026: decisión "Conservar todo por ahora": las tablas y sus triggers se mantienen; `AUDITORIA_SISTEMA` y `LOG_USUARIOS` ya se pueden ver desde Accesos.
 - `SP_EXIGIR_PERMISO`, `SP_REGISTRAR_ACCESO`, `SP_MARCAR_GARANTIAS_VENCIDAS` y `PARA_ACTUALIZARDATOS` son infraestructura llamada por otros SP; no tratarlos como código muerto.
 - `SP_ACTUALIZAR_BONO` está desconectado intencionalmente: corregir un bono sin historial se considera peor que anularlo y volver a registrarlo. `SP_REGISTRAR_LIQUIDACION` sigue sin pantalla mientras el módulo 16 está parqueado.
 - Ya no forman parte de este pendiente los cinco SP de Compras ni `SP_ACTUALIZAR_VACACIONES`: sus pantallas quedaron implementadas.

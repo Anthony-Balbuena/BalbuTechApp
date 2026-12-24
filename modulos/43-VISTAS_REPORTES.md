@@ -6,9 +6,9 @@ importan al final a propósito.
 **Depende de:** `COMPRAS` y `DETALLE_COMPRA`/`DEVOLUCION_COMPRA` (19),
 `PAGOS_COMPRA` (19), `VENTAS` (21), `PAGOS` (24), `DEVOLUCIONES` (26),
 `CLIENTES` (4), `PROVEEDORES` (5) y `EMPLEADOS` (8).
-**Son usadas por:** `SP_COMPRAS_PENDIENTES` (19), `SP_REPORTE_VENTAS` (24),
-`SP_VENTAS_ULTIMAS`, `SP_VENTA_ENCABEZADO`, `SP_COMPRAS_ULTIMAS`,
-`SP_COMPRA_ENCABEZADO` y `SP_VENTAS_PENDIENTES` (39).
+**Son usadas por:** `SP_COMPRAS_PENDIENTES` (19), `SP_REPORTE_VENTAS_PAGINADO`,
+`SP_CONTAR_REPORTE_VENTAS`, `SP_VENTAS_ULTIMAS`, `SP_VENTA_ENCABEZADO`,
+`SP_COMPRAS_ULTIMAS_PAGINADO`, `SP_COMPRA_ENCABEZADO` y `SP_VENTAS_PENDIENTES` (39).
 
 > **Ninguna vista se consulta desde la app**: el C++ no las menciona. Siempre hay
 > un `SP` en el medio.
@@ -128,7 +128,7 @@ Una fila por venta, con **todo**: `ID_VENTA`, `FECHA`, `ESTADO`, `EMPLEADO`,
 > o el cliente, la venta desaparece del reporte sin aviso.
 >
 > **Es la vista más cara de las cinco**: tres subconsultas correlacionadas por
-> fila. `SP_REPORTE_VENTAS` (24) la filtra por rango de fechas, pero el motor
+> fila. `SP_REPORTE_VENTAS_PAGINADO` (39) la filtra por rango de fechas, pero el motor
 > igual tiene que resolver cada subconsulta para las filas del rango.
 
 ## Reglas de negocio
