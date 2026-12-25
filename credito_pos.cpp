@@ -9,6 +9,7 @@
 #include <cppconn/exception.h>
 #include <cppconn/prepared_statement.h>
 #include <cppconn/resultset.h>
+#include <cppconn/resultset_metadata.h>
 
 #include "calculadora_credito.h"
 #include "colores.h"
@@ -41,6 +42,34 @@ struct Cotizacion {
 string columna(sql::ResultSet *r, const string &nombre)
 {
     return r->isNull(nombre) ? "" : string(r->getString(nombre));
+}
+
+// (T2, topes-credito S5) Las columnas de categoria y origen llegan al final del
+// resultado. Tras una vuelta atras de la migracion no existen: se leen solo si estan.
+bool tieneColumna(sql::ResultSet *r, const string &nombre)
+{
+    sql::ResultSetMetaData *meta = r->getMetaData();
+    for (unsigned int i = 1; i <= meta->getColumnCount(); ++i)
+        if (meta->getColumnLabel(i) == nombre) return true;
+    return false;
+}
+
+// (T2, topes-credito S5) Categoria del cliente, su tope y de donde sale: "de la categoria"
+// o "manual" con el motivo que guardo el gerente.
+void mostrarCategoriaTope(sql::ResultSet *r)
+{
+    if (!tieneColumna(r, "CATEGORIA") || !tieneColumna(r, "ORIGEN_TOPE")) return;
+    const string categoria = columna(r, "CATEGORIA");
+    const string tope = columna(r, "ORIGEN_TOPE") == "MANUAL" ? columna(r, "TOPE_MANUAL")
+                                                              : columna(r, "TOPE_CATEGORIA");
+    if (categoria.empty() || tope.empty()) return;
+    cout << "Categoria de credito: " << categoria << " | Tope de credito: RD$" << tope;
+    if (columna(r, "ORIGEN_TOPE") == "MANUAL") {
+        const string motivo = columna(r, "TOPE_MANUAL_MOTIVO");
+        cout << " (manual: " << (motivo.empty() ? "sin motivo" : motivo) << ")" << endl;
+    } else {
+        cout << " (de la categoria)" << endl;
+    }
 }
 
 Fecha fechaDeHoy()
@@ -187,6 +216,7 @@ bool mostrarMontoMaximo(int idCliente, bool mostrarDetalle)
             } else if (mostrarDetalle) {
             cout << "Cliente #" << idCliente << " | Cedula " << columna(r.get(), "CEDULA")
                  << " | " << columna(r.get(), "NOMBRE") << endl;
+            mostrarCategoriaTope(r.get());
             const string capacidad = columna(r.get(), "CAPACIDAD_MENSUAL");
             const string disponible = columna(r.get(), "DISPONIBLE_LIMITE");
             if (!capacidad.empty() && !disponible.empty())
@@ -393,6 +423,54 @@ bool seleccionarClienteCredito(int &idCliente)
     } catch (const CancelarOperacionException &e) {
         cout << "\n[!] " << e.what() << endl;
         return false;
+    }
+}
+
+// (T2, topes-credito S5) Fijar o quitar el tope manual. Solo llega aqui quien tiene
+// CREDITO_POLITICAS (la opcion de Ventas lo filtra y la base lo exige de nuevo).
+void fijarTopeCreditoUI()
+{
+    cout << "\n--- FIJAR TOPE DE CREDITO DEL CLIENTE ---" << endl;
+    try {
+        const int idCliente = (int)leerNumeroConIntentos("ID cliente: ", 1, 999999999);
+        bool quitar = false;
+        Centavos tope = 0;
+        for (int intento = 1;; ++intento) {
+            if (intento > MAX_INTENTOS) { cout << "Tope cancelado." << endl; return; }
+            string texto = leerDatoSeguro("Tope manual en RD$ (Enter o 0 = quitar el tope manual): ");
+            Centavos valor = 0;
+            if (texto.empty() || (parsearDecimal(texto, 2, valor) && valor == 0)) { quitar = true; break; }
+            if (parsearDecimal(texto, 2, valor) && valor > 0) { tope = valor; break; }
+            cout << ROJO << "Monto invalido: usa numeros con punto, por ejemplo 25000.00"
+                 << " (intento " << intento << " de " << MAX_INTENTOS << ")." << RESET << endl;
+        }
+        string motivo;
+        for (int intento = 1; motivo.empty(); ++intento) {
+            if (intento > MAX_INTENTOS) { cout << "Tope cancelado: falta el motivo." << endl; return; }
+            motivo = leerDatoSeguro("Motivo del tope (obligatorio): ");
+            if (motivo.find_first_not_of(" \t") == string::npos) {
+                motivo.clear();
+                cout << ROJO << "El motivo es obligatorio." << RESET << endl;
+            }
+        }
+        unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
+            "CALL 45_SP_FIJAR_TOPE_CREDITO_CLIENTE(?, ?, ?)"));
+        p->setInt(1, idCliente);
+        if (quitar) p->setNull(2, sql::DataType::DECIMAL);
+        else p->setString(2, formatearMonto(tope));
+        p->setString(3, motivo);
+        unique_ptr<sql::ResultSet> r(p->executeQuery());
+        const bool ok = r->next() && columna(r.get(), "RESULTADO") == "OK";
+        r.reset();
+        drenarResultados(p.get());
+        if (ok && quitar)
+            cout << VERDE << "Tope manual quitado: el cliente vuelve al tope de su categoria." << RESET << endl;
+        else if (ok)
+            cout << VERDE << "Tope de credito fijado: RD$" << formatearMonto(tope) << " (manual)." << RESET << endl;
+    } catch (const sql::SQLException &e) {
+        cout << ROJO << e.what() << RESET << endl;
+    } catch (const CancelarOperacionException &e) {
+        cout << "\n[!] " << e.what() << endl;
     }
 }
 

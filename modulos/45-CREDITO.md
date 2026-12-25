@@ -131,6 +131,21 @@ antigüedad. No se consulta un buró externo.
   con `P_TOPE_MANUAL NULL`. Exige `CREDITO_POLITICAS`; el motivo es obligatorio en ambos casos; el
   cliente debe tener perfil. Un rechazo no cambia nada. Devuelve `RESULTADO`, `ID_CLIENTE`, `TOPE_MANUAL`.
 
+### App: tope manual del cliente (T2 topes-credito, S5)
+
+- Ventas → "Fijar tope de credito del cliente" (solo ADMIN y GERENTE, permiso `CREDITO_POLITICAS`;
+  el rol VENDEDOR no la ve). Pide el ID del cliente, el monto en RD$ (Enter o 0 = quitar el tope
+  manual) y el motivo, obligatorio. Llama a `45_SP_FIJAR_TOPE_CREDITO_CLIENTE`; si la base rechaza
+  (por ejemplo, un monto mayor que el techo general), muestra su mensaje exacto y no cambia nada.
+  Confirmaciones: "Tope de credito fijado: RD$<monto> (manual)." y "Tope manual quitado: el cliente
+  vuelve al tope de su categoria.".
+- Al guardar el perfil en "Cotizar financiamiento" se muestra "Se le puede fiar en total hasta",
+  que ya usa el tope del cliente (manual o de categoría). Guardar el perfil no cambia el tope manual.
+- El perfil muestra, al guardarlo, la categoría, el tope y su origen: "de la categoría" o "manual"
+  con el motivo. `45_SP_MONTO_MAXIMO_FIAR` devuelve al final las columnas `CATEGORIA`, `TOPE_CATEGORIA`,
+  `TOPE_MANUAL`, `ORIGEN_TOPE` y `TOPE_MANUAL_MOTIVO` (solo si el origen es manual). Tras una vuelta atrás
+  de la migración esas columnas no existen y la app no las muestra.
+
 ### Elegibilidad, capacidad y bandas de tasa (T6a2a)
 
 `45_SP_CONDICIONES_CREDITO` determina la recomendación `B` y el perfil a partir del historial
@@ -361,6 +376,11 @@ El abono y la cotización se abren con `CREDITO_COBRAR`; el reverso, solo con `C
 manual por encima y por debajo de la categoría, el techo general, el motivo obligatorio, la guarda
 `CREDITO_POLITICAS` (VENDEDOR rechazado), que quitar el tope vuelve a la categoría, que cotizar,
 monto máximo y crear dan la misma cifra y que los contratos existentes no cambian.
+
+`db/test-topes-credito-app.sh` (T2) maneja la app por FIFO con fixtures `ZZ TOPE` (GERENTE y VENDEDOR
+con el hash del admin, borrados al salir) y cubre: VENDEDOR no ve la opción; GERENTE y ADMIN la ven y
+fijan el tope con motivo y empleado; el techo general rechaza con el mensaje exacto; quitar el tope; el
+monto de "Se le puede fiar" sigue al tope manual, y el perfil muestra categoría, tope y origen.
 
 `db/test-credito-alta.sh` (C3-A/T6a2a) cubre, en una transacción que se revierte:
 - el ejemplo del celular y el cargador, promociones y rechazos previos;

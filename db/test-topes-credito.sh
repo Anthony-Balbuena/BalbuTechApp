@@ -270,6 +270,18 @@ SELECT CONCAT('R|TOPE_QUITADO|', IFNULL(CONCAT_WS('|', IFNULL(TOPE_MANUAL, 'NULL
 SELECT 'M|MM_QUITADO'//
 CALL 45_SP_MONTO_MAXIMO_FIAR(@cli_est)//
 
+-- L5 (verificador T1): tope manual exactamente igual al techo general (100000) se acepta y se guarda.
+SET @err = NULL//
+BEGIN NOT ATOMIC
+    DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 @err = MESSAGE_TEXT;
+    CALL 45_SP_FIJAR_TOPE_CREDITO_CLIENTE(@cli_est, 100000.00, 'ZZ TT techo exacto');
+END//
+SELECT CONCAT('E|FIJ_TECHO_EXACTO|', IFNULL(@err, 'NULL'))//
+SELECT CONCAT('R|TOPE_TECHO_EXACTO|', IFNULL(CONCAT_WS('|', TOPE_MANUAL, TOPE_MANUAL_MOTIVO), 'NULL'))
+  FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = @cli_est//
+SELECT 'M|MM_TECHO_EXACTO'//
+CALL 45_SP_MONTO_MAXIMO_FIAR(@cli_est)//
+
 -- ---------- S6: contrato de referencia (ESTANDAR, antes de cualquier cambio de tope) ----------
 SET @err = NULL//
 BEGIN NOT ATOMIC
@@ -419,6 +431,9 @@ esperar "S3 el VENDEDOR rechazado no cambia el tope" "$(val TOPE_MAN_TRAS_VEND)"
 esperar "S3 quitar el tope manual con motivo" "$(err FIJ_QUITAR)" "NULL"
 esperar "S3 quitar deja TOPE_MANUAL vacio y registra quien/motivo del cambio" "$(val TOPE_QUITADO)" "NULL|ZZ TT quitar|$(val EMP_G)"
 esperar "S3 sin tope manual vuelve al de categoria (60000)" "$(fila MM_QUITADO 5,9,10)" "60000.00|60000.00|NULL"
+esperar "L5 tope manual igual al techo (100000) se acepta" "$(err FIJ_TECHO_EXACTO)" "NULL"
+esperar "L5 el tope igual al techo queda guardado con su motivo" "$(val TOPE_TECHO_EXACTO)" "100000.00|ZZ TT techo exacto"
+esperar "L5 con tope 100000 el disponible es 100000.00" "$(fila MM_TECHO_EXACTO 5)" "100000.00"
 
 # S2/S4 ELEVADO
 esperar "S2 ELEVADO: disponible = tope 30000 menos deuda viva 23954.76" "$(fila MM_ELE 5,9,10)" "6045.24|6000.00|NULL"

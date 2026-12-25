@@ -353,7 +353,13 @@ proc_label: BEGIN
            v_capacidad AS CAPACIDAD_MENSUAL, v_disponible AS DISPONIBLE_LIMITE,
            v_tasa AS TASA_REFERENCIA, v_plazo AS PLAZO_REFERENCIA,
            v_capital AS CAPITAL_POR_CAPACIDAD, v_monto AS MONTO_MAXIMO,
-           v_motivo AS MOTIVO
+           v_motivo AS MOTIVO,
+           -- (T2 topes-credito S5) categoria y origen del tope, al final: el perfil los muestra.
+           v_categoria AS CATEGORIA, v_tope_cat AS TOPE_CATEGORIA,
+           v_tope_manual AS TOPE_MANUAL, v_origen AS ORIGEN_TOPE,
+           CASE WHEN v_origen = 'MANUAL' THEN
+               (SELECT P.TOPE_MANUAL_MOTIVO FROM PERFIL_CREDITO_CLIENTE P WHERE P.ID_CLIENTE = P_ID_CLIENTE)
+           END AS TOPE_MANUAL_MOTIVO
       FROM CLIENTES C WHERE C.ID_CLIENTE = P_ID_CLIENTE;
 END //
 

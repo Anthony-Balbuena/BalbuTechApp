@@ -49,6 +49,11 @@ struct PlanFiado {
 bool seleccionarClienteCredito(int &idCliente);
 bool cotizarFinanciamiento(const std::vector<LineaFiado> &lineas, int idCliente, PlanFiado &plan);
 
+// (T2, topes-credito S5) Opcion "Fijar tope de credito del cliente" (CREDITO_POLITICAS).
+// Pide cliente, monto (Enter o 0 = quitar el tope manual) y motivo obligatorio; la base
+// guarda el tope con el motivo y el empleado, o rechaza y no cambia nada.
+void fijarTopeCreditoUI();
+
 // Corre dentro de la transaccion del cierre. false = revertir todo.
 bool registrarFiado(int idVenta, int idEmpleado, PlanFiado &plan);
 

@@ -45,7 +45,8 @@ enum class AccionVenta {
     VentaRapida, VerVentaIVA, CancelarVenta, AnularPago, Devolucion,
     ReporteRango, CierreCaja, Ganancias, CobrarVenta, ReportePeriodo,
     GananciasPeriodo, Garantias, Historial, ExportarWeb, CobrarCuota, ReimprimirRecibo,
-    ReversarAbono, CarteraCredito, EstadoCuentaCredito, CotizarCredito, AsignarFactura, Volver
+    ReversarAbono, CarteraCredito, EstadoCuentaCredito, CotizarCredito, AsignarFactura,
+    FijarTopeCredito, Volver
 };
 
 struct OpcionVenta {
@@ -96,6 +97,8 @@ static const vector<OpcionVenta>& opcionesVentas() {
         // Factura de un numero ya asignado (SP_ASIGNAR_FACTURA_VENTA, GESTIONAR_VENTAS).
         // Va antes de Volver: no renumera las opciones que ya existian.
         {"Asignar factura de venta",     {"GESTIONAR_VENTAS"},  AccionVenta::AsignarFactura},
+        // (T2, topes-credito S5) Tope manual del cliente: ADMIN y GERENTE (CREDITO_POLITICAS).
+        {"Fijar tope de credito del cliente", {"CREDITO_POLITICAS"}, AccionVenta::FijarTopeCredito},
         {"Volver al Menu Principal",     {},                    AccionVenta::Volver}
     };
     return opciones;
@@ -2715,6 +2718,7 @@ void ejecutarSubmenuVentas() {
             case AccionVenta::EstadoCuentaCredito: verEstadoCuentaCreditoUI(); break;
             case AccionVenta::CotizarCredito:   cotizarFinanciamientoUI(); break;
             case AccionVenta::AsignarFactura:   asignarFacturaVentaUI(); break;
+            case AccionVenta::FijarTopeCredito: fijarTopeCreditoUI(); break;
         case AccionVenta::Volver:           return;
         }
         pausar();
