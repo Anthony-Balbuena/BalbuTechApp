@@ -180,6 +180,12 @@ VALUES (@cli, 80000.00, CURDATE() - INTERVAL 24 MONTH, @emp_v),
        (@cli_limite, 16666.67, CURDATE() - INTERVAL 24 MONTH, @emp_v),
        (@cli_tasa_baja, 16333.34, CURDATE() - INTERVAL 24 MONTH, @emp_v),
        (@cli_quincenal, 16430.00, CURDATE() - INTERVAL 24 MONTH, @emp_v)//
+-- T1 topes-credito: esta prueba mide capacidad, bandas y el tope general (100,000), no la
+-- categoria. Desde T1 la categoria ESTANDAR topa en 60,000; el tope manual de 100,000 deja
+-- el escenario como estaba. Los topes por categoria los prueba db/test-topes-credito.sh.
+UPDATE PERFIL_CREDITO_CLIENTE SET TOPE_MANUAL = 100000.00, TOPE_MANUAL_MOTIVO = 'FIXTURE ALTA: TOPE GENERAL',
+       TOPE_MANUAL_EMPLEADO = @emp_g, TOPE_MANUAL_FECHA = NOW()
+ WHERE ID_CLIENTE IN (@cli, @cli2, @cli_bajo, @cli_corto, @cli_limite, @cli_tasa_baja, @cli_quincenal)//
 INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('ZZCRA EFECTIVO')//
 SET @met = LAST_INSERT_ID()//
 
@@ -563,7 +569,7 @@ SQL
     # ---------- S27: monto maximo a fiar (al guardar el perfil) ----------
     # Matriz de prueba: politica 18 % de 1 a 13 meses; plazo maximo 12 => +3 (S29) = 21 %.
     printf "CALL SP_INSERTAR_CLIENTES('ZZ CRA CLIENTE FIAR', '8097770029', 'zzcra-cli9@test.local', NULL, '00277700009')//\nSET @cli_fiar = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700009')//\n"
-    printf "INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA) VALUES (@cli_fiar, 2735.53, CURDATE() - INTERVAL 24 MONTH, @emp_v)//\n"
+    printf "INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA) VALUES (@cli_fiar, 2735.53, CURDATE() - INTERVAL 24 MONTH, @emp_v)//\nUPDATE PERFIL_CREDITO_CLIENTE SET TOPE_MANUAL = 100000.00, TOPE_MANUAL_MOTIVO = 'FIXTURE ALTA: TOPE GENERAL', TOPE_MANUAL_EMPLEADO = @emp_g, TOPE_MANUAL_FECHA = NOW() WHERE ID_CLIENTE = @cli_fiar//\n"
     # El monto lee el ingreso: exige CREDITO_VENDER con una sesion real (vendedor).
     printf "CALL SP_LOGIN_AUTENTICAR('zzcra_vend', 'dk-zzcra')//\nSET @id_u = (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO = 'zzcra_vend')//\nSET @TOKEN_SESION = (SELECT TOKEN FROM SESIONES WHERE ID_USUARIO = @id_u AND EXPIRA > NOW() ORDER BY EXPIRA DESC LIMIT 1)//\nSET @ID_USUARIO_ACTUAL = @id_u//\nSET @ID_EMPLEADO_ACTUAL = @emp_v//\n"
     # S18 dejo el incremento en 0; S27 usa el valor real de la politica (S29).
@@ -610,10 +616,10 @@ espera S29R12 "APLICA${T}NULL${T}ESTANDAR${T}15.375000${T}12.375000${T}20.375000
 espera S29BAJA "NO_APLICA${T}EL CLIENTE NO APLICA PARA ESA TASA; USE LA RECOMENDADA O PRUEBE OTRA DENTRO DE LA BANDA.${T}ESTANDAR${T}13.375000${T}10.375000${T}18.375000${T}24000.00${T}0${T}NULL" "S29 rechaza bajo el minimo incrementado"
 espera S29CERO "APLICA${T}NULL${T}ESTANDAR${T}12.375000${T}9.375000${T}17.375000${T}24000.00${T}0${T}NULL" "S29 incremento cero conserva banda anterior"
 espera S29TOPE "APLICA${T}NULL${T}ESTANDAR${T}999.999999${T}999.999999${T}999.999999${T}24000.00${T}0${T}NULL" "S29 el incremento se topa en 999.999999 sin desbordar"
-espera_sin_id F1 "00277700009${T}ZZ CRA CLIENTE FIAR${T}820.66${T}100000.00${T}21.000000${T}12${T}8813.51${T}8500.00${T}NULL" "S27 capital por capacidad 8813.51 se redondea hacia abajo a 8500.00"
-espera_sin_id F2 "00277700009${T}ZZ CRA CLIENTE FIAR${T}300000.00${T}100000.00${T}21.000000${T}12${T}3221864.90${T}100000.00${T}NULL" "S27 con ingreso alto manda el limite por cliente"
-espera_sin_id F40 "00277700009${T}ZZ CRA CLIENTE FIAR${T}NULL${T}NULL${T}NULL${T}12${T}NULL${T}NULL${T}EL CLIENTE TIENE MENOS DE 6 MESES EN SU EMPLEO ACTUAL: NO CALIFICA PARA VENTA FIADA." "S40 sin antiguedad suficiente no hay monto"
-espera_sin_id F3 "00277700009${T}ZZ CRA CLIENTE FIAR${T}NULL${T}NULL${T}NULL${T}12${T}NULL${T}NULL${T}EL CLIENTE NO TIENE PERFIL DE CREDITO COMPLETO." "S27 sin perfil no hay monto"
+espera_sin_id F1 "00277700009${T}ZZ CRA CLIENTE FIAR${T}820.66${T}100000.00${T}21.000000${T}12${T}8813.51${T}8500.00${T}NULL${T}ESTANDAR${T}60000.00${T}100000.00${T}MANUAL${T}FIXTURE ALTA: TOPE GENERAL" "S27 capital por capacidad 8813.51 se redondea hacia abajo a 8500.00"
+espera_sin_id F2 "00277700009${T}ZZ CRA CLIENTE FIAR${T}300000.00${T}100000.00${T}21.000000${T}12${T}3221864.90${T}100000.00${T}NULL${T}ESTANDAR${T}60000.00${T}100000.00${T}MANUAL${T}FIXTURE ALTA: TOPE GENERAL" "S27 con ingreso alto manda el limite por cliente"
+espera_sin_id F40 "00277700009${T}ZZ CRA CLIENTE FIAR${T}NULL${T}NULL${T}NULL${T}12${T}NULL${T}NULL${T}EL CLIENTE TIENE MENOS DE 6 MESES EN SU EMPLEO ACTUAL: NO CALIFICA PARA VENTA FIADA.${T}NULL${T}NULL${T}NULL${T}NULL${T}NULL" "S40 sin antiguedad suficiente no hay monto"
+espera_sin_id F3 "00277700009${T}ZZ CRA CLIENTE FIAR${T}NULL${T}NULL${T}NULL${T}12${T}NULL${T}NULL${T}EL CLIENTE NO TIENE PERFIL DE CREDITO COMPLETO.${T}NULL${T}NULL${T}NULL${T}NULL${T}NULL" "S27 sin perfil no hay monto"
 F4="$(fila F4 | cut -f9,10)"
 if [ "$F4" = "NULL${T}NO HAY TASA BASE EN LA POLITICA PARA CALCULAR EL MONTO." ]; then echo "OK: S27 sin tasa base no inventa un monto"; else echo "FALLO: S27 sin tasa base (obtenido: $F4)" >&2; fallos=$((fallos + 1)); fi
 espera Q1 "OK${T}NULL${T}32000.00${T}3400.00${T}28600.00${T}12.375000${T}12${T}0" "S19 ejemplo: inicial minima 3,400 y tasa 12.375 %"

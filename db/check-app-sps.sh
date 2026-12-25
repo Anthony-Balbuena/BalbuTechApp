@@ -236,6 +236,8 @@ SP_CONTAR_MOVIMIENTOS|INVENTARIO_VER
 45_SP_REGISTRAR_ABONO|CREDITO_COBRAR
 45_SP_COTIZAR_CANCELACION|CREDITO_COBRAR
 45_SP_REVERSAR_ABONO|CREDITO_REVERSAR
+# (T1 topes-credito, S3) Tope manual del cliente: fijar o quitar exige CREDITO_POLITICAS.
+45_SP_FIJAR_TOPE_CREDITO_CLIENTE|CREDITO_POLITICAS
 MAPEO
 if [ "$mal_mapeo" -gt 0 ]; then
   echo "Mapeo rutina->permiso: $mal_mapeo rutina(s) con el permiso equivocado." >&2

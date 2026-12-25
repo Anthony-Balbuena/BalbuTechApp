@@ -403,7 +403,8 @@ ced2="$(N "SELECT CEDULA FROM CLIENTES WHERE ID_CLIENTE=$cli2;")"
 p4="$(sed 's/\x1b\[[0-9;]*m//g' "$out4")"
 printf '%s\n' "$p4" | grep -qF "Cliente #$cli2 | Cedula $ced2 | ZZ POSCRED DOS" && ok "S27 muestra ID, cedula y nombre al guardar el perfil" || fallo "S27 perfil" "no mostro ID, cedula y nombre"
 printf '%s\n' "$p4" | grep -qxF 'Puede pagar por mes hasta: RD$30000.00 (30% del ingreso menos lo que ya paga)' && ok "S38 muestra capacidad mensual" || fallo "S38 perfil" "no mostro capacidad mensual"
-printf '%s\n' "$p4" | grep -qxF 'Limite de credito disponible: RD$100000.00' && ok "S38 muestra limite disponible" || fallo "S38 perfil" "no mostro limite disponible"
+# topes-credito (T1/S4): el limite disponible es el tope de su categoria (ESTANDAR 60000 sin historial), no el techo general.
+printf '%s\n' "$p4" | grep -qxF 'Limite de credito disponible: RD$60000.00' && ok "S38 muestra limite disponible (tope de categoria)" || fallo "S38 perfil" "no mostro limite disponible"
 printf '%s\n' "$p4" | grep -qE '^(Se le puede fiar en total hasta: RD\$[0-9]+00\.00|No se puede calcular cuanto se le puede fiar en total: .+)$' && ok "S27 muestra el monto a fiar (multiplo de 500) o el motivo" || fallo "S27 perfil" "no mostro el monto a fiar"
 
 # Una candidata rechazada no sustituye la recomendada.
