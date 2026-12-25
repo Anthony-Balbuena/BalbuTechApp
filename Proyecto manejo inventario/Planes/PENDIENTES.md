@@ -1,7 +1,7 @@
 # PENDIENTES
 
 > Solo trabajo pendiente, bloqueado o que requiere una decisión. Lo completado y su evidencia se quitaron de este archivo.
-> Revisado: 28/12/2026. Confirmá en la base viva o con el responsable los puntos que dependen de datos/decisiones externas.
+> Revisado: 24/12/2026. Confirmá en la base viva o con el responsable los puntos que dependen de datos/decisiones externas.
 
 ## 🔴 P0 — Datos reales y validación
 
@@ -30,7 +30,7 @@
 - [x] ~~8 SP exigidos por `db/check-app-sps.sh` sin uso en la app~~ 23/12/2026: retirados 7 (`SP_REPORTE_STOCK_CRITICO`, `SP_KARDEX_PRODUCTO`, `SP_KARDEX_TODOS`, `SP_COMPRAS_ULTIMAS`, `SP_REPORTE_VENTAS`, `SP_BUSCAR_MARCA`, `SP_LISTAR_MARCAS`; migración `2026-12-27-retirar-sp-viejos`). Se conserva `SP_ESTADO_BLOQUEO_LOGIN` (lo verifican las pruebas de seguridad).
 - [ ] SP usados solo por tests: `6_SP_CONSULTAR_HISTORIAL_REGISTRO` y `6_SP_LISTAR_AUDITORIA_GENERAL` ya los usa la pantalla Accesos → Auditoria del sistema (23/12/2026). Quedan por decidir, sin apuro: `SP_LIMPIAR_AUDITORIA` (cuánto tiempo guardar la auditoría) y `SP_AUMENTO_POR_CARGO` (aumentos por cargo); por ahora se conservan.
 - [x] ~~Conectar `SP_ANIVERSARIOS_MES`, `SP_BUSQUEDA_RAPIDA_EMPLEADOS`, `SP_LISTAR_ROLES` y `SP_BUSCAR_USUARIOS_FILTRADO`; retirar `SP_LISTAR_CLIENTES` y `1_SP_CATEGORIAS_POR_FECHA`~~ 28/12/2026: integraciones en `24c465c` y retiros con migración/rollback en `b1a4cab`; prueba FIFO QA y pruebas RED/GREEN/rollback/reaplicación pasaron. La revisión T3 quedó aprobada; la corrección de revisión T2 sigue pendiente abajo.
-- [ ] Cerrar la revisión nativa del corte T2 (`24c465c`): el revisor encontró que la documentación del resultado de búsqueda dice `ID` mientras el SP/C++ usan `ID_EMPLEADO`; el plan de corrección requiere corregir la documentación, pero el binding de captura fue rechazado y la revisión no quedó aprobada.
+- [x] ~~Cerrar la revisión nativa del corte T2 (`24c465c`)~~ 24/12/2026: documentación corregida a `ID_EMPLEADO` (`3ed3087`), revisión aprobada; mergeado en el PR #7 y aplicado en producción con el pase de retiro de SP.
 - [ ] Cumpleaños reales: decidir una fuente autorizada de fecha de nacimiento y sus requisitos de privacidad antes de crear un campo o pantalla. `EMPLEADOS` no tiene esa fuente; la pantalla implementada muestra aniversarios laborales, no cumpleaños.
 - [ ] Resolver los cuatro SP todavía sin destino definido: `SP_CONSULTAR_EMPLEADOS`, `SP_REPORTE_NOMINA_TOTAL`, `SP_CONSULTAR_EMPLEADOS_DE_VACACIONES` y `SP_REPORTE_DIAS_CONSUMIDOS`. Evitar duplicar decisiones entre este inventario y P-6.
   - 23/12/2026: `SP_OBTENER_LOG_USUARIOS` ya lo usa Accesos → Log de usuarios; `SP_CONSULTAR_EMPLEADOS` se conserva para la prueba de permisos; `SP_REPORTE_NOMINA_TOTAL` se conserva hasta decidir la nómina; los de vacaciones quedan por evaluar.
@@ -40,6 +40,15 @@
 - `SP_ACTUALIZAR_BONO` está desconectado intencionalmente: corregir un bono sin historial se considera peor que anularlo y volver a registrarlo. `SP_REGISTRAR_LIQUIDACION` sigue sin pantalla mientras el módulo 16 está parqueado.
 - Ya no forman parte de este pendiente los cinco SP de Compras ni `SP_ACTUALIZAR_VACACIONES`: sus pantallas quedaron implementadas.
 
+### 4b. Facturas de venta — analizar (dueño)
+
+- [ ] Sentarse a analizar cómo deben quedar las facturas de venta. Hoy cada venta tiene su número interno (`ID_VENTA`) pero **no tiene factura**: el sistema no genera ni imprime factura de venta, y `VENTAS.FACTURA` es opcional; se carga a mano con Ventas → «Asignar factura de venta» (número de una factura emitida por fuera, por ejemplo de talonario).
+- Decisión del 24/12/2026: dejarlo así hasta tener el módulo de NCF (ver P3). Opciones a evaluar entonces: comprobante interno impreso por venta (no fiscal, basado en `ID_VENTA`) y/o factura fiscal con NCF.
+
+### 4c. Crédito: tasas y promociones
+
+- [ ] La base real no tiene filas en `TASAS_CREDITO` ni `PROMOCIONES_CREDITO`: cotizar una venta fiada responde `NO HAY TASA` hasta cargarlas. Definir tasa base, mínima, máxima, variación por plazo y promociones, y cargarlas en una rama aparte.
+
 ## 🟡 P2 — Operación y mantenimiento
 
 ### 5. Pendientes operativos
@@ -48,21 +57,26 @@
 - [ ] Revisar la exposición aceptada de PII: el sidecar `.borrador` guarda datos en texto plano junto al HTML. Decidir si se mantiene o si se requiere una mitigación.
 - [ ] Definir si hace falta listado, renombre o limpieza de `contratos/firmados/`; actualmente RRHH lo administra a mano.
 - [ ] P-6: decidir si se cablea o retira lo construido y no cableado. Resolverlo junto con el inventario del ítem 5 para mantener una sola lista de decisiones.
+- [ ] Limpiar el servidor real: hay bases viejas (`BALBU_TECH_TEST`, `BALBU_TECH_CONSOLIDACION`, `BALBU_TECH_CONSOLIDACION_PRE`, `scratch_grants`) y `balbu_app@'%'` conserva grants sobre ellas. Respaldar antes de borrar.
+- [ ] Alinear `modulos/` con producción (lo marca `db/verificar-esquema.sh`): orden de columnas de `PAGOS` y `PAGOS_COMPRA`, nombres de los CHECK de `POLITICAS_CREDITO`, cuerpo de `22_SP_AGREGAR_DETALLE_COMPRA` y el SP sobrante `SP_ACTUALIZAR_CONFIGURACION_EMPRESA` (existe en la base, no en el repo). En los pases, `verificar-esquema` sale con 1044 porque `balbu_admin` no puede crear su base temporal: es informativo.
+- [ ] Mejoras de los scripts de pase (avisos de revisión, no bloquean): detectar una base migrada a medias por algo más que las marcas, validar el archivo de grants antes del plan B y validar `DB_APP_USER` antes de usarlo en SQL.
+- [ ] Rama local `fix/secure-salary-vacation-validation`: su contenido ya está en `main` (o superado); queda abierta en `~/orca/workspaces/BalbuTechApp/mizuchi`. Borrarla al cerrar esa carpeta.
 
 ### 6. Pase a producción (crédito, caja y formularios)
 
-- [ ] Merge a `main` en este orden: `feat/credito-cuotas` → `feat/formularios-sin-perder-datos` → `fix/pruebas-rotas` → `fix/avisos-revision` (cada una sale de la anterior).
-- [ ] Guía de instalación en la tienda: respaldo, migraciones `db/migraciones/2026-12-16-*` a `2026-12-26-turno-venta-bloqueo` en orden de fecha, después `python3 db/injectar-guardas.py BALBU_TECH --aplicar`, `db/aplicar-grants.sh`, `db/verificar-esquema.sh` y `db/verificar-orden-triggers.sh`; la app nueva se instala al mismo tiempo (varias migraciones cambian firmas de SP). Desde `2026-12-25-caja-abierta-para-vender`, para vender hay que abrir la caja.
+- [x] ~~Merge a `main` y pase~~ 24/12/2026: PRs #2–#9 mergeados. Pase grande con `db/pase-produccion.sh` (guía `db/PASE-PRODUCCION.md`; migraciones en orden de autoría, no por nombre) y pase de retiro de SP con `db/pase-retiro-sp.sh` (guía `db/PASE-RETIRO-SP.md`), ambos sin errores. Respaldos en `~/pase-produccion-*` y `~/pase-retiro-sp-*`. Para vender hay que abrir la caja.
+- [ ] Tras el PR #8 (Asignar factura de venta): re-aplicar grants con `sudo env DB_ROOT_PASSWORD=socket-sudo DB_APP_USER=balbu_app bash db/aplicar-grants.sh BALBU_TECH` y verificar con `--verificar` (debe decir `LISTO`).
 
 ### 7. Pruebas
 
 - [ ] `db/test-compra-factura.sh` y `db/test-compras-cierre-atomico.sh` clonan la base y exigen `DB_ROOT_PASSWORD` (crear bases): no corren en el laboratorio con la cuenta admin.
 - [ ] `db/test-credito-abonos-concurrencia.sh` necesita un turno abierto por una persona (fixture persistente): no corre si la caja del laboratorio está cerrada.
 - [ ] `db/test-credito-cobro-app.sh` necesita `LAB_VENDOR_USER`/`LAB_VENDOR_PASSWORD`; `db/run-all-tests.sh` la deja, junto con las tres anteriores, en la lista de condiciones especiales.
+- [ ] `db/test-menus-por-rol.sh` falla en dos líneas que ya fallaban en `main`: `PRUEBA_EMP_VER` y `SUBGERENTE` ven 4 opciones en Empleados donde la prueba espera 3. Decidir si cambió el menú (actualizar la prueba) o hay un permiso de más.
 
 ## 🔵 P3 — Bloqueado, fuera de alcance o condicional
 
-- [ ] **NCF / comprobante fiscal DGII:** bloqueado hasta completar en la oficina virtual la autorización y asignación de secuencia. La app no debe inventar números.
+- [ ] **NCF / comprobante fiscal DGII:** bloqueado hasta completar en la oficina virtual la autorización y asignación de secuencia, y hasta agregar el módulo de NCF al proyecto. La app no debe inventar números. Ver 4b (facturas de venta).
 - [ ] **API para la web:** implementar `GET /api/reporte` usando el mismo SP y conectar `fetch` en `index.html`; hoy la web es estática y usa datos simulados.
 - [ ] **Lector biométrico:** bloqueado por falta de equipo y decisión entre opciones A/B. El punto de integración existente es `marcarAsistenciaAuto()`, que toma `sesionActual.idEmpleado`.
 - [ ] **Permisos por cargo:** decidir si se necesita separar reclutamiento (12) de contrataciones (13/14/15); hoy es una convención del flujo y está fuera de alcance.
