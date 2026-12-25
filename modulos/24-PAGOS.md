@@ -55,7 +55,6 @@ bruto de `VISTA_VENTA_CON_IVA` (43) y de `SP_REPORTE_PERIODO`.
 | `ID_EMPLEADO` | `INT` | NOT NULL, FK → `EMPLEADOS` | **Quién cobró** (P8, 06/10/2026). |
 | `MONTO` | `DECIMAL(10,2)` | NOT NULL, CHECK `> 0` | Lo que **se aplica** a la venta. |
 | `MONTO_RECIBIDO` | `DECIMAL(10,2)` | NULL, CHECK `>= MONTO` | Lo que el cliente **entregó**, para el vuelto (P9, 07/10/2026). |
-| `CLAVE_IDEMPOTENCIA` | `CHAR(36)` | NOT NULL, UNIQUE | Identifica el intento de pago; permite devolver el resultado previo ante un reintento idéntico. |
 | `FECHA` | `TIMESTAMP` | NOT NULL, DEFAULT `CURRENT_TIMESTAMP` | Cuándo. |
 | `ESTADO` | `ENUM('ACTIVO','ANULADO')` | NOT NULL, DEFAULT `ACTIVO` | (T4a, 20/12/2026) Un pago se **anula, no se borra**. Todo total (`SUM`) cuenta solo `ACTIVO`. |
 | `ID_TURNO` | `INT` | NULL, FK → `TURNO_CAJA` | (T4a) Turno de caja en que se cobró. Lo usan los abonos (S12) y su reverso (S13). |
@@ -64,6 +63,7 @@ bruto de `VISTA_VENTA_CON_IVA` (43) y de `SP_REPORTE_PERIODO`.
 | `MOTIVO_ANULACION` | `VARCHAR(255)` | NULL | (T4a) Motivo (obligatorio en el reverso de un abono). |
 | `SALDO_RESTANTE` | `DECIMAL(12,2)` | NULL | (T4a, recibo) Saldo del contrato **al momento del cobro** (solo abonos). Un replay devuelve esta foto. |
 | `CONTRATO_ESTADO_COBRO` | `VARCHAR(20)` | NULL | (T4a, recibo) Estado del contrato al cobrar (solo abonos). |
+| `CLAVE_IDEMPOTENCIA` | `CHAR(36)` | NOT NULL, UNIQUE | Identifica el intento de pago; permite devolver el resultado previo ante un reintento idéntico. |
 
 `CK_PAGO_ANULACION`: un pago `ACTIVO` no tiene fecha ni quién anuló; uno `ANULADO`
 las tiene siempre. Cambios en `PAGOS`: migración `2026-12-20-credito-abonos.sql`, con rollback.

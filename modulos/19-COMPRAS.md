@@ -325,8 +325,8 @@ compra con `TOTAL = 100` e ITBIS de 18 exige **118** de pagos para quedar
 | `TIPO` | `ENUM('PAGO','NOTA_CREDITO')` | NOT NULL, DEFAULT `'PAGO'` | Naturaleza del movimiento. |
 | `MONTO` | `DECIMAL(10,2)` | NOT NULL, CHECK `<> 0` | Positivo en `PAGO`, **negativo** en `NOTA_CREDITO`. |
 | `OBSERVACION` | `VARCHAR(100)` | NULL | Motivo; **obligatorio** en notas de crédito. |
-| `CLAVE_IDEMPOTENCIA` | `CHAR(36)` | NOT NULL, UNIQUE | Identifica el intento; un reintento idéntico no crea otro movimiento. |
 | `FECHA` | `TIMESTAMP` | NOT NULL, DEFAULT `CURRENT_TIMESTAMP` | Cuándo. |
+| `CLAVE_IDEMPOTENCIA` | `CHAR(36)` | NOT NULL, UNIQUE | Identifica el intento; un reintento idéntico no crea otro movimiento. |
 
 **Índices:** `IX_PAGOS_COMPRA_COMPRA` (estado de cuenta de una compra),
 `IX_PAGOS_COMPRA_FECHA` (cierre de caja y reportes del día) y
