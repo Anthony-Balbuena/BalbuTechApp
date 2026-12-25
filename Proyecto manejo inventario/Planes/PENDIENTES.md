@@ -57,22 +57,24 @@
 - [ ] Revisar la exposición aceptada de PII: el sidecar `.borrador` guarda datos en texto plano junto al HTML. Decidir si se mantiene o si se requiere una mitigación.
 - [ ] Definir si hace falta listado, renombre o limpieza de `contratos/firmados/`; actualmente RRHH lo administra a mano.
 - [ ] P-6: decidir si se cablea o retira lo construido y no cableado. Resolverlo junto con el inventario del ítem 5 para mantener una sola lista de decisiones.
-- [ ] Limpiar el servidor real: hay bases viejas (`BALBU_TECH_TEST`, `BALBU_TECH_CONSOLIDACION`, `BALBU_TECH_CONSOLIDACION_PRE`, `scratch_grants`) y `balbu_app@'%'` conserva grants sobre ellas. Respaldar antes de borrar.
-- [ ] Alinear `modulos/` con producción (lo marca `db/verificar-esquema.sh`): orden de columnas de `PAGOS` y `PAGOS_COMPRA`, nombres de los CHECK de `POLITICAS_CREDITO`, cuerpo de `22_SP_AGREGAR_DETALLE_COMPRA` y el SP sobrante `SP_ACTUALIZAR_CONFIGURACION_EMPRESA` (existe en la base, no en el repo). En los pases, `verificar-esquema` sale con 1044 porque `balbu_admin` no puede crear su base temporal: es informativo.
+- [x] ~~Limpiar el servidor real~~ 25/12/2026: de las bases viejas solo existía `BALBU_TECH_TEST` (se conserva: es la base de pruebas local que usan F5 "Linux, TEST" y `db/test-*.sh`). Se revocaron 106 permisos sueltos de `balbu_app` y `balbu_admin` sobre `BALBU_TECH_CONSOLIDACION`, `BALBU_TECH_CONSOLIDACION_PRE` y `scratch_grants`, que ya no existían.
+- [x] ~~Alinear `modulos/` con producción~~ 25/12/2026: PR #12 (orden de columnas de `PAGOS`/`PAGOS_COMPRA`), PR #13 (`SP_ACTUALIZAR_CONFIGURACION_EMPRESA` en `modulos/33`; migración `2026-12-29-alinear-compras-checks` que recrea `22_SP_AGREGAR_DETALLE_COMPRA` y renombra los CHECK a `CK_POLITICA_INCREMENTO_*`), aplicada con `db/pase-alinear-compras.sh` (respaldo `~/pase-alinear-compras-*`). En los pases, `verificar-esquema` sale con 1044 porque `balbu_admin` no puede crear su base temporal: es informativo.
+- [ ] Sembrar el permiso `GESTIONAR_CONFIGURACION` en `modulos/36` para instalaciones desde cero (producción ya lo tiene; sin él, `mapear-permisos` no mapea `SP_ACTUALIZAR_CONFIGURACION_EMPRESA`). Aviso R3-001: ese SP recibe `VARCHAR(100)`, así que un texto más largo se corta antes de su validación de largo; hoy nadie lo llama.
 - [ ] Mejoras de los scripts de pase (avisos de revisión, no bloquean): detectar una base migrada a medias por algo más que las marcas, validar el archivo de grants antes del plan B y validar `DB_APP_USER` antes de usarlo en SQL.
+- [ ] Venta de prueba del 24/12/2026 (prueba de humo tras el pase) quedó en la base real, con su turno 1 ya cerrado. Decidir si se anula o devuelve desde la app.
 - [ ] Rama local `fix/secure-salary-vacation-validation`: su contenido ya está en `main` (o superado); queda abierta en `~/orca/workspaces/BalbuTechApp/mizuchi`. Borrarla al cerrar esa carpeta.
 
 ### 6. Pase a producción (crédito, caja y formularios)
 
 - [x] ~~Merge a `main` y pase~~ 24/12/2026: PRs #2–#9 mergeados. Pase grande con `db/pase-produccion.sh` (guía `db/PASE-PRODUCCION.md`; migraciones en orden de autoría, no por nombre) y pase de retiro de SP con `db/pase-retiro-sp.sh` (guía `db/PASE-RETIRO-SP.md`), ambos sin errores. Respaldos en `~/pase-produccion-*` y `~/pase-retiro-sp-*`. Para vender hay que abrir la caja.
-- [ ] Tras el PR #8 (Asignar factura de venta): re-aplicar grants con `sudo env DB_ROOT_PASSWORD=socket-sudo DB_APP_USER=balbu_app bash db/aplicar-grants.sh BALBU_TECH` y verificar con `--verificar` (debe decir `LISTO`).
+- [x] ~~Tras el PR #8 (Asignar factura de venta): re-aplicar grants~~ 24/12/2026: hecho por el dueño con `db/aplicar-grants.sh` por `sudo`.
 
 ### 7. Pruebas
 
 - [ ] `db/test-compra-factura.sh` y `db/test-compras-cierre-atomico.sh` clonan la base y exigen `DB_ROOT_PASSWORD` (crear bases): no corren en el laboratorio con la cuenta admin.
 - [ ] `db/test-credito-abonos-concurrencia.sh` necesita un turno abierto por una persona (fixture persistente): no corre si la caja del laboratorio está cerrada.
 - [ ] `db/test-credito-cobro-app.sh` necesita `LAB_VENDOR_USER`/`LAB_VENDOR_PASSWORD`; `db/run-all-tests.sh` la deja, junto con las tres anteriores, en la lista de condiciones especiales.
-- [ ] `db/test-menus-por-rol.sh` falla en dos líneas que ya fallaban en `main`: `PRUEBA_EMP_VER` y `SUBGERENTE` ven 4 opciones en Empleados donde la prueba espera 3. Decidir si cambió el menú (actualizar la prueba) o hay un permiso de más.
+- [x] ~~`db/test-menus-por-rol.sh` con 2 fallas en Empleados~~ 25/12/2026 (PR #11): el menú cambió a propósito («Aniversarios laborales del mes», `EMPLEADOS_VER`); la prueba ahora espera 4 opciones y pasa completa.
 
 ## 🔵 P3 — Bloqueado, fuera de alcance o condicional
 
