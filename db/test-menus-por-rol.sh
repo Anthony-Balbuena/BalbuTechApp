@@ -274,8 +274,9 @@ fi
 
 # ---------------------------------------------------------------------------
 # Submenu Empleados con permisos finos (22/10/2026): un rol con SOLO
-# EMPLEADOS_VER ve Empleados en el menu principal y, adentro, solo las dos
-# acciones de consulta mas Volver.
+# EMPLEADOS_VER ve Empleados en el menu principal y, adentro, solo las tres
+# acciones de consulta (Buscar, Listar y Aniversarios laborales, todas con
+# EMPLEADOS_VER, empleados.cpp:57-58) mas Volver.
 # ---------------------------------------------------------------------------
 ROL_EMP="PRUEBA_EMP_VER"
 USR_EMP="prueba_emp_ver"
@@ -300,8 +301,8 @@ fallos_previos=$fallos
 salida_emp="$TMP/out-empleados-ver.txt"
 # Entrada: Enter del "Presione Enter", 1 = Empleados (con este rol es la
 # primera opcion visible: el menu queda Empleados y Cerrar
-# sesion), 3 = Volver en un submenu de 3 opciones.
-printf '\n1\n3\n' | BALBU_USER="$USR_EMP" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+# sesion), 4 = Volver en un submenu de 4 opciones.
+printf '\n1\n4\n' | BALBU_USER="$USR_EMP" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_emp" 2>&1
 rc_emp=$?
 
@@ -330,11 +331,11 @@ else
     # Solo la primera tirada del submenu (titulo -> linea de cierre).
     submenu_emp=$(awk '/=== MODULO DE EMPLEADOS ===/{f=1} f{print} /^=============================$/ && f{exit}' "$salida_emp")
     n_sub_emp=$(printf '%s\n' "$submenu_emp" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_emp" -ne 3 ]; then
-        echo "FALLO $ROL_EMP: $n_sub_emp opciones en el submenu, se esperaban 3"
+    if [ "$n_sub_emp" -ne 4 ]; then
+        echo "FALLO $ROL_EMP: $n_sub_emp opciones en el submenu, se esperaban 4"
         fail=1; fallos=$((fallos+1))
     fi
-    for label in "Buscar Empleado" "Listar Empleados" "Volver al Menu Principal"; do
+    for label in "Buscar Empleado" "Listar Empleados" "Aniversarios laborales del mes" "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_emp" | grep -Fq "$label"; then
             echo "FALLO $ROL_EMP: falta la opcion '$label' en el submenu"
             fail=1; fallos=$((fallos+1))
@@ -352,7 +353,7 @@ else
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK $ROL_EMP (2 opciones en el menu principal y 3 en el submenu)"
+        echo "OK $ROL_EMP (2 opciones en el menu principal y 4 en el submenu)"
     fi
 fi
 
@@ -1130,11 +1131,12 @@ fi
 # ---------------------------------------------------------------------------
 # SUBGERENTE en Empleados (23/10/2026): conserva el item con EMPLEADOS_VER.
 # Entrada: Enter del "Presione Enter", 2 = Empleados (su menu queda Asistencia,
-# Empleados, ...), 3 = Volver en un submenu de 3 opciones.
+# Empleados, ...), 4 = Volver en un submenu de 4 opciones (la 3 es
+# Aniversarios laborales del mes, con EMPLEADOS_VER).
 # ---------------------------------------------------------------------------
 fallos_previos=$fallos
 salida_sub_emp="$TMP/out-empleados-subgerente.txt"
-printf '\n2\n3\n' | BALBU_USER="prueba_r7_sub" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+printf '\n2\n4\n' | BALBU_USER="prueba_r7_sub" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_sub_emp" 2>&1
 rc_sub_emp=$?
 
@@ -1147,11 +1149,11 @@ elif [ "$rc_sub_emp" -ne 0 ]; then
 else
     submenu_sub_emp=$(awk '/=== MODULO DE EMPLEADOS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida_sub_emp")
     n_sub_sub_emp=$(printf '%s\n' "$submenu_sub_emp" | grep -c '^[0-9]\+\. ' || true)
-    if [ "$n_sub_sub_emp" -ne 3 ]; then
-        echo "FALLO SUBGERENTE/Empleados: $n_sub_sub_emp opciones, se esperaban 3"
+    if [ "$n_sub_sub_emp" -ne 4 ]; then
+        echo "FALLO SUBGERENTE/Empleados: $n_sub_sub_emp opciones, se esperaban 4"
         fail=1; fallos=$((fallos+1))
     fi
-    for label in "Buscar Empleado" "Listar Empleados" "Volver al Menu Principal"; do
+    for label in "Buscar Empleado" "Listar Empleados" "Aniversarios laborales del mes" "Volver al Menu Principal"; do
         if ! printf '%s\n' "$submenu_sub_emp" | grep -Fq "$label"; then
             echo "FALLO SUBGERENTE/Empleados: falta la opcion '$label'"
             fail=1; fallos=$((fallos+1))
@@ -1166,7 +1168,7 @@ else
     done
 
     if [ "$fallos" -eq "$fallos_previos" ]; then
-        echo "OK SUBGERENTE/Empleados (3 opciones, solo lectura)"
+        echo "OK SUBGERENTE/Empleados (4 opciones, solo lectura)"
     fi
 fi
 
