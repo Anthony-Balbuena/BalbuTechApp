@@ -48,3 +48,51 @@ BEGIN
     RETURN V_TASA;
 END //
 DELIMITER ;
+
+-----------------------------------------------------------------------------------------------------------------------
+-----------------------------------------[Store procedure]-------------------------------------------------------------
+-----------------------------------------------------------------------------------------------------------------------
+DELIMITER //
+DROP PROCEDURE IF EXISTS SP_ACTUALIZAR_CONFIGURACION_EMPRESA //
+/*
+SP_ACTUALIZAR_CONFIGURACION_EMPRESA
+Guarda los datos de la empresa que salen en los contratos (tienda, RNC, ciudad,
+direccion, representante y su cedula) en CONFIGURACION. Cada dato admite hasta 100
+caracteres; un valor mas largo corta con error. Vacio se guarda como cadena vacia.
+Permiso: GESTIONAR_CONFIGURACION (EXIGIR = 1 en produccion; la guarda la inyecta
+db/injectar-guardas.py, por eso el cuerpo de aqui no la lleva).
+*/
+CREATE PROCEDURE SP_ACTUALIZAR_CONFIGURACION_EMPRESA(
+    IN P_NOMBRE_TIENDA VARCHAR(100),
+    IN P_RNC VARCHAR(100),
+    IN P_CIUDAD VARCHAR(100),
+    IN P_DIRECCION_EMPRESA VARCHAR(100),
+    IN P_REPRESENTANTE VARCHAR(100),
+    IN P_CEDULA_REPRESENTANTE VARCHAR(100)
+)
+BEGIN
+    IF CHAR_LENGTH(IFNULL(P_NOMBRE_TIENDA, '')) > 100
+       OR CHAR_LENGTH(IFNULL(P_RNC, '')) > 100
+       OR CHAR_LENGTH(IFNULL(P_CIUDAD, '')) > 100
+       OR CHAR_LENGTH(IFNULL(P_DIRECCION_EMPRESA, '')) > 100
+       OR CHAR_LENGTH(IFNULL(P_REPRESENTANTE, '')) > 100
+       OR CHAR_LENGTH(IFNULL(P_CEDULA_REPRESENTANTE, '')) > 100 THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: CADA DATO DE EMPRESA ADMITE HASTA 100 CARACTERES.';
+    END IF;
+
+    INSERT INTO CONFIGURACION (CLAVE, VALOR, DESCRIPCION) VALUES
+        ('NOMBRE_TIENDA', IFNULL(P_NOMBRE_TIENDA, ''), 'Nombre que aparecerá en los tickets y contratos'),
+        ('RNC', IFNULL(P_RNC, ''), 'RNC de la empresa (contratos)'),
+        ('CIUDAD', IFNULL(P_CIUDAD, ''), 'Ciudad de la empresa (contratos)'),
+        ('DIRECCION_EMPRESA', IFNULL(P_DIRECCION_EMPRESA, ''), 'Direccion fiscal de la empresa (contratos)'),
+        ('REPRESENTANTE', IFNULL(P_REPRESENTANTE, ''), 'Representante legal que firma los contratos'),
+        ('CEDULA_REPRESENTANTE', IFNULL(P_CEDULA_REPRESENTANTE, ''), 'Cedula del representante legal')
+    ON DUPLICATE KEY UPDATE
+        VALOR = VALUES(VALOR),
+        DESCRIPCION = VALUES(DESCRIPCION);
+
+    SELECT 'EXITO: CONFIGURACION DE EMPRESA ACTUALIZADA.' AS MENSAJE;
+END
+//
+DELIMITER ;

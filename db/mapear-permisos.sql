@@ -490,3 +490,19 @@ SELECT R.ROUTINE_NAME, 'CREDITO_REVERSAR', 0
  WHERE R.ROUTINE_SCHEMA = DATABASE() AND R.ROUTINE_TYPE = 'PROCEDURE'
    AND R.ROUTINE_NAME = '45_SP_REVERSAR_ABONO'
 ON DUPLICATE KEY UPDATE PERMISO = VALUES(PERMISO);
+
+-- (29/12/2026) Configuracion de la empresa (contratos): SP_ACTUALIZAR_CONFIGURACION_EMPRESA
+-- no cae en ninguna regla del heuristico de arriba; sin esta fila una base nueva la
+-- dejaria SIN_MAPEO. Queda igual que produccion: GESTIONAR_CONFIGURACION con EXIGIR = 1.
+-- Lo prueba db/test-mapear-permisos.sh.
+-- Solo si el permiso ya existe en PERMISOS: PERMISO_POR_RUTINA tiene FK a PERMISOS, y
+-- modulos/36-PERMISOS_ROLES.sql todavia NO siembra GESTIONAR_CONFIGURACION (existe en
+-- produccion, id 729). Sin esta condicion el import de modulos/ falla con 1452. Pendiente:
+-- agregar la semilla del permiso en modulos/36 y quitar la condicion.
+INSERT INTO PERMISO_POR_RUTINA (RUTINA, PERMISO, EXIGIR)
+SELECT R.ROUTINE_NAME, 'GESTIONAR_CONFIGURACION', 1
+  FROM information_schema.ROUTINES R
+ WHERE R.ROUTINE_SCHEMA = DATABASE() AND R.ROUTINE_TYPE = 'PROCEDURE'
+   AND R.ROUTINE_NAME = 'SP_ACTUALIZAR_CONFIGURACION_EMPRESA'
+   AND EXISTS (SELECT 1 FROM PERMISOS P WHERE P.NOMBRE_PERMISO = 'GESTIONAR_CONFIGURACION')
+ON DUPLICATE KEY UPDATE PERMISO = VALUES(PERMISO), EXIGIR = VALUES(EXIGIR);
