@@ -5,8 +5,14 @@
 -- Restaura los cuerpos anteriores de 45_SP_CONDICIONES_CREDITO y 45_SP_MONTO_MAXIMO_FIAR
 -- (tomados de git, commit 2ba1bf0: la version que tenia produccion antes de T1), quita las
 -- rutinas nuevas y sus permisos de rutina, los CHECK/FK y las columnas.
--- Despues de revertir no hace falta reaplicar grants: la app no llama las rutinas nuevas
--- (su EXECUTE no se otorga en esta fase).
+-- Despues de revertir (igual que los demas rollbacks de credito):
+--   python3 db/injectar-guardas.py <DB> --aplicar   (los cuerpos restaurados vienen de git,
+--                                                    sin la CALL SP_EXIGIR_PERMISO que inyecta)
+--   bash db/aplicar-grants.sh <DB>                   (con el db/grant-minimos.sql de la version
+--                                                    anterior: la app vieja no llama
+--                                                    45_SP_FIJAR_TOPE_CREDITO_CLIENTE)
+-- Para volver atras en produccion, el camino ensayado es el plan B del pase (restaurar el
+-- respaldo y los grants guardados), no este archivo.
 SET NAMES utf8mb4;
 
 -- 0. Negarse si hay topes manuales guardados.
