@@ -180,6 +180,12 @@ VALUES (@cli, 80000.00, CURDATE() - INTERVAL 24 MONTH, @emp_v),
        (@cli_limite, 16666.67, CURDATE() - INTERVAL 24 MONTH, @emp_v),
        (@cli_tasa_baja, 16333.34, CURDATE() - INTERVAL 24 MONTH, @emp_v),
        (@cli_quincenal, 16430.00, CURDATE() - INTERVAL 24 MONTH, @emp_v)//
+-- T1 topes-credito: esta prueba mide capacidad, bandas y el tope general (100,000), no la
+-- categoria. Desde T1 la categoria ESTANDAR topa en 60,000; el tope manual de 100,000 deja
+-- el escenario como estaba. Los topes por categoria los prueba db/test-topes-credito.sh.
+UPDATE PERFIL_CREDITO_CLIENTE SET TOPE_MANUAL = 100000.00, TOPE_MANUAL_MOTIVO = 'FIXTURE ALTA: TOPE GENERAL',
+       TOPE_MANUAL_EMPLEADO = @emp_g, TOPE_MANUAL_FECHA = NOW()
+ WHERE ID_CLIENTE IN (@cli, @cli2, @cli_bajo, @cli_corto, @cli_limite, @cli_tasa_baja, @cli_quincenal)//
 INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('ZZCRA EFECTIVO')//
 SET @met = LAST_INSERT_ID()//
 
@@ -563,7 +569,7 @@ SQL
     # ---------- S27: monto maximo a fiar (al guardar el perfil) ----------
     # Matriz de prueba: politica 18 % de 1 a 13 meses; plazo maximo 12 => +3 (S29) = 21 %.
     printf "CALL SP_INSERTAR_CLIENTES('ZZ CRA CLIENTE FIAR', '8097770029', 'zzcra-cli9@test.local', NULL, '00277700009')//\nSET @cli_fiar = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700009')//\n"
-    printf "INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA) VALUES (@cli_fiar, 2735.53, CURDATE() - INTERVAL 24 MONTH, @emp_v)//\n"
+    printf "INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA) VALUES (@cli_fiar, 2735.53, CURDATE() - INTERVAL 24 MONTH, @emp_v)//\nUPDATE PERFIL_CREDITO_CLIENTE SET TOPE_MANUAL = 100000.00, TOPE_MANUAL_MOTIVO = 'FIXTURE ALTA: TOPE GENERAL', TOPE_MANUAL_EMPLEADO = @emp_g, TOPE_MANUAL_FECHA = NOW() WHERE ID_CLIENTE = @cli_fiar//\n"
     # El monto lee el ingreso: exige CREDITO_VENDER con una sesion real (vendedor).
     printf "CALL SP_LOGIN_AUTENTICAR('zzcra_vend', 'dk-zzcra')//\nSET @id_u = (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO = 'zzcra_vend')//\nSET @TOKEN_SESION = (SELECT TOKEN FROM SESIONES WHERE ID_USUARIO = @id_u AND EXPIRA > NOW() ORDER BY EXPIRA DESC LIMIT 1)//\nSET @ID_USUARIO_ACTUAL = @id_u//\nSET @ID_EMPLEADO_ACTUAL = @emp_v//\n"
     # S18 dejo el incremento en 0; S27 usa el valor real de la politica (S29).

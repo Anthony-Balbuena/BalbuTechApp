@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS POLITICAS_CREDITO (
     MORA_PCT DECIMAL(5, 2) NOT NULL DEFAULT 5.00,
     INCREMENTO_TASA_PUNTOS DECIMAL(9, 6) NOT NULL DEFAULT 1.000000,
     INCREMENTO_TASA_MESES INT NOT NULL DEFAULT 3,
+    -- (T1 topes-credito, S2) Tope de deuda por categoria. Nunca supera LIMITE_CLIENTE.
+    TOPE_FAVORABLE DECIMAL(12, 2) NOT NULL DEFAULT 100000.00,
+    TOPE_ESTANDAR DECIMAL(12, 2) NOT NULL DEFAULT 60000.00,
+    TOPE_ELEVADO DECIMAL(12, 2) NOT NULL DEFAULT 30000.00,
     VIGENTE TINYINT(1) NULL DEFAULT NULL,
     ID_EMPLEADO_CREA INT NULL,
     FECHA_CREACION TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -62,6 +66,9 @@ CREATE TABLE IF NOT EXISTS POLITICAS_CREDITO (
     CONSTRAINT CK_POLITICA_MORA CHECK (MORA_PCT >= 0 AND MORA_PCT <= 100),
     CONSTRAINT CK_POLITICA_INCREMENTO_PUNTOS CHECK (INCREMENTO_TASA_PUNTOS >= 0),
     CONSTRAINT CK_POLITICA_INCREMENTO_MESES CHECK (INCREMENTO_TASA_MESES >= 1),
+    CONSTRAINT CK_POLITICA_TOPE_FAVORABLE CHECK (TOPE_FAVORABLE > 0 AND TOPE_FAVORABLE <= LIMITE_CLIENTE),
+    CONSTRAINT CK_POLITICA_TOPE_ESTANDAR CHECK (TOPE_ESTANDAR > 0 AND TOPE_ESTANDAR <= LIMITE_CLIENTE),
+    CONSTRAINT CK_POLITICA_TOPE_ELEVADO CHECK (TOPE_ELEVADO > 0 AND TOPE_ELEVADO <= LIMITE_CLIENTE),
     CONSTRAINT CK_POLITICA_VIGENTE CHECK (VIGENTE IS NULL OR VIGENTE = 1),
     CONSTRAINT UQ_POLITICA_VIGENTE UNIQUE (VIGENTE),
     CONSTRAINT FK_POLITICA_EMPLEADO FOREIGN KEY (ID_EMPLEADO_CREA) REFERENCES EMPLEADOS (ID_EMPLEADO)
@@ -242,10 +249,19 @@ CREATE TABLE IF NOT EXISTS PERFIL_CREDITO_CLIENTE (
     FECHA_INICIO_EMPLEO DATE NOT NULL,
     ID_EMPLEADO_ACTUALIZA INT NOT NULL,
     FECHA_ACTUALIZACION TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    -- (T1 topes-credito, S3) Tope manual del cliente. NULL = usa el de su categoria.
+    -- Quien y cuando lo fijo (o lo quito) y el motivo quedan en las columnas de abajo.
+    TOPE_MANUAL DECIMAL(12, 2) NULL DEFAULT NULL,
+    TOPE_MANUAL_MOTIVO VARCHAR(255) NULL DEFAULT NULL,
+    TOPE_MANUAL_EMPLEADO INT NULL DEFAULT NULL,
+    TOPE_MANUAL_FECHA TIMESTAMP NULL DEFAULT NULL,
     PRIMARY KEY (ID_CLIENTE),
     CONSTRAINT CK_PERFIL_INGRESO CHECK (INGRESO_NETO_MENSUAL > 0),
+    CONSTRAINT CK_PERFIL_TOPE_MANUAL CHECK (TOPE_MANUAL IS NULL OR TOPE_MANUAL > 0),
+    CONSTRAINT CK_PERFIL_TOPE_MOTIVO CHECK (TOPE_MANUAL_MOTIVO IS NULL OR CHAR_LENGTH(TRIM(TOPE_MANUAL_MOTIVO)) > 0),
     CONSTRAINT FK_PERFIL_CLIENTE FOREIGN KEY (ID_CLIENTE) REFERENCES CLIENTES (ID_CLIENTE) ON DELETE RESTRICT,
-    CONSTRAINT FK_PERFIL_EMPLEADO FOREIGN KEY (ID_EMPLEADO_ACTUALIZA) REFERENCES EMPLEADOS (ID_EMPLEADO)
+    CONSTRAINT FK_PERFIL_EMPLEADO FOREIGN KEY (ID_EMPLEADO_ACTUALIZA) REFERENCES EMPLEADOS (ID_EMPLEADO),
+    CONSTRAINT FK_PERFIL_TOPE_EMPLEADO FOREIGN KEY (TOPE_MANUAL_EMPLEADO) REFERENCES EMPLEADOS (ID_EMPLEADO)
 ) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 /*
@@ -420,8 +436,10 @@ DELIMITER ;
 -- tasas queda vacia: hasta cargarla, nada es financiable (S15).
 INSERT INTO POLITICAS_CREDITO
     (NOMBRE, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE,
-     DIAS_GRACIA, REQUIERE_APROBACION, MONTO_APROBACION, BLOQUEAR_SI_VENCIDO, VIGENTE)
-SELECT 'POLITICA BASE', 20.00, 12, 100000.00, 5, 1, 70000.00, 1, 1
+     DIAS_GRACIA, REQUIERE_APROBACION, MONTO_APROBACION, BLOQUEAR_SI_VENCIDO,
+     TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO, VIGENTE)
+SELECT 'POLITICA BASE', 20.00, 12, 100000.00, 5, 1, 70000.00, 1,
+       100000.00, 60000.00, 30000.00, 1
 FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM POLITICAS_CREDITO);
 
@@ -578,6 +596,177 @@ BEGIN
 END //
 
 /*
+45_SP_TOPE_CREDITO_CLIENTE (interno, T1 topes-credito S2-S4)
+CALCULO UNICO del tope de deuda de un cliente. Lo usan 45_SP_CONDICIONES_CREDITO
+(cotizar y crear) y 45_SP_MONTO_MAXIMO_FIAR; no tiene permiso propio: quien llama
+ya exigio el suyo. Requiere una politica vigente (el llamador lo valida).
+  - techo general = LIMITE_CLIENTE, topado en 100000 (como siempre);
+  - categoria por historial: ELEVADO / FAVORABLE / ESTANDAR (regla de 12 meses);
+  - tope de categoria = TOPE_<categoria> de la politica, topado al techo;
+  - tope manual (PERFIL_CREDITO_CLIENTE.TOPE_MANUAL), si existe, reemplaza al de
+    categoria; sea mayor o menor; tambien topado al techo;
+  - deuda viva = capital de contratos ACTIVO menos capital aplicado de pagos activos.
+P_ORIGEN dice de donde sale el tope: 'MANUAL' o 'CATEGORIA'.
+*/
+DROP PROCEDURE IF EXISTS 45_SP_TOPE_CREDITO_CLIENTE //
+CREATE PROCEDURE 45_SP_TOPE_CREDITO_CLIENTE(
+    IN P_ID_CLIENTE INT,
+    IN P_FECHA DATE,
+    OUT P_CATEGORIA VARCHAR(16),
+    OUT P_TOPE_CATEGORIA DECIMAL(12, 2),
+    OUT P_TOPE_MANUAL DECIMAL(12, 2),
+    OUT P_ORIGEN VARCHAR(16),
+    OUT P_LIMITE DECIMAL(12, 2),
+    OUT P_DEUDA DECIMAL(14, 2)
+)
+BEGIN
+    DECLARE v_techo DECIMAL(12, 2);
+    DECLARE v_gracia INT;
+    DECLARE v_tope_favorable DECIMAL(12, 2);
+    DECLARE v_tope_estandar DECIMAL(12, 2);
+    DECLARE v_tope_elevado DECIMAL(12, 2);
+    DECLARE v_tarde TINYINT DEFAULT 0;
+    DECLARE v_historia_buena TINYINT DEFAULT 0;
+
+    SELECT LEAST(IFNULL(LIMITE_CLIENTE, 100000.00), 100000.00), DIAS_GRACIA,
+           TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO
+      INTO v_techo, v_gracia, v_tope_favorable, v_tope_estandar, v_tope_elevado
+      FROM POLITICAS_CREDITO WHERE VIGENTE = 1;
+
+    -- Categoria (movil de 12 meses). S35: FAVORABLE solo con un contrato LIQUIDADO
+    -- cuyas cuotas se cubrieron dentro de la gracia; una mora pagada fuera de gracia
+    -- en los ultimos 12 meses manda ELEVADO.
+    SELECT EXISTS (
+        SELECT 1
+          FROM APLICACIONES_PAGO A
+          JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+          JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
+          JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO IN ('ACTIVO', 'LIQUIDADO')
+           AND PG.FECHA >= DATE_SUB(P_FECHA, INTERVAL 12 MONTH)
+           AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY)
+           AND DATE(PG.FECHA) > DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)
+    ) INTO v_tarde;
+    SELECT EXISTS (
+        SELECT 1 FROM FINANCIAMIENTOS F
+         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'LIQUIDADO'
+           AND EXISTS (
+               SELECT 1
+                 FROM APLICACIONES_PAGO A
+                 JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+                 JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
+                WHERE C.ID_FINANCIAMIENTO = F.ID_FINANCIAMIENTO
+                  AND PG.FECHA >= DATE_SUB(P_FECHA, INTERVAL 12 MONTH)
+                  AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY))
+           AND NOT EXISTS (
+               SELECT 1 FROM CUOTAS C
+                WHERE C.ID_FINANCIAMIENTO = F.ID_FINANCIAMIENTO
+                  AND C.CAPITAL > IFNULL((
+                      SELECT SUM(A.CAPITAL_APLICADO)
+                        FROM APLICACIONES_PAGO A
+                        JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+                       WHERE A.ID_CUOTA = C.ID_CUOTA
+                         AND DATE(PG.FECHA) <= DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)), 0))
+    ) INTO v_historia_buena;
+    SET P_CATEGORIA = CASE WHEN v_tarde = 1 THEN 'ELEVADO'
+                           WHEN v_historia_buena = 1 THEN 'FAVORABLE'
+                           ELSE 'ESTANDAR' END;
+    SET P_TOPE_CATEGORIA = LEAST(CASE P_CATEGORIA
+                                     WHEN 'FAVORABLE' THEN v_tope_favorable
+                                     WHEN 'ELEVADO' THEN v_tope_elevado
+                                     ELSE v_tope_estandar END, v_techo);
+
+    -- Tope manual: MAX sobre una sola fila; sin perfil da NULL (no hay tope manual).
+    SELECT MAX(TOPE_MANUAL) INTO P_TOPE_MANUAL
+      FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = P_ID_CLIENTE;
+    SET P_ORIGEN = IF(P_TOPE_MANUAL IS NULL, 'CATEGORIA', 'MANUAL');
+    SET P_LIMITE = LEAST(IFNULL(P_TOPE_MANUAL, P_TOPE_CATEGORIA), v_techo);
+
+    SELECT IFNULL(SUM(C.CAPITAL), 0)
+           - IFNULL((SELECT SUM(A.CAPITAL_APLICADO)
+                       FROM APLICACIONES_PAGO A
+                       JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+                       JOIN CUOTAS C2 ON C2.ID_CUOTA = A.ID_CUOTA
+                       JOIN FINANCIAMIENTOS F2 ON F2.ID_FINANCIAMIENTO = C2.ID_FINANCIAMIENTO
+                      WHERE F2.ID_CLIENTE = P_ID_CLIENTE AND F2.ESTADO = 'ACTIVO'), 0)
+      INTO P_DEUDA
+      FROM CUOTAS C
+      JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+     WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'ACTIVO';
+END //
+
+/*
+45_SP_FIJAR_TOPE_CREDITO_CLIENTE (T1 topes-credito S3)
+Fija o quita el tope manual de un cliente. P_TOPE_MANUAL NULL = quitar (vuelve al
+tope de su categoria). Exige CREDITO_POLITICAS (guarda de la base). El motivo es
+obligatorio en ambos casos y queda con quien (empleado de la sesion) y cuando se
+cambio. El tope vive en PERFIL_CREDITO_CLIENTE: el cliente debe tener perfil.
+Nunca supera el techo general (LIMITE_CLIENTE, topado en 100000). Si algo falla
+no cambia nada.
+*/
+DROP PROCEDURE IF EXISTS 45_SP_FIJAR_TOPE_CREDITO_CLIENTE //
+CREATE PROCEDURE 45_SP_FIJAR_TOPE_CREDITO_CLIENTE(
+    IN P_ID_CLIENTE INT,
+    IN P_TOPE_MANUAL DECIMAL(12, 2),
+    IN P_MOTIVO VARCHAR(255)
+)
+BEGIN
+    DECLARE v_id_empleado INT DEFAULT NULL;
+    DECLARE v_techo DECIMAL(12, 2) DEFAULT NULL;
+    DECLARE v_msg VARCHAR(255);
+
+    CALL SP_EXIGIR_PERMISO('45_SP_FIJAR_TOPE_CREDITO_CLIENTE');
+
+    IF P_ID_CLIENTE IS NULL OR P_ID_CLIENTE <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL CLIENTE ES OBLIGATORIO.';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM CLIENTES WHERE ID_CLIENTE = P_ID_CLIENTE AND ESTADO = 'ACTIVO') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL CLIENTE NO EXISTE O ESTA INACTIVO.';
+    END IF;
+    IF P_TOPE_MANUAL IS NOT NULL AND P_TOPE_MANUAL <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL TOPE MANUAL DEBE SER MAYOR QUE CERO.';
+    END IF;
+    IF P_MOTIVO IS NULL OR CHAR_LENGTH(TRIM(P_MOTIVO)) = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL MOTIVO DEL TOPE ES OBLIGATORIO.';
+    END IF;
+    SELECT LEAST(IFNULL(LIMITE_CLIENTE, 100000.00), 100000.00) INTO v_techo
+      FROM POLITICAS_CREDITO WHERE VIGENTE = 1;
+    IF v_techo IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO HAY UNA POLITICA DE CREDITO VIGENTE.';
+    END IF;
+    IF P_TOPE_MANUAL IS NOT NULL AND P_TOPE_MANUAL > v_techo THEN
+        SET v_msg = CONCAT('ERROR: EL TOPE MANUAL NO PUEDE SUPERAR EL LIMITE GENERAL DE CREDITO (RD$',
+                           v_techo, ').');
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = P_ID_CLIENTE) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: EL CLIENTE NO TIENE PERFIL DE CREDITO: GUARDE EL PERFIL ANTES DE FIJAR EL TOPE.';
+    END IF;
+
+    SELECT U.ID_EMPLEADO INTO v_id_empleado
+      FROM SESIONES S
+      JOIN USUARIOS U ON U.ID_USUARIO = S.ID_USUARIO
+     WHERE S.TOKEN = @TOKEN_SESION AND S.EXPIRA > NOW() AND U.ESTADO = 'ACTIVO'
+     LIMIT 1;
+    IF v_id_empleado IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA SESION NO ES VALIDA.';
+    END IF;
+
+    -- FECHA_ACTUALIZACION se fija a si misma: el cambio de tope no mueve la fecha
+    -- de la ultima actualizacion del perfil (el ON UPDATE no se dispara).
+    UPDATE PERFIL_CREDITO_CLIENTE
+       SET TOPE_MANUAL = P_TOPE_MANUAL,
+           TOPE_MANUAL_MOTIVO = TRIM(P_MOTIVO),
+           TOPE_MANUAL_EMPLEADO = v_id_empleado,
+           TOPE_MANUAL_FECHA = NOW(),
+           FECHA_ACTUALIZACION = FECHA_ACTUALIZACION
+     WHERE ID_CLIENTE = P_ID_CLIENTE;
+
+    SELECT 'OK' AS RESULTADO, P_ID_CLIENTE AS ID_CLIENTE, P_TOPE_MANUAL AS TOPE_MANUAL;
+END //
+
+/*
 45_SP_MONTO_MAXIMO_FIAR (T7b, S27)
 Cuanto se le puede fiar al cliente, para mostrarlo al guardar su perfil
 (antes de que exista carrito). Es lo menor entre:
@@ -610,6 +799,10 @@ proc_label: BEGIN
     DECLARE v_capital DECIMAL(14, 2) DEFAULT NULL;
     DECLARE v_monto DECIMAL(14, 2) DEFAULT NULL;
     DECLARE v_motivo VARCHAR(255) DEFAULT NULL;
+    DECLARE v_categoria VARCHAR(16) DEFAULT NULL;
+    DECLARE v_tope_cat DECIMAL(12, 2) DEFAULT NULL;
+    DECLARE v_tope_manual DECIMAL(12, 2) DEFAULT NULL;
+    DECLARE v_origen VARCHAR(16) DEFAULT NULL;
 
     CALL SP_EXIGIR_PERMISO('45_SP_MONTO_MAXIMO_FIAR');
 
@@ -633,19 +826,9 @@ proc_label: BEGIN
     ELSEIF DATE_ADD(v_inicio_empleo, INTERVAL 6 MONTH) > CURDATE() THEN
         SET v_motivo = 'EL CLIENTE TIENE MENOS DE 6 MESES EN SU EMPLEO ACTUAL: NO CALIFICA PARA VENTA FIADA.';
     ELSE
-        -- Mismo limite y misma deuda que 45_SP_CONDICIONES_CREDITO (paso 3).
-        SET v_limite = LEAST(IFNULL(v_limite, 100000.00), 100000.00);
-        SELECT IFNULL(SUM(C.CAPITAL), 0)
-               - IFNULL((SELECT SUM(A.CAPITAL_APLICADO)
-                           FROM APLICACIONES_PAGO A
-                           JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
-                           JOIN CUOTAS C2 ON C2.ID_CUOTA = A.ID_CUOTA
-                           JOIN FINANCIAMIENTOS F2 ON F2.ID_FINANCIAMIENTO = C2.ID_FINANCIAMIENTO
-                          WHERE F2.ID_CLIENTE = P_ID_CLIENTE AND F2.ESTADO = 'ACTIVO'), 0)
-          INTO v_deuda
-          FROM CUOTAS C
-          JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
-         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'ACTIVO';
+        -- S4: el mismo tope y la misma deuda que cotizar y crear (45_SP_TOPE_CREDITO_CLIENTE).
+        CALL 45_SP_TOPE_CREDITO_CLIENTE(P_ID_CLIENTE, CURDATE(), v_categoria, v_tope_cat,
+             v_tope_manual, v_origen, v_limite, v_deuda);
         -- Nunca mas que el limite (deuda negativa por redondeos o pagos de mas) ni menos que 0.
         SET v_disponible = LEAST(GREATEST(v_limite - v_deuda, 0), v_limite);
 
@@ -712,7 +895,8 @@ temporal TMP_CREDITO_LINEAS (la crean 45_SP_COTIZAR_FINANCIAMIENTO y
     tiene matriz propia, si no de la de la politica (S15, S19);
   - inicial minima = suma de monto x % de cada linea; plazo maximo = el
     menor; tasa = promedio ponderado por monto, half-up a 6 decimales;
-  - el tope global, la antiguedad y la capacidad son limites sin excepcion;
+  - el tope del cliente (manual o de categoria), la antiguedad y la capacidad son
+    limites sin excepcion;
     la mora admite excepcion; el historial de 12 meses define la banda de tasa.
 No lanza errores de negocio: P_MOTIVO contiene rechazos absolutos y
 P_MOTIVO_EXCEPCION identifica un caso que requiere autorizacion.
@@ -743,6 +927,10 @@ proc_label: BEGIN
     DECLARE v_limite DECIMAL(12, 2);
     DECLARE v_gracia INT;
     DECLARE v_incremento_puntos DECIMAL(9, 6);
+    DECLARE v_categoria VARCHAR(16) DEFAULT NULL;
+    DECLARE v_tope_cat DECIMAL(12, 2) DEFAULT NULL;
+    DECLARE v_tope_manual DECIMAL(12, 2) DEFAULT NULL;
+    DECLARE v_origen VARCHAR(16) DEFAULT NULL;
     DECLARE v_incremento_meses INT;
     DECLARE v_incremento DECIMAL(18, 6);
     DECLARE v_lineas INT DEFAULT 0;
@@ -750,8 +938,6 @@ proc_label: BEGIN
     DECLARE v_deuda DECIMAL(14, 2) DEFAULT 0;
     DECLARE v_ingreso DECIMAL(12, 2) DEFAULT NULL;
     DECLARE v_inicio_empleo DATE DEFAULT NULL;
-    DECLARE v_tarde TINYINT DEFAULT 0;
-    DECLARE v_historia_buena TINYINT DEFAULT 0;
     DECLARE v_obligacion DECIMAL(14, 2) DEFAULT 0;
     DECLARE v_cuota_estimada DECIMAL(14, 2) DEFAULT 0;
     DECLARE v_tasa_mensual DECIMAL(20, 12) DEFAULT 0;
@@ -777,7 +963,6 @@ proc_label: BEGIN
         SET P_MOTIVO = 'NO HAY UNA POLITICA DE CREDITO VIGENTE.';
         LEAVE proc_label;
     END IF;
-    SET v_limite = LEAST(IFNULL(v_limite, 100000.00), 100000.00);
 
     -- 1. Entrada.
     SELECT COUNT(*), SUM(MONTO) INTO v_lineas, P_PRECIO FROM TMP_CREDITO_LINEAS;
@@ -821,18 +1006,10 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- 3. Limite absoluto global, sin excepcion gerencial.
-    SELECT IFNULL(SUM(C.CAPITAL), 0)
-           - IFNULL((SELECT SUM(A.CAPITAL_APLICADO)
-                       FROM APLICACIONES_PAGO A
-                       JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
-                       JOIN CUOTAS C2 ON C2.ID_CUOTA = A.ID_CUOTA
-                       JOIN FINANCIAMIENTOS F2 ON F2.ID_FINANCIAMIENTO = C2.ID_FINANCIAMIENTO
-                      WHERE F2.ID_CLIENTE = P_ID_CLIENTE AND F2.ESTADO = 'ACTIVO'), 0)
-      INTO v_deuda
-      FROM CUOTAS C
-      JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
-     WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'ACTIVO';
+    -- 3. Tope del cliente (manual o de su categoria, topado al techo general): sin
+    -- excepcion gerencial. Mismo calculo que 45_SP_MONTO_MAXIMO_FIAR (S4).
+    CALL 45_SP_TOPE_CREDITO_CLIENTE(P_ID_CLIENTE, P_FECHA, v_categoria, v_tope_cat,
+         v_tope_manual, v_origen, v_limite, v_deuda);
     IF v_deuda + (P_PRECIO - P_INICIAL) > v_limite THEN
         SET P_MOTIVO = CONCAT('SUPERA EL LIMITE DE CREDITO DEL CLIENTE (DISPONIBLE: ',
                               GREATEST(v_limite - v_deuda, 0), ').');
@@ -917,46 +1094,9 @@ proc_label: BEGIN
        SET L.TASA = T.TASA_ANUAL;
     SELECT ROUND(SUM(MONTO * TASA) / P_PRECIO, 6) INTO P_TASA FROM TMP_CREDITO_LINEAS;
 
-    -- 7. Historial movil de 12 meses: una mora pagada fuera de gracia prevalece;
-    -- sin historial positivo se conserva la banda estandar.
-    SELECT EXISTS (
-        SELECT 1
-          FROM APLICACIONES_PAGO A
-          JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
-          JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
-          JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
-         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO IN ('ACTIVO', 'LIQUIDADO')
-           AND PG.FECHA >= DATE_SUB(P_FECHA, INTERVAL 12 MONTH)
-           AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY)
-           AND DATE(PG.FECHA) > DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)
-    ) INTO v_tarde;
-    -- S35: FAVORABLE solo con un contrato LIQUIDADO, con pagos dentro de los
-    -- ultimos 12 meses, cuyas cuotas se cubrieron todas dentro de la gracia.
-    -- Una cuota suelta a tiempo en un contrato activo no alcanza.
-    SELECT EXISTS (
-        SELECT 1 FROM FINANCIAMIENTOS F
-         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'LIQUIDADO'
-           AND EXISTS (
-               SELECT 1
-                 FROM APLICACIONES_PAGO A
-                 JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
-                 JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
-                WHERE C.ID_FINANCIAMIENTO = F.ID_FINANCIAMIENTO
-                  AND PG.FECHA >= DATE_SUB(P_FECHA, INTERVAL 12 MONTH)
-                  AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY))
-           AND NOT EXISTS (
-               SELECT 1 FROM CUOTAS C
-                WHERE C.ID_FINANCIAMIENTO = F.ID_FINANCIAMIENTO
-                  AND C.CAPITAL > IFNULL((
-                      SELECT SUM(A.CAPITAL_APLICADO)
-                        FROM APLICACIONES_PAGO A
-                        JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
-                       WHERE A.ID_CUOTA = C.ID_CUOTA
-                         AND DATE(PG.FECHA) <= DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)), 0))
-    ) INTO v_historia_buena;
-    SET P_PERFIL_RIESGO = CASE WHEN v_tarde = 1 THEN 'ELEVADO'
-                               WHEN v_historia_buena = 1 THEN 'FAVORABLE'
-                               ELSE 'ESTANDAR' END;
+    -- 7. Categoria: la calcula 45_SP_TOPE_CREDITO_CLIENTE en el paso 3 (historial de 12
+    -- meses, S35). De ella salen la banda de tasa y el tope.
+    SET P_PERFIL_RIESGO = v_categoria;
     SET P_TASA_MINIMA = CASE P_PERFIL_RIESGO
         WHEN 'FAVORABLE' THEN GREATEST(P_TASA - 4.000000, 0.000000)
         WHEN 'ELEVADO' THEN P_TASA

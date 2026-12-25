@@ -118,6 +118,19 @@ ser futura. Las puertas de consulta/actualización llaman `SP_EXIGIR_PERMISO` co
 `PERMISO_POR_RUTINA.EXIGIR = 1` para `CREDITO_VENDER`; `CREDITO_VER` no recibe sueldo ni
 antigüedad. No se consulta un buró externo.
 
+### Topes de crédito por categoría y por cliente (T1 topes-credito)
+
+- `POLITICAS_CREDITO.TOPE_FAVORABLE / TOPE_ESTANDAR / TOPE_ELEVADO` (semilla 100000 / 60000 /
+  30000): tope de deuda por categoría del historial. Un CHECK impide que supere `LIMITE_CLIENTE`.
+- `PERFIL_CREDITO_CLIENTE.TOPE_MANUAL` (NULL = usa el de categoría) con `TOPE_MANUAL_MOTIVO`,
+  `TOPE_MANUAL_EMPLEADO` (quién lo fijó o quitó) y `TOPE_MANUAL_FECHA`. Puede ser mayor o menor
+  que el de categoría, pero nunca mayor que el techo general (100000 o `LIMITE_CLIENTE` si es menor).
+- `45_SP_TOPE_CREDITO_CLIENTE` (interno): el único cálculo del tope y de la deuda viva. Lo usan
+  cotizar, crear y el monto máximo, así que dan la misma cifra para el mismo cliente.
+- `45_SP_FIJAR_TOPE_CREDITO_CLIENTE(P_ID_CLIENTE, P_TOPE_MANUAL, P_MOTIVO)`: fija el tope, o lo quita
+  con `P_TOPE_MANUAL NULL`. Exige `CREDITO_POLITICAS`; el motivo es obligatorio en ambos casos; el
+  cliente debe tener perfil. Un rechazo no cambia nada. Devuelve `RESULTADO`, `ID_CLIENTE`, `TOPE_MANUAL`.
+
 ### Elegibilidad, capacidad y bandas de tasa (T6a2a)
 
 `45_SP_CONDICIONES_CREDITO` determina la recomendación `B` y el perfil a partir del historial
@@ -343,6 +356,11 @@ El abono y la cotización se abren con `CREDITO_COBRAR`; el reverso, solo con `C
 - los solapes de tasas al insertar y al actualizar, con rangos contiguos permitidos;
 - la estructura de contratos, cuotas y aplicaciones;
 - la matriz de permisos exacta.
+
+`db/test-topes-credito.sh` (T1) cubre los topes por categoría (ESTANDAR, ELEVADO, FAVORABLE), el tope
+manual por encima y por debajo de la categoría, el techo general, el motivo obligatorio, la guarda
+`CREDITO_POLITICAS` (VENDEDOR rechazado), que quitar el tope vuelve a la categoría, que cotizar,
+monto máximo y crear dan la misma cifra y que los contratos existentes no cambian.
 
 `db/test-credito-alta.sh` (C3-A/T6a2a) cubre, en una transacción que se revierte:
 - el ejemplo del celular y el cargador, promociones y rechazos previos;
