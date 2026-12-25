@@ -394,6 +394,7 @@ Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los inter
   `45_SP_AGREGAR_TASA_BORRADOR`, `45_SP_CAMBIAR_TASA_BORRADOR`, `45_SP_BORRAR_TASA_BORRADOR`,
   `45_SP_VALIDAR_BORRADOR_POLITICA`, `45_SP_PUBLICAR_BORRADOR_POLITICA`.
 - Código: `credito_reglas.cpp/.h` (menú desde `ventas.cpp`).
+- Pase a producción: `db/pase-reglas-credito.sh` (guía `db/PASE-REGLAS-CREDITO.md`); tras el pase la base no tiene tasas hasta que el dueño publique desde la app. Ensayo en la copia del laboratorio: respaldo, re-ejecución sin cambios, plan B (esquema y grants idénticos al previo), rollback dos veces sobre copia post-pase y smoke de app.
 
 ## Permisos
 

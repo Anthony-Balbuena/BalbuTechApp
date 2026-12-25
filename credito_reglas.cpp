@@ -44,10 +44,10 @@ struct Tasa {
     string id, plazoDesde, plazoHasta, inicialDesde, inicialHasta, tasa;
 };
 
+// Resultado de 45_SP_VALIDAR_BORRADOR_POLITICA: solo VALIDO es valido. Sin fila = error.
 struct Validacion {
-    bool valido = true;
-    int huecos = 0;
-    int solapes = 0;
+    bool hayFila = false;
+    string resultado, huecos, solapes;
     vector<string> lineas;
 };
 
@@ -164,6 +164,15 @@ string pedirDato(const string &mensaje, const string &porDefecto, bool obligator
     }
 }
 
+// La base rechaza publicar con su conteo: "...TABLA DE TASAS TIENE n HUECO(S) Y m SOLAPE(S)...".
+// Solo ese mensaje habilita la lista de huecos; cualquier otro error se muestra tal cual.
+bool esTablaInvalida(const string &mensaje)
+{
+    return mensaje.find("LA TABLA DE TASAS TIENE ") != string::npos &&
+           mensaje.find(" HUECO(S) Y ") != string::npos &&
+           mensaje.find(" SOLAPE(S)") != string::npos;
+}
+
 bool confirmar(const string &mensaje)
 {
     const string respuesta = leerDatoSeguro(mensaje);
@@ -248,9 +257,10 @@ Validacion validarBorrador()
     {
         unique_ptr<sql::ResultSet> r(p->executeQuery());
         if (r->next()) {
-            v.valido = columna(r.get(), "RESULTADO") == "VALIDO";
-            v.huecos = stoi(columna(r.get(), "HUECOS"));
-            v.solapes = stoi(columna(r.get(), "SOLAPES"));
+            v.hayFila = true;
+            v.resultado = columna(r.get(), "RESULTADO");
+            v.huecos = columna(r.get(), "HUECOS");
+            v.solapes = columna(r.get(), "SOLAPES");
         }
         r.reset();
     }
@@ -425,8 +435,17 @@ void borrarTasaUI()
 void validarUI()
 {
     const Validacion v = validarBorrador();
-    if (v.valido) {
+    // "sin huecos ni solapes" solo si la base devolvio VALIDO; sin fila o sin resultado conocido = error.
+    if (!v.hayFila) {
+        cout << ROJO << "No se pudo validar: la base no devolvio resultado." << RESET << endl;
+        return;
+    }
+    if (v.resultado == "VALIDO") {
         cout << VERDE << "Borrador VALIDO: sin huecos ni solapes." << RESET << endl;
+        return;
+    }
+    if (v.resultado != "INVALIDO") {
+        cout << ROJO << "Resultado de validar no reconocido: '" << v.resultado << "'." << RESET << endl;
         return;
     }
     cout << ROJO << "Borrador INVALIDO: " << v.huecos << " hueco(s) y " << v.solapes << " solape(s)."
@@ -444,10 +463,17 @@ bool publicarUI()
     try {
         llamar("CALL 45_SP_PUBLICAR_BORRADOR_POLITICA()", {}, {"RESULTADO"});
     } catch (const sql::SQLException &e) {
-        // Rechazada: el mensaje de la base (conteo) y despues la lista de huecos y solapes.
-        cout << ROJO << e.what() << RESET << endl;
-        cout << "Lista de huecos y solapes:" << endl;
-        mostrarListaValidacion(validarBorrador());
+        const string mensaje = e.what();
+        cout << ROJO << mensaje << RESET << endl;
+        // Solo la tabla invalida (conteo de huecos y solapes) muestra la lista. Otro error queda tal cual.
+        if (esTablaInvalida(mensaje)) {
+            cout << "Lista de huecos y solapes:" << endl;
+            try {
+                mostrarListaValidacion(validarBorrador());
+            } catch (const sql::SQLException &e2) {
+                cout << ROJO << e2.what() << RESET << endl;
+            }
+        }
         return false;
     }
     cout << VERDE << "Politica publicada: la version nueva es la vigente." << RESET << endl;

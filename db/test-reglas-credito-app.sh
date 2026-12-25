@@ -11,9 +11,12 @@
 #      exacto de la base.
 #   f) "Borrar tasa" y "Cambiar tasa".
 #   g) "Validar" con la lista exacta de huecos; "Publicar" rechazado con el conteo y la lista.
+#      (R3-001: "sin huecos" solo con VALIDO; la base siempre devuelve fila, no hay caso observable.)
 #   h) Con la tabla completa, "Publicar" (con confirmacion) vuelve vigente la politica nueva.
 #   i) "Descartar" (con confirmacion) borra el borrador.
-#   j) La lab queda como estaba: sin borrador, sin politica publicada por la prueba.
+#   j) R1-001 (T3): publicar con un error ajeno a la tabla invalida (el borrador desaparecio): el
+#      mensaje de la base tal cual, sin lista de huecos ni segundo error de validar; vuelve al menu.
+#   k) La lab queda como estaba: sin borrador, sin politica publicada por la prueba.
 #
 # Solo laboratorio: 127.0.0.1:3310 / BALBU_TECH_TEST_LAB. Uso:
 #   set -a; . /home/balbuena/.local/share/balbutech-lab/credentials.env; set +a
@@ -365,6 +368,30 @@ elegir 'Descartar' || fatal "i)" "no aparece Descartar"
 paso 'Descartar el borrador? (s/n): ' s
 espera F 'Borrador descartado.' && ok "i) descartar confirma" || fallo "i) descartar" "falta 'Borrador descartado.'"
 igual "$(N "SELECT COUNT(*) FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';")" 0 "i) descartar borra el borrador"
+
+# (j) R1-001: publicar con un error que NO es la tabla invalida. El borrador desaparece mientras
+# la pantalla lo muestra: la base responde 'NO HAY BORRADOR ... PARA PUBLICAR'. Ese mensaje va tal
+# cual; no se muestra lista de huecos ni un segundo error de validar, y la pantalla vuelve al menu.
+elegir 'Editar borrador' || fatal "j)" "no aparece Editar borrador"
+espera F 'Borrador creado' && ok "j) borrador nuevo para el error de publicar" || fallo "j) borrador nuevo" "falta 'Borrador creado'"
+espera F 'Seleccione una opcion: ' || fatal "j)" "no aparece el menu del borrador"
+avanzar
+M -e "DELETE FROM TASAS_CREDITO WHERE ID_POLITICA IN (SELECT ID_POLITICA FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR'); DELETE FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';" >"$TMP/borra-borrador.txt" \
+    || fatal "j)" "no se pudo quitar el borrador desde la base (ver $TMP/borra-borrador.txt)"
+desde_pub=$(desplazamiento "$OUT")
+escribir "6\n"
+paso 'Publicar la politica del borrador? (s/n): ' s
+espera F 'ERROR: NO HAY BORRADOR DE POLITICA DE CREDITO PARA PUBLICAR.' \
+    && ok "j) publicar: el mensaje de la base se muestra tal cual" \
+    || fallo "j) mensaje de la base" "falta 'ERROR: NO HAY BORRADOR DE POLITICA DE CREDITO PARA PUBLICAR.'"
+espera F 'No hay borrador de politica de credito.' && ok "j) la pantalla vuelve al menu sin borrador" \
+    || fallo "j) vuelta al menu" "no vuelve al menu tras el error"
+tramo_pub="$(tail -c +$(( desde_pub + 1 )) "$OUT" | sed 's/\x1b\[[0-9;]*m//g')"
+if grep -qF 'PARA VALIDAR' <<<"$tramo_pub" || grep -qF 'Lista de huecos y solapes' <<<"$tramo_pub"; then
+    fallo "j) sin segundo error" "tras el error de publicar salio validar o la lista de huecos"
+else
+    ok "j) sin segundo error: no sale validar ni la lista de huecos"
+fi
 
 elegir 'Volver' || fatal "i)" "no aparece Volver en Reglas de credito"
 paso 'Presione Enter para volver' ''
