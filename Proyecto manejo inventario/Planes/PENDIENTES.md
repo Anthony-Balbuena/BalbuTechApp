@@ -76,6 +76,17 @@
 - [ ] `db/test-credito-cobro-app.sh` necesita `LAB_VENDOR_USER`/`LAB_VENDOR_PASSWORD`; `db/run-all-tests.sh` la deja, junto con las tres anteriores, en la lista de condiciones especiales.
 - [x] ~~`db/test-menus-por-rol.sh` con 2 fallas en Empleados~~ 25/12/2026 (PR #11): el menú cambió a propósito («Aniversarios laborales del mes», `EMPLEADOS_VER`); la prueba ahora espera 4 opciones y pasa completa.
 
+## 🗺️ Hoja de ruta: software con instalador
+
+Decisión del dueño (25/12/2026): "Primero acabo de armar y probar todo aquí y luego en Qt y de ahí preparamos el instalador". Clientes en **Windows**.
+
+1. Terminar y probar la app de consola (este repo).
+2. Versión con interfaz gráfica en Qt (ver `Proyecto manejo inventario/Cambio para Qt.md`).
+3. Instalador para Windows, con dos caminos separados:
+   - **Instalación nueva:** crear la base desde `modulos/`, las cuentas `balbu_app`/`balbu_admin` con grants mínimos (falta `db/crear-usuarios.sh`, ver P2-5), datos iniciales (admin, permisos, `GESTIONAR_CONFIGURACION`, datos de la empresa) y la conexión de la app sin un `.env` con contraseñas a la vista.
+   - **Actualización:** lo que hacen hoy `db/pase-produccion.sh`, `db/pase-retiro-sp.sh` y `db/pase-alinear-compras.sh` (respaldo, migraciones en orden de autoría, guardas, grants, verificación, plan B), ejecutado por el instalador y no a mano.
+- [ ] **Topología de la base a planificar con cuidado:** el dueño quiere poder ofrecer base en la misma PC, un servidor en la tienda para varias PCs y quizás en la nube. Cada opción cambia instalación de MariaDB, red, cuentas (`balbu_app@'%'` vs `@'localhost'`), respaldos y seguridad.
+
 ## 🔵 P3 — Bloqueado, fuera de alcance o condicional
 
 - [ ] **NCF / comprobante fiscal DGII:** bloqueado hasta completar en la oficina virtual la autorización y asignación de secuencia, y hasta agregar el módulo de NCF al proyecto. La app no debe inventar números. Ver 4b (facturas de venta).
