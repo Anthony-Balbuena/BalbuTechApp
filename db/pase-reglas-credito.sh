@@ -257,7 +257,7 @@ estado_reglas() {
 
 preflight() {
   log "PREFLIGHT (no cambia nada)"
-  local usuario existe grants est lote abiertos rc n_cuentas vigentes
+  local usuario existe grants est lote abiertos rc n_cuentas vigentes permisos_previos
 
   usuario=$(sqla "SELECT CURRENT_USER()" 2> "$PASE_DIR/pf-conexion.err") \
     || fallo "no conecta como $DB_ADMIN_USER a $DB_HOST:$DB_PORT: $(head -c 300 "$PASE_DIR/pf-conexion.err")"
@@ -294,6 +294,13 @@ preflight() {
     "$RGL_APLICADO") fallo "el lote de reglas YA ESTA APLICADO ($est): no se repite" ;;
     *) fallo "estado a medias del lote de reglas ($est; completo=$RGL_APLICADO): revisar la base antes de seguir" ;;
   esac
+
+  # El estado agregado cuenta solo los permisos esperados. Tambien rechazar filas
+  # con otro PERMISO/EXIGIR: la huella del mapeo excluye estos nombres nuevos.
+  permisos_previos=$(sqla "SELECT COUNT(*) FROM PERMISO_POR_RUTINA WHERE RUTINA IN ($LISTA_NUEVOS)") \
+    || fallo "no se pudo leer los permisos previos del lote de reglas"
+  [ "$permisos_previos" = 0 ] \
+    || fallo "ya existen permisos para rutinas del lote de reglas ($permisos_previos): revisar la base antes de seguir"
 
   # 3) Exactamente una politica vigente (la que usan las ventas hoy).
   vigentes=$(sqla "SELECT COUNT(*) FROM POLITICAS_CREDITO WHERE VIGENTE = 1") || fallo "no se pudo leer la politica vigente"
@@ -480,7 +487,7 @@ f_orden() { bash db/verificar-orden-triggers.sh; }
 f_esquema() { bash db/verificar-esquema.sh; }
 
 main() {
-  local m total n s rc p
+  local m total n s rc p grants_huella
   log "PASE REGLAS-CREDITO de $DB_NAME en $DB_HOST:$DB_PORT (ensayo=$PASE_ENSAYO)"
   log "Log: $LOG"
   validar_parametros
@@ -503,7 +510,8 @@ main() {
   RESPALDO_OK=1
   log "  respaldo: $RESPALDO ($(du -h "$RESPALDO" | cut -f1))"
   log "  grants de $DB_APP_USER antes del pase: $GRANTS_ANTES ($(grep -c '^GRANT ' "$GRANTS_ANTES") GRANT)"
-  log "  huella de grants de $DB_APP_USER antes: $(huella_grants)"
+  grants_huella=$(huella_grants) || fallo "no se pudo leer la huella de grants antes del pase"
+  log "  huella de grants de $DB_APP_USER antes: $grants_huella"
   VIGENTE_ANTES=$(huella_vigente) || fallo "no se pudo leer la politica vigente antes del pase"
   log "  huella de la politica vigente antes: $VIGENTE_ANTES"
   plan_b referencia
@@ -523,7 +531,8 @@ main() {
   fi
   correr "4 grants (cada $DB_APP_USER)" "$PASE_DIR/4-grants.log" f_grants \
     || fallo "aplicar-grants fallo"
-  log "  huella de grants de $DB_APP_USER despues: $(huella_grants)"
+  grants_huella=$(huella_grants) || fallo "no se pudo leer la huella de grants despues del pase"
+  log "  huella de grants de $DB_APP_USER despues: $grants_huella"
 
   correr "5 mapear-permisos (sin cambiar rutinas que ya tenian permiso)" "$PASE_DIR/5-mapear.log" f_mapear \
     || fallo "mapear-permisos fallo o cambio permisos existentes (ver $PASE_DIR/5-mapear.log)"

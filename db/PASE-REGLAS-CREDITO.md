@@ -57,6 +57,7 @@ Mensajes que te pueden salir antes del cambio (no se cambió nada):
 - `falta o esta a medias el pase de topes`: corre primero `db/pase-topes-credito.sh`.
 - `el lote de reglas YA ESTA APLICADO`: ya se corrió antes; no hace falta nada más.
 - `estado a medias del lote de reglas`: **no sigas**; avísame con el texto exacto.
+- `ya existen permisos para rutinas del lote de reglas`: se detectó un mapeo previo, incluso si tiene otro permiso o valor de `EXIGIR`. **No sigas**; hay que revisar ese estado sin sobrescribirlo.
 - `debe haber exactamente 1 politica vigente`: **no sigas**; avísame.
 - `hay N turno(s) de caja ABIERTO`: cierra la caja en todas las PC y vuelve a correr.
 
@@ -76,6 +77,8 @@ El log completo queda en la carpeta `~/pase-reglas-credito-*` (la más reciente:
 5. Si alguna pantalla dice `denied`, avísame con el texto exacto y no sigas usando la app sin revisar.
 
 El paso 9 (`verificar-esquema`) es solo informativo. En producción `balbu_admin` no puede crear su base temporal, así que puede mostrar `1044`: es normal y no frena el pase. Si muestra diferencias en COLUMNAS de `POLITICAS_CREDITO`, es solo el orden de las columnas nuevas (quedan al final de la tabla); no cambia nombres ni tipos.
+
+Si aparece `no se pudo leer la huella de grants antes del pase` o `no se pudo leer la huella de grants despues del pase`, el script termina con error: **no lo tomes como un pase terminado ni lo repitas automáticamente**. Conserva el log para revisar en qué paso se detuvo. El primer mensaje ocurre antes de la migración; el segundo, después de aplicar los grants y antes de mapear los permisos. Ambos ocurren después del respaldo.
 
 ## Plan B (si algo falla después del respaldo)
 
@@ -99,3 +102,17 @@ Después de restaurar, abre la app vieja y confirma que ves las compras y ventas
 
 `db/migraciones/2026-12-31-reglas-credito-rollback.sql` revierte el cambio. Se niega si hay un borrador o si alguna
 política fue publicada desde la app (es decisión tuya, con respaldo). Úsalo solo si lo pides expresamente.
+
+## Pruebas del control del pase (sin base)
+
+```
+python3 db/test-pase-reglas-credito-offline.py
+```
+
+Ejecuta el script completo en una carpeta temporal con clientes SQL simulados. Comprueba que un mapeo previo inesperado frene antes de escribir, que los errores de huella frenen el pase, y que se conserven los caminos de respaldo con `GRANT USAGE` y permisos de rutina para ambos hosts. También comprueba el rechazo de un lote ya aplicado. No se conecta a MariaDB ni prueba una restauración real.
+
+Seguimiento de los avisos de T3:
+
+- **R2/R4:** reproducidos y corregidos; los tres casos de error fallaron antes de la corrección y luego pasaron.
+- **R1:** no reproducido con respuestas simuladas de `SHOW GRANTS` que incluyen `GRANT USAGE`, incluso sin otros privilegios. No se cambió el respaldo ni se eliminó su control. Este ensayo no confirma la respuesta de una versión concreta del servidor.
+- **R3:** contradicho por las aserciones existentes de `db/test-reglas-credito.sh`: cada una de las diez llamadas de VENDEDOR debe devolver exactamente `ERROR: SIN PERMISO PARA ESTA OPERACION.`, además de dejar el estado sin cambios. No se modificó ese test ni se volvió a ejecutarlo contra una base en esta unidad.
