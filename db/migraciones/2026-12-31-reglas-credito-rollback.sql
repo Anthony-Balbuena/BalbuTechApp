@@ -1,0 +1,83 @@
+-- 2026-12-31 (reglas de credito): VUELTA ATRAS de 2026-12-31-reglas-credito.sql.
+-- Re-ejecutable: sobre una base ya revertida no cambia nada (todo con guardas).
+-- Se NIEGA si hay un borrador o si alguna politica fue publicada desde la app: quitar el
+-- estado, quien y cuando de esas versiones es una decision del propietario, con respaldo
+-- externo (mismo criterio que 2026-12-30-topes-credito-rollback.sql).
+-- Quita: los procedimientos nuevos y sus permisos de rutina, el CHECK CK_POLITICA_ESTADO,
+-- UQ_POLITICA_BORRADOR, FK_POLITICA_PUBLICA y las columnas ESTADO, BORRADOR_UNICO,
+-- ID_EMPLEADO_PUBLICA y FECHA_PUBLICACION. No toca POLITICAS_CREDITO.VIGENTE ni TASAS_CREDITO.
+-- No hay cuerpos anteriores que restaurar: 2026-12-31 no cambio ningun SP existente.
+-- Despues de revertir (igual que los demas rollbacks de credito):
+--   python3 db/injectar-guardas.py <DB> --aplicar
+--   bash db/aplicar-grants.sh <DB>   (con el db/grant-minimos.sql de la version anterior)
+-- Para volver atras en produccion, el camino ensayado es el plan B del pase (restaurar el
+-- respaldo y los grants guardados), no este archivo.
+SET NAMES utf8mb4;
+
+-- 0. Negarse si hay un borrador o politicas publicadas desde la app.
+SET @tiene_col_reglas = (SELECT COUNT(*) FROM information_schema.COLUMNS
+                          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'POLITICAS_CREDITO'
+                            AND COLUMN_NAME = 'ESTADO');
+SET @sql_reglas_n = IF(@tiene_col_reglas = 1,
+    "SELECT COUNT(*) INTO @n_reglas FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR' OR FECHA_PUBLICACION IS NOT NULL",
+    'SET @n_reglas = 0');
+PREPARE st_reglas_n FROM @sql_reglas_n;
+EXECUTE st_reglas_n;
+DEALLOCATE PREPARE st_reglas_n;
+
+DELIMITER //
+BEGIN NOT ATOMIC
+    IF @n_reglas > 0 THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: HAY UN BORRADOR O POLITICAS PUBLICADAS DESDE LA APP: RESPALDE Y DECIDA ANTES DE REVERTIR.';
+    END IF;
+END //
+DELIMITER ;
+
+-- 1. Procedimientos nuevos y sus filas de permisos.
+DELETE FROM PERMISO_POR_RUTINA
+ WHERE RUTINA IN ('45_SP_CREAR_BORRADOR_POLITICA', '45_SP_DESCARTAR_BORRADOR_POLITICA',
+                  '45_SP_EDITAR_BORRADOR_POLITICA', '45_SP_AGREGAR_TASA_BORRADOR',
+                  '45_SP_CAMBIAR_TASA_BORRADOR', '45_SP_BORRAR_TASA_BORRADOR',
+                  '45_SP_VALIDAR_BORRADOR_POLITICA', '45_SP_PUBLICAR_BORRADOR_POLITICA',
+                  '45_SP_LEER_POLITICA_VIGENTE', '45_SP_LEER_BORRADOR_POLITICA',
+                  '45_SP_EMPLEADO_SESION_POLITICA', '45_SP_CALCULAR_HUECOS_BORRADOR',
+                  '45_SP_VALIDAR_TASA_BORRADOR', '45_SP_LEER_POLITICA');
+DROP PROCEDURE IF EXISTS 45_SP_CREAR_BORRADOR_POLITICA;
+DROP PROCEDURE IF EXISTS 45_SP_DESCARTAR_BORRADOR_POLITICA;
+DROP PROCEDURE IF EXISTS 45_SP_EDITAR_BORRADOR_POLITICA;
+DROP PROCEDURE IF EXISTS 45_SP_AGREGAR_TASA_BORRADOR;
+DROP PROCEDURE IF EXISTS 45_SP_CAMBIAR_TASA_BORRADOR;
+DROP PROCEDURE IF EXISTS 45_SP_BORRAR_TASA_BORRADOR;
+DROP PROCEDURE IF EXISTS 45_SP_VALIDAR_BORRADOR_POLITICA;
+DROP PROCEDURE IF EXISTS 45_SP_PUBLICAR_BORRADOR_POLITICA;
+DROP PROCEDURE IF EXISTS 45_SP_LEER_POLITICA_VIGENTE;
+DROP PROCEDURE IF EXISTS 45_SP_LEER_BORRADOR_POLITICA;
+DROP PROCEDURE IF EXISTS 45_SP_EMPLEADO_SESION_POLITICA;
+DROP PROCEDURE IF EXISTS 45_SP_CALCULAR_HUECOS_BORRADOR;
+DROP PROCEDURE IF EXISTS 45_SP_VALIDAR_TASA_BORRADOR;
+DROP PROCEDURE IF EXISTS 45_SP_LEER_POLITICA;
+
+-- 2. CHECK, UNIQUE y FK de las columnas nuevas (solo si existen).
+SET @s_reglas = IF((SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
+                     WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'FK_POLITICA_PUBLICA') > 0,
+    'ALTER TABLE POLITICAS_CREDITO DROP FOREIGN KEY FK_POLITICA_PUBLICA', 'DO 0');
+PREPARE st_reglas FROM @s_reglas; EXECUTE st_reglas; DEALLOCATE PREPARE st_reglas;
+
+SET @s_reglas = IF((SELECT COUNT(*) FROM information_schema.STATISTICS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'POLITICAS_CREDITO'
+                       AND INDEX_NAME = 'UQ_POLITICA_BORRADOR') > 0,
+    'ALTER TABLE POLITICAS_CREDITO DROP INDEX UQ_POLITICA_BORRADOR', 'DO 0');
+PREPARE st_reglas FROM @s_reglas; EXECUTE st_reglas; DEALLOCATE PREPARE st_reglas;
+
+SET @s_reglas = IF((SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS
+                     WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'POLITICAS_CREDITO'
+                       AND CONSTRAINT_NAME = 'CK_POLITICA_ESTADO') > 0,
+    'ALTER TABLE POLITICAS_CREDITO DROP CONSTRAINT CK_POLITICA_ESTADO', 'DO 0');
+PREPARE st_reglas FROM @s_reglas; EXECUTE st_reglas; DEALLOCATE PREPARE st_reglas;
+
+-- 3. Columnas (BORRADOR_UNICO depende de ESTADO: va primero).
+ALTER TABLE POLITICAS_CREDITO DROP COLUMN IF EXISTS BORRADOR_UNICO;
+ALTER TABLE POLITICAS_CREDITO DROP COLUMN IF EXISTS ID_EMPLEADO_PUBLICA;
+ALTER TABLE POLITICAS_CREDITO DROP COLUMN IF EXISTS FECHA_PUBLICACION;
+ALTER TABLE POLITICAS_CREDITO DROP COLUMN IF EXISTS ESTADO;
