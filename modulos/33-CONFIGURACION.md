@@ -43,9 +43,27 @@ Fuente: `modulos/33-CONFIGURACION.sql` · Base: `BALBU_TECH` · Revisado: 20/10/
 > **Todo es texto.** `VALOR` no tiene tipo numérico ni `CHECK`: las validaciones
 > viven en el código que lo lee (o no viven).
 >
-> **No hay `SP` de lectura ni de escritura**: `contrato.cpp` hace
-> `SELECT CLAVE, VALOR FROM CONFIGURACION` directo, y un cambio de ajuste se hace
-> por SQL.
+> **La lectura es directa**: `contrato.cpp` hace
+> `SELECT CLAVE, VALOR FROM CONFIGURACION` sin SP. Los datos de la empresa se
+> guardan con `SP_ACTUALIZAR_CONFIGURACION_EMPRESA` (abajo); el resto de ajustes
+> se cambia por SQL.
+
+## Procedimientos
+
+### `SP_ACTUALIZAR_CONFIGURACION_EMPRESA(NOMBRE_TIENDA, RNC, CIUDAD, DIRECCION_EMPRESA, REPRESENTANTE, CEDULA_REPRESENTANTE)`
+
+Guarda los seis datos de la empresa que salen en los contratos, como upsert sobre
+`CONFIGURACION` (`ON DUPLICATE KEY UPDATE`). Responde con
+`EXITO: CONFIGURACION DE EMPRESA ACTUALIZADA.`
+
+- Permiso: `GESTIONAR_CONFIGURACION`, con `EXIGIR = 1` en producción. La guarda
+  `SP_EXIGIR_PERMISO` la inyecta `db/injectar-guardas.py`; el cuerpo de
+  `modulos/` no la lleva.
+- Cada dato admite hasta **100 caracteres**. Si alguno pasa de 100, corta con
+  `ERROR: CADA DATO DE EMPRESA ADMITE HASTA 100 CARACTERES.` y no guarda nada.
+- Un parámetro `NULL` se guarda como cadena vacía.
+- Fila de permiso: `db/mapear-permisos.sql` la asigna a `GESTIONAR_CONFIGURACION`
+  y la deja con `EXIGIR = 1`, para que una base nueva quede igual que producción.
 
 ## Funciones
 
