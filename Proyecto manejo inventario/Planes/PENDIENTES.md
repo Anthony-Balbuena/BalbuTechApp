@@ -1,7 +1,7 @@
 # PENDIENTES
 
 > Solo trabajo pendiente, bloqueado o que requiere una decisión. Lo completado y su evidencia se quitaron de este archivo.
-> Revisado: 24/12/2026. Confirmá en la base viva o con el responsable los puntos que dependen de datos/decisiones externas.
+> Revisado: 26/12/2026. Confirmá en la base viva o con el responsable los puntos que dependen de datos/decisiones externas.
 
 ## 🔴 P0 — Datos reales y validación
 
@@ -45,9 +45,19 @@
 - [ ] Sentarse a analizar cómo deben quedar las facturas de venta. Hoy cada venta tiene su número interno (`ID_VENTA`) pero **no tiene factura**: el sistema no genera ni imprime factura de venta, y `VENTAS.FACTURA` es opcional; se carga a mano con Ventas → «Asignar factura de venta» (número de una factura emitida por fuera, por ejemplo de talonario).
 - Decisión del 24/12/2026: dejarlo así hasta tener el módulo de NCF (ver P3). Opciones a evaluar entonces: comprobante interno impreso por venta (no fiscal, basado en `ID_VENTA`) y/o factura fiscal con NCF.
 
-### 4c. Crédito: tasas y promociones
+### 4c. Crédito: reglas, tasas, topes y promociones
 
-- [ ] La base real no tiene filas en `TASAS_CREDITO` ni `PROMOCIONES_CREDITO`: cotizar una venta fiada responde `NO HAY TASA` hasta cargarlas. Definir tasa base, mínima, máxima, variación por plazo y promociones, y cargarlas en una rama aparte.
+Hecho (en producción): topes por categoría y tope manual por cliente (PR #16, pase 25/12, `db/pase-topes-credito.sh`); pantalla Ventas → «Reglas de crédito» con borrador → validar → publicar de la política y su tabla de tasas, solo ADMIN y GERENTE (PR #17 + #21, pase 25/12 20:19, `db/pase-reglas-credito.sh`).
+
+- [ ] **Dueño:** cargar la tabla de tasas (plazo × % de inicial) desde Reglas de crédito, validar y publicar. Hasta entonces cotizar responde `NO HAY TASA`. Revisar también el plazo máximo (hoy 12 meses) y el aumento por plazo (hoy 0).
+- [ ] Techo de deuda editable: el techo por cliente deja de ser 100000 fijo y pasa a ser el límite general de la política, con confirmación antes → después (rama `feat/techo-credito-editable`, pase `db/pase-techo-credito.sh`). Falta PR, merge y pase.
+- [ ] Capacidad de pago (30 % del ingreso) editable por empresa: rama aparte. Los 6 meses de antigüedad mínima se mantienen; si se tocan, van en esa misma rama.
+- [ ] Promociones (fase 2b): crear y desactivar promociones con fechas, alcance (producto, categoría o general) y su propia tabla de tasas.
+- [ ] Idea, sin decidir: «una venta fiada de más de X pide autorización gerencial». Hoy `MONTO_APROBACION` (70000) es un valor guardado que no decide nada; sería una regla nueva.
+- [ ] Avisos de revisión de la pantalla de reglas (no bloquean): la prueba `db/test-reglas-credito-app.sh` usa login de desarrollo con el hash del admin (solo laboratorio); «Cambiar valores» confirma el guardado sin mirar la respuesta del procedimiento.
+- [ ] `db/pase-reglas-credito.sh` (ya ejecutado): si una lectura de control falla después del respaldo y antes de cambiar nada, imprime el plan B destructivo. Corregido en `db/pase-techo-credito.sh` (`CAMBIOS_OK`); aplicar lo mismo a los otros pases antes de reutilizarlos en el instalador.
+- [ ] Ensayo independiente (con MariaDB real, en copia descartable) del pase de reglas: el ensayo lo hizo el agente que lo implementó; falta corroborarlo por separado.
+- [ ] Limpieza: ramas `feat/reglas-credito-1-base` … `-4-correcciones` (remotas y locales) y sus carpetas en `.worktrees/`; bases de prueba sobrantes del laboratorio (`BALBU_TECH_SMOKE`, `BALBU_TECH_REGLAS_RB`, `BALBU_TECH_TOPES_PRE`, `BALBU_TECH_TOPES_RB`).
 
 ## 🟡 P2 — Operación y mantenimiento
 
@@ -68,6 +78,7 @@
 
 - [x] ~~Merge a `main` y pase~~ 24/12/2026: PRs #2–#9 mergeados. Pase grande con `db/pase-produccion.sh` (guía `db/PASE-PRODUCCION.md`; migraciones en orden de autoría, no por nombre) y pase de retiro de SP con `db/pase-retiro-sp.sh` (guía `db/PASE-RETIRO-SP.md`), ambos sin errores. Respaldos en `~/pase-produccion-*` y `~/pase-retiro-sp-*`. Para vender hay que abrir la caja.
 - [x] ~~Tras el PR #8 (Asignar factura de venta): re-aplicar grants~~ 24/12/2026: hecho por el dueño con `db/aplicar-grants.sh` por `sudo`.
+- [x] ~~Pases de crédito~~ 25/12/2026: topes (`db/pase-topes-credito.sh`, respaldo `~/pase-topes-credito-*`) y reglas de crédito (`db/pase-reglas-credito.sh`, respaldo `~/pase-reglas-credito-*`), ambos sin errores; el paso informativo `verificar-esquema` sale con 1044 como siempre.
 
 ### 7. Pruebas
 

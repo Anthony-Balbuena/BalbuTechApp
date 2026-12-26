@@ -1,0 +1,166 @@
+-- 2027-01-01 (techo de deuda editable, odd techo-credito-editable T1 / S1, S3, S6):
+-- el techo general de deuda por cliente pasa a ser LIMITE_CLIENTE de la politica vigente
+-- (antes LEAST(LIMITE_CLIENTE, 100000) fijo). Aplicacion manual y re-ejecutable sobre una base
+-- que ya esta en 2026-12-31 (reglas de credito).
+-- Cambia SOLO estos dos procedimientos (DROP + CREATE, mismo texto que modulos/45-CREDITO.sql):
+--   45_SP_TOPE_CREDITO_CLIENTE (techo = LIMITE_CLIENTE; la firma no cambia: lo usan cotizar,
+--     crear y monto maximo, que no se tocan),
+--   45_SP_FIJAR_TOPE_CREDITO_CLIENTE (tope manual hasta LIMITE_CLIENTE; mismo mensaje).
+-- NO agrega columnas, permisos ni procedimientos. NO toca 45_SP_EDITAR_BORRADOR_POLITICA ni
+-- 45_SP_LEER_POLITICA (MONTO_APROBACION queda fuera de esta rama, S4).
+-- Con LIMITE_CLIENTE = 100000 el comportamiento es el de hoy (S6).
+-- Despues de aplicar: python3 db/injectar-guardas.py <DB> --aplicar y bash db/aplicar-grants.sh <DB>.
+-- Vuelta atras: 2027-01-01-techo-credito-rollback.sql. Ensayo: BALBU_TECH_TEST_LAB.
+SET NAMES utf8mb4;
+
+DELIMITER //
+DROP PROCEDURE IF EXISTS 45_SP_TOPE_CREDITO_CLIENTE //
+CREATE PROCEDURE 45_SP_TOPE_CREDITO_CLIENTE(
+    IN P_ID_CLIENTE INT,
+    IN P_FECHA DATE,
+    OUT P_CATEGORIA VARCHAR(16),
+    OUT P_TOPE_CATEGORIA DECIMAL(12, 2),
+    OUT P_TOPE_MANUAL DECIMAL(12, 2),
+    OUT P_ORIGEN VARCHAR(16),
+    OUT P_LIMITE DECIMAL(12, 2),
+    OUT P_DEUDA DECIMAL(14, 2)
+)
+BEGIN
+    DECLARE v_techo DECIMAL(12, 2);
+    DECLARE v_gracia INT;
+    DECLARE v_tope_favorable DECIMAL(12, 2);
+    DECLARE v_tope_estandar DECIMAL(12, 2);
+    DECLARE v_tope_elevado DECIMAL(12, 2);
+    DECLARE v_tarde TINYINT DEFAULT 0;
+    DECLARE v_historia_buena TINYINT DEFAULT 0;
+
+    SELECT IFNULL(LIMITE_CLIENTE, 0.00), DIAS_GRACIA,
+           TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO
+      INTO v_techo, v_gracia, v_tope_favorable, v_tope_estandar, v_tope_elevado
+      FROM POLITICAS_CREDITO WHERE VIGENTE = 1;
+
+    -- Categoria (movil de 12 meses). S35: FAVORABLE solo con un contrato LIQUIDADO
+    -- cuyas cuotas se cubrieron dentro de la gracia; una mora pagada fuera de gracia
+    -- en los ultimos 12 meses manda ELEVADO.
+    SELECT EXISTS (
+        SELECT 1
+          FROM APLICACIONES_PAGO A
+          JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+          JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
+          JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO IN ('ACTIVO', 'LIQUIDADO')
+           AND PG.FECHA >= DATE_SUB(P_FECHA, INTERVAL 12 MONTH)
+           AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY)
+           AND DATE(PG.FECHA) > DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)
+    ) INTO v_tarde;
+    SELECT EXISTS (
+        SELECT 1 FROM FINANCIAMIENTOS F
+         WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'LIQUIDADO'
+           AND EXISTS (
+               SELECT 1
+                 FROM APLICACIONES_PAGO A
+                 JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+                 JOIN CUOTAS C ON C.ID_CUOTA = A.ID_CUOTA
+                WHERE C.ID_FINANCIAMIENTO = F.ID_FINANCIAMIENTO
+                  AND PG.FECHA >= DATE_SUB(P_FECHA, INTERVAL 12 MONTH)
+                  AND PG.FECHA < DATE_ADD(P_FECHA, INTERVAL 1 DAY))
+           AND NOT EXISTS (
+               SELECT 1 FROM CUOTAS C
+                WHERE C.ID_FINANCIAMIENTO = F.ID_FINANCIAMIENTO
+                  AND C.CAPITAL > IFNULL((
+                      SELECT SUM(A.CAPITAL_APLICADO)
+                        FROM APLICACIONES_PAGO A
+                        JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+                       WHERE A.ID_CUOTA = C.ID_CUOTA
+                         AND DATE(PG.FECHA) <= DATE_ADD(C.VENCIMIENTO, INTERVAL v_gracia DAY)), 0))
+    ) INTO v_historia_buena;
+    SET P_CATEGORIA = CASE WHEN v_tarde = 1 THEN 'ELEVADO'
+                           WHEN v_historia_buena = 1 THEN 'FAVORABLE'
+                           ELSE 'ESTANDAR' END;
+    SET P_TOPE_CATEGORIA = LEAST(CASE P_CATEGORIA
+                                     WHEN 'FAVORABLE' THEN v_tope_favorable
+                                     WHEN 'ELEVADO' THEN v_tope_elevado
+                                     ELSE v_tope_estandar END, v_techo);
+
+    -- Tope manual: MAX sobre una sola fila; sin perfil da NULL (no hay tope manual).
+    SELECT MAX(TOPE_MANUAL) INTO P_TOPE_MANUAL
+      FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = P_ID_CLIENTE;
+    SET P_ORIGEN = IF(P_TOPE_MANUAL IS NULL, 'CATEGORIA', 'MANUAL');
+    SET P_LIMITE = LEAST(IFNULL(P_TOPE_MANUAL, P_TOPE_CATEGORIA), v_techo);
+
+    SELECT IFNULL(SUM(C.CAPITAL), 0)
+           - IFNULL((SELECT SUM(A.CAPITAL_APLICADO)
+                       FROM APLICACIONES_PAGO A
+                       JOIN PAGOS PG ON PG.ID_PAGO = A.ID_PAGO AND PG.ESTADO = 'ACTIVO'
+                       JOIN CUOTAS C2 ON C2.ID_CUOTA = A.ID_CUOTA
+                       JOIN FINANCIAMIENTOS F2 ON F2.ID_FINANCIAMIENTO = C2.ID_FINANCIAMIENTO
+                      WHERE F2.ID_CLIENTE = P_ID_CLIENTE AND F2.ESTADO = 'ACTIVO'), 0)
+      INTO P_DEUDA
+      FROM CUOTAS C
+      JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = C.ID_FINANCIAMIENTO
+     WHERE F.ID_CLIENTE = P_ID_CLIENTE AND F.ESTADO = 'ACTIVO';
+END //
+
+DROP PROCEDURE IF EXISTS 45_SP_FIJAR_TOPE_CREDITO_CLIENTE //
+CREATE PROCEDURE 45_SP_FIJAR_TOPE_CREDITO_CLIENTE(
+    IN P_ID_CLIENTE INT,
+    IN P_TOPE_MANUAL DECIMAL(12, 2),
+    IN P_MOTIVO VARCHAR(255)
+)
+BEGIN
+    DECLARE v_id_empleado INT DEFAULT NULL;
+    DECLARE v_techo DECIMAL(12, 2) DEFAULT NULL;
+    DECLARE v_msg VARCHAR(255);
+
+    CALL SP_EXIGIR_PERMISO('45_SP_FIJAR_TOPE_CREDITO_CLIENTE');
+
+    IF P_ID_CLIENTE IS NULL OR P_ID_CLIENTE <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL CLIENTE ES OBLIGATORIO.';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM CLIENTES WHERE ID_CLIENTE = P_ID_CLIENTE AND ESTADO = 'ACTIVO') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL CLIENTE NO EXISTE O ESTA INACTIVO.';
+    END IF;
+    IF P_TOPE_MANUAL IS NOT NULL AND P_TOPE_MANUAL <= 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL TOPE MANUAL DEBE SER MAYOR QUE CERO.';
+    END IF;
+    IF P_MOTIVO IS NULL OR CHAR_LENGTH(TRIM(P_MOTIVO)) = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL MOTIVO DEL TOPE ES OBLIGATORIO.';
+    END IF;
+    SELECT IFNULL(LIMITE_CLIENTE, 0.00) INTO v_techo
+      FROM POLITICAS_CREDITO WHERE VIGENTE = 1;
+    IF v_techo IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO HAY UNA POLITICA DE CREDITO VIGENTE.';
+    END IF;
+    IF P_TOPE_MANUAL IS NOT NULL AND P_TOPE_MANUAL > v_techo THEN
+        SET v_msg = CONCAT('ERROR: EL TOPE MANUAL NO PUEDE SUPERAR EL LIMITE GENERAL DE CREDITO (RD$',
+                           v_techo, ').');
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE = P_ID_CLIENTE) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: EL CLIENTE NO TIENE PERFIL DE CREDITO: GUARDE EL PERFIL ANTES DE FIJAR EL TOPE.';
+    END IF;
+
+    SELECT U.ID_EMPLEADO INTO v_id_empleado
+      FROM SESIONES S
+      JOIN USUARIOS U ON U.ID_USUARIO = S.ID_USUARIO
+     WHERE S.TOKEN = @TOKEN_SESION AND S.EXPIRA > NOW() AND U.ESTADO = 'ACTIVO'
+     LIMIT 1;
+    IF v_id_empleado IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA SESION NO ES VALIDA.';
+    END IF;
+
+    -- FECHA_ACTUALIZACION se fija a si misma: el cambio de tope no mueve la fecha
+    -- de la ultima actualizacion del perfil (el ON UPDATE no se dispara).
+    UPDATE PERFIL_CREDITO_CLIENTE
+       SET TOPE_MANUAL = P_TOPE_MANUAL,
+           TOPE_MANUAL_MOTIVO = TRIM(P_MOTIVO),
+           TOPE_MANUAL_EMPLEADO = v_id_empleado,
+           TOPE_MANUAL_FECHA = NOW(),
+           FECHA_ACTUALIZACION = FECHA_ACTUALIZACION
+     WHERE ID_CLIENTE = P_ID_CLIENTE;
+
+    SELECT 'OK' AS RESULTADO, P_ID_CLIENTE AS ID_CLIENTE, P_TOPE_MANUAL AS TOPE_MANUAL;
+END //
+
+DELIMITER ;

@@ -124,12 +124,13 @@ antigüedad. No se consulta un buró externo.
   30000): tope de deuda por categoría del historial. Un CHECK impide que supere `LIMITE_CLIENTE`.
 - `PERFIL_CREDITO_CLIENTE.TOPE_MANUAL` (NULL = usa el de categoría) con `TOPE_MANUAL_MOTIVO`,
   `TOPE_MANUAL_EMPLEADO` (quién lo fijó o quitó) y `TOPE_MANUAL_FECHA`. Puede ser mayor o menor
-  que el de categoría, pero nunca mayor que el techo general (100000 o `LIMITE_CLIENTE` si es menor).
+  que el de categoría, pero nunca mayor que el techo general (`LIMITE_CLIENTE` de la política vigente).
 - `45_SP_TOPE_CREDITO_CLIENTE` (interno): el único cálculo del tope y de la deuda viva. Lo usan
   cotizar, crear y el monto máximo, así que dan la misma cifra para el mismo cliente.
 - `45_SP_FIJAR_TOPE_CREDITO_CLIENTE(P_ID_CLIENTE, P_TOPE_MANUAL, P_MOTIVO)`: fija el tope, o lo quita
   con `P_TOPE_MANUAL NULL`. Exige `CREDITO_POLITICAS`; el motivo es obligatorio en ambos casos; el
   cliente debe tener perfil. Un rechazo no cambia nada. Devuelve `RESULTADO`, `ID_CLIENTE`, `TOPE_MANUAL`.
+  El tope manual nunca supera `LIMITE_CLIENTE` de la política vigente: el mensaje lleva ese límite (`... (RD$<límite>).`).
 
 ### App: tope manual del cliente (T2 topes-credito, S5)
 
@@ -158,7 +159,7 @@ S29 suma a la recomendada y a ambos límites `((plazo − 1) DIV INCREMENTO_TASA
 
 La capacidad mensual máxima es el 30 % del ingreso neto menos la mayor obligación mensual
 activa durante el plazo. Lo vencido sin pagar (capital, interés y mora pendiente)
-cuenta en el mes actual (T8b, S34); en el alta se suma al primer mes del contrato nuevo. La deuda activa más el capital nuevo no puede superar RD$100,000; ese
+cuenta en el mes actual (T8b, S34); en el alta se suma al primer mes del contrato nuevo. La deuda activa más el capital nuevo no puede superar `LIMITE_CLIENTE` de la política vigente; ese
 tope global no admite excepción. Desde S40 (2026-12-25), menos de seis meses de antigüedad
 impide financiar sin excepción; la mora actual requiere excepción. Superar la capacidad **no** admite excepción (T7b, S24): la cotización responde
 `NO_FINANCIABLE`, la tasa candidata `NO_APLICA` y el alta falla, aun con autorización gerencial,
@@ -385,6 +386,12 @@ Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los inter
   `+ 0.01` %), así que la app convierte y muestra lo mismo que guarda.
 - Aumento por plazo: se edita en la misma pantalla. El borrador de la primera publicación desde la app
   arranca en 0 puntos (S4).
+- Limite general (`LIMITE_CLIENTE`, techo de deuda total por cliente): "Ver politica vigente" y el formulario
+  de "Cambiar valores de la politica" lo muestran como "Limite general de credito (techo de deuda por cliente)".
+  Si el valor cambia, la pantalla muestra `Limite general de credito (techo de deuda por cliente): RD$<antes> ->
+  RD$<despues>` y pide `Confirmar el cambio del limite general? (s/n):`. "n" imprime `Cambio cancelado: el
+  borrador sigue igual.` y no llama a la base; "s" guarda con `45_SP_EDITAR_BORRADOR_POLITICA`. Sin cambio no hay
+  confirmación. Montos sin separador de miles, como el resto de la pantalla (`RD$100000.00`). Solo `CREDITO_POLITICAS`.
 - Validar lista cada hueco o solape con su rango (`HUECO: plazo 7 a 12 meses, inicial 20% a 49.99%`).
   Publicar rechazado muestra el conteo de la base (`NO SE PUBLICA: ... n HUECO(S) Y m SOLAPE(S)...`) y después
   la lista. Los errores de la base (solape, CHECK de rango) se muestran tal cual.
@@ -395,6 +402,7 @@ Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los inter
   `45_SP_VALIDAR_BORRADOR_POLITICA`, `45_SP_PUBLICAR_BORRADOR_POLITICA`.
 - Código: `credito_reglas.cpp/.h` (menú desde `ventas.cpp`).
 - Pase a producción: `db/pase-reglas-credito.sh` (guía `db/PASE-REGLAS-CREDITO.md`); tras el pase la base no tiene tasas hasta que el dueño publique desde la app. Ensayo en la copia del laboratorio: respaldo, re-ejecución sin cambios, plan B (esquema y grants idénticos al previo), rollback dos veces sobre copia post-pase y smoke de app.
+- Pase a producción del techo (techo-credito T3): `db/pase-techo-credito.sh` (guía `db/PASE-TECHO-CREDITO.md`). Migración `db/migraciones/2027-01-01-techo-credito.sql`: recrea `45_SP_TOPE_CREDITO_CLIENTE` y `45_SP_FIJAR_TOPE_CREDITO_CLIENTE` con `LIMITE_CLIENTE` de la política vigente; no agrega columnas ni permisos. Exige reglas y topes ya aplicados; el paso de grants debe dejar los EXECUTE de cada cuenta `balbu_app` y `PERMISO_POR_RUTINA` como estaban. Rollback `2027-01-01-techo-credito-rollback.sql` (se niega si el límite vigente no es 100000). Prueba offline: `db/test-pase-techo-credito-offline.py`.
 
 ## Permisos
 
@@ -447,6 +455,7 @@ monto de "Se le puede fiar" sigue al tope manual, y el perfil muestra categoría
 VENDEDOR con el hash del admin) y cubre: VENDEDOR no ve la opción; GERENTE la ve; ver la vigente; crear el
 borrador con aumento 0; cambiar la mora solo en el borrador; agregar tasas, con el solape y el CHECK de la base
 tal cual; borrar y cambiar una tasa; validar con la lista exacta de huecos; publicar rechazado (conteo y lista);
-publicar completo (la vigente nueva, la anterior queda histórica); descartar. Al salir restaura la vigente
+publicar completo (la vigente nueva, la anterior queda histórica); descartar; cambiar el límite general con
+confirmación ("n" lo deja igual, "s" lo guarda, sin cambio no pregunta). Al salir restaura la vigente
 original y borra la política de prueba (compara una foto de POLITICAS_CREDITO y TASAS_CREDITO). Solo
 `BALBU_TECH_TEST_LAB` (127.0.0.1:3310).

@@ -17,6 +17,8 @@
 #   j) R1-001 (T3): publicar con un error ajeno a la tabla invalida (el borrador desaparecio): el
 #      mensaje de la base tal cual, sin lista de huecos ni segundo error de validar; vuelve al menu.
 #   k) La lab queda como estaba: sin borrador, sin politica publicada por la prueba.
+#   l) (T2 techo-credito, S2) Cambiar el limite general (LIMITE_CLIENTE): muestra antes -> despues y
+#      pide confirmar; "n" deja el borrador igual; "s" lo guarda; sin cambio no hay confirmacion.
 #
 # Solo laboratorio: 127.0.0.1:3310 / BALBU_TECH_TEST_LAB. Uso:
 #   set -a; . /home/balbuena/.local/share/balbutech-lab/credentials.env; set +a
@@ -262,6 +264,8 @@ elegir 'Ver politica vigente' || fatal "b)" "no aparece Ver politica vigente"
 espera F 'POLITICA VIGENTE' && ok "b) ver: titulo de la politica vigente" || fallo "b) ver titulo" "falta POLITICA VIGENTE"
 espera F 'Inicial minima: 20%' && ok "b) ver: inicial minima" || fallo "b) ver inicial minima" "falta 'Inicial minima: 20%'"
 espera F 'Mora: 5%' && ok "b) ver: mora" || fallo "b) ver mora" "falta 'Mora: 5%'"
+espera F 'Limite general de credito (techo de deuda por cliente): RD$100000.00' && ok "b) ver: limite general como techo de deuda por cliente" \
+    || fallo "b) ver limite" "falta 'Limite general de credito (techo de deuda por cliente): RD\$100000.00'"
 espera F 'Aumento por plazo: 1.00 puntos cada 3 meses' && ok "b) ver: aumento por plazo" \
     || fallo "b) ver aumento" "falta 'Aumento por plazo: 1.00 puntos cada 3 meses'"
 espera F 'Sin tasas cargadas.' && ok "b) ver: tabla de tasas vacia" || fallo "b) ver tabla" "falta 'Sin tasas cargadas.'"
@@ -279,7 +283,7 @@ igual "$(N "SELECT COUNT(*) FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';")"
 elegir 'Cambiar valores de la politica' || fatal "d)" "no aparece Cambiar valores de la politica"
 paso 'Inicial minima (%) [20]: ' ''
 paso 'Plazo maximo (meses) [12]: ' ''
-paso 'Limite general por cliente (RD$) [100000.00]: ' ''
+paso 'Limite general de credito (techo de deuda por cliente, RD$) [100000.00]: ' ''
 paso 'Tope favorable (RD$) [100000.00]: ' ''
 paso 'Tope estandar (RD$) [60000.00]: ' ''
 paso 'Tope elevado (RD$) [30000.00]: ' ''
@@ -291,6 +295,65 @@ espera F 'Politica del borrador actualizada.' && ok "d) la app confirma el cambi
     || fallo "d) confirmacion" "falta 'Politica del borrador actualizada.'"
 espera F 'Mora: 7.50%' && ok "d) el borrador muestra la mora nueva" || fallo "d) mora en el borrador" "falta 'Mora: 7.50%'"
 igual "$(N "SELECT MORA_PCT FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")" "5.00" "d) la vigente sigue con mora 5.00"
+
+# (l) Limite general: antes -> despues y confirmacion. "n" no cambia el borrador.
+LIM_PREG='Limite general de credito (techo de deuda por cliente, RD$)'
+LIM_VISTA='Limite general de credito (techo de deuda por cliente): RD$100000.00 -> RD$150000.00'
+elegir 'Cambiar valores de la politica' || fatal "l)" "no aparece Cambiar valores de la politica"
+paso 'Inicial minima (%) [20]: ' ''
+paso 'Plazo maximo (meses) [12]: ' ''
+paso "$LIM_PREG [100000.00]: " '150000'
+paso 'Tope favorable (RD$) [100000.00]: ' ''
+paso 'Tope estandar (RD$) [60000.00]: ' ''
+paso 'Tope elevado (RD$) [30000.00]: ' ''
+paso 'Dias de gracia [5]: ' ''
+paso 'Mora (%) [7.50]: ' ''
+paso 'Aumento por plazo (puntos) [0.00]: ' ''
+paso 'Aumento por plazo cada (meses) [3]: ' ''
+espera F "$LIM_VISTA" && ok "l) muestra antes -> despues del limite general" \
+    || fallo "l) antes -> despues" "falta '$LIM_VISTA'"
+paso 'Confirmar el cambio del limite general? (s/n): ' n
+espera F 'Cambio cancelado: el borrador sigue igual.' && ok "l) 'n' cancela el cambio" \
+    || fallo "l) cancelar" "falta 'Cambio cancelado: el borrador sigue igual.'"
+igual "$(N "SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';")" "100000.00" "l) 'n' deja el borrador igual"
+
+# "s" guarda el limite nuevo.
+elegir 'Cambiar valores de la politica' || fatal "l)" "no aparece Cambiar valores de la politica (2)"
+paso 'Inicial minima (%) [20]: ' ''
+paso 'Plazo maximo (meses) [12]: ' ''
+paso "$LIM_PREG [100000.00]: " '150000'
+paso 'Tope favorable (RD$) [100000.00]: ' ''
+paso 'Tope estandar (RD$) [60000.00]: ' ''
+paso 'Tope elevado (RD$) [30000.00]: ' ''
+paso 'Dias de gracia [5]: ' ''
+paso 'Mora (%) [7.50]: ' ''
+paso 'Aumento por plazo (puntos) [0.00]: ' ''
+paso 'Aumento por plazo cada (meses) [3]: ' ''
+paso 'Confirmar el cambio del limite general? (s/n): ' s
+espera F 'Politica del borrador actualizada.' && ok "l) 's' guarda el limite nuevo" \
+    || fallo "l) guardar" "falta 'Politica del borrador actualizada.'"
+igual "$(N "SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';")" "150000.00" "l) 's' cambia el borrador a 150000.00"
+igual "$(N "SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")" "100000.00" "l) la vigente sigue con 100000.00"
+
+# Sin cambio en el limite: no hay confirmacion.
+elegir 'Cambiar valores de la politica' || fatal "l)" "no aparece Cambiar valores de la politica (3)"
+desde_sin=$(desplazamiento "$OUT")
+paso 'Inicial minima (%) [20]: ' ''
+paso 'Plazo maximo (meses) [12]: ' ''
+paso "$LIM_PREG [150000.00]: " ''
+paso 'Tope favorable (RD$) [100000.00]: ' ''
+paso 'Tope estandar (RD$) [60000.00]: ' ''
+paso 'Tope elevado (RD$) [30000.00]: ' ''
+paso 'Dias de gracia [5]: ' ''
+paso 'Mora (%) [7.50]: ' ''
+paso 'Aumento por plazo (puntos) [0.00]: ' ''
+paso 'Aumento por plazo cada (meses) [3]: ' ''
+espera F 'Politica del borrador actualizada.' || fallo "l) sin cambio" "falta 'Politica del borrador actualizada.'"
+if tail -c +$(( desde_sin + 1 )) "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep -qF 'Confirmar el cambio del limite general'; then
+    fallo "l) sin cambio no pide confirmar" "salio la confirmacion sin cambiar el limite"
+else
+    ok "l) sin cambio no pide confirmar"
+fi
 
 # (e) Agregar tasas: plazo 1-6 inicial 20-49.99 (rango humano inclusivo; la base guarda [1,7) y [20,50)).
 agregar_tasa 1 6 20 49.99 18 && espera F 'Tasa agregada' && ok "e) agregar tasa: rango 1 a 6 meses, 20% a 49.99%" \
@@ -352,6 +415,7 @@ igual "$(N "SELECT CONCAT(VIGENTE, '|', ESTADO, '|', MORA_PCT, '|', INCREMENTO_T
       "1|VIGENTE|7.50|0.000000" "h) la vigente nueva: mora 7.50 y aumento 0 (S4)"
 igual "$(N "SELECT COUNT(*) FROM TASAS_CREDITO WHERE ID_POLITICA = (SELECT ID_POLITICA FROM POLITICAS_CREDITO WHERE VIGENTE = 1);")" 3 \
       "h) la vigente nueva tiene las 3 tasas"
+igual "$(N "SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")" "150000.00" "h) la vigente nueva lleva el limite general cambiado (l)"
 
 elegir 'Ver politica vigente' || fatal "h)" "no aparece Ver politica vigente tras publicar"
 espera F 'Mora: 7.50%' && ok "h) ver vigente: la mora publicada" || fallo "h) ver vigente mora" "falta 'Mora: 7.50%'"

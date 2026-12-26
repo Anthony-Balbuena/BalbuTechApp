@@ -609,7 +609,7 @@ END //
 CALCULO UNICO del tope de deuda de un cliente. Lo usan 45_SP_CONDICIONES_CREDITO
 (cotizar y crear) y 45_SP_MONTO_MAXIMO_FIAR; no tiene permiso propio: quien llama
 ya exigio el suyo. Requiere una politica vigente (el llamador lo valida).
-  - techo general = LIMITE_CLIENTE, topado en 100000 (como siempre);
+  - techo general = LIMITE_CLIENTE de la politica vigente (techo-credito S1: sin 100000 fijo);
   - categoria por historial: ELEVADO / FAVORABLE / ESTANDAR (regla de 12 meses);
   - tope de categoria = TOPE_<categoria> de la politica, topado al techo;
   - tope manual (PERFIL_CREDITO_CLIENTE.TOPE_MANUAL), si existe, reemplaza al de
@@ -637,7 +637,7 @@ BEGIN
     DECLARE v_tarde TINYINT DEFAULT 0;
     DECLARE v_historia_buena TINYINT DEFAULT 0;
 
-    SELECT LEAST(IFNULL(LIMITE_CLIENTE, 100000.00), 100000.00), DIAS_GRACIA,
+    SELECT IFNULL(LIMITE_CLIENTE, 0.00), DIAS_GRACIA,
            TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO
       INTO v_techo, v_gracia, v_tope_favorable, v_tope_estandar, v_tope_elevado
       FROM POLITICAS_CREDITO WHERE VIGENTE = 1;
@@ -710,7 +710,7 @@ Fija o quita el tope manual de un cliente. P_TOPE_MANUAL NULL = quitar (vuelve a
 tope de su categoria). Exige CREDITO_POLITICAS (guarda de la base). El motivo es
 obligatorio en ambos casos y queda con quien (empleado de la sesion) y cuando se
 cambio. El tope vive en PERFIL_CREDITO_CLIENTE: el cliente debe tener perfil.
-Nunca supera el techo general (LIMITE_CLIENTE, topado en 100000). Si algo falla
+Nunca supera el techo general (LIMITE_CLIENTE de la politica vigente). Si algo falla
 no cambia nada.
 */
 DROP PROCEDURE IF EXISTS 45_SP_FIJAR_TOPE_CREDITO_CLIENTE //
@@ -738,7 +738,7 @@ BEGIN
     IF P_MOTIVO IS NULL OR CHAR_LENGTH(TRIM(P_MOTIVO)) = 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL MOTIVO DEL TOPE ES OBLIGATORIO.';
     END IF;
-    SELECT LEAST(IFNULL(LIMITE_CLIENTE, 100000.00), 100000.00) INTO v_techo
+    SELECT IFNULL(LIMITE_CLIENTE, 0.00) INTO v_techo
       FROM POLITICAS_CREDITO WHERE VIGENTE = 1;
     IF v_techo IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO HAY UNA POLITICA DE CREDITO VIGENTE.';
