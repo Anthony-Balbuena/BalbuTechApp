@@ -655,12 +655,18 @@ string pedirFecha(const string &mensaje, const string &porDefecto, bool obligato
     }
 }
 
-string pedirAlcance()
+// Alcance: 1 general, 2 categoria, 3 producto. Enter = el actual (al editar); sin actual es obligatorio.
+string pedirAlcance(const string &actual)
 {
+    const string mensaje = actual.empty() ? "Alcance (1 = general, 2 = categoria, 3 = producto): "
+                                          : "Alcance (1 = general, 2 = categoria, 3 = producto) [" + actual + "]: ";
     for (;;) {
-        const string texto = pedirDato("Alcance (1 = general, 2 = categoria, 3 = producto): ", "", true, false, 0, true);
+        const string texto = recortar(leerDatoSeguro(mensaje));
+        if (!cin) throw CancelarOperacionException();
+        if (texto.empty() && !actual.empty()) return actual;
         if (texto == "1" || texto == "2" || texto == "3") return texto;
-        cout << ROJO << "Valor invalido: elija 1, 2 o 3." << RESET << endl;
+        if (texto.empty()) cout << ROJO << "Dato obligatorio." << RESET << endl;
+        else cout << ROJO << "Valor invalido: elija 1, 2 o 3." << RESET << endl;
     }
 }
 
@@ -807,15 +813,193 @@ void mostrarAlcanceUI(const string &id)
     cout << "Alcance: " << p.alcance << endl;
 }
 
+// ---------------------------------------------------------------------------
+// Selectores de producto y categoria (odd promociones-busqueda-producto, T1 / S1-S3). Reusan lo que
+// la app ya llama: SP_CONSULTAR_PRODUCTOS_FILTRADO (busqueda por nombre o codigo; con la busqueda
+// vacia trae todos, y categoria o marca se filtran aqui) y SP_LISTAR_CATEGORIAS. Solo ACTIVO, y
+// las listas muestran LIMITE_LISTA filas con aviso del total. Ninguna escritura.
+// ---------------------------------------------------------------------------
+
+const size_t LIMITE_LISTA = 20;
+const size_t LARGO_BUSQUEDA = 50;
+
+struct ProductoLista {
+    string id, nombre, categoria, marca, precio;
+};
+
+struct CategoriaLista {
+    string id, nombre;
+};
+
+// Sin distinguir mayusculas ni minusculas (ASCII).
+bool contieneTexto(const string &campo, const string &buscado)
+{
+    string a = campo, b = buscado;
+    transform(a.begin(), a.end(), a.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
+    transform(b.begin(), b.end(), b.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
+    return a.find(b) != string::npos;
+}
+
+// Productos vendibles (sin repuestos, como en la venta) que coinciden con la busqueda de la base.
+vector<ProductoLista> consultarProductos(const string &busqueda)
+{
+    vector<ProductoLista> lista;
+    unique_ptr<sql::PreparedStatement> s(
+        globalCon->prepareStatement("CALL SP_CONSULTAR_PRODUCTOS_FILTRADO(?, 'EXCLUIR')"));
+    bindArgs(s.get(), vector<Arg>{busqueda});
+    {
+        unique_ptr<sql::ResultSet> r(s->executeQuery());
+        while (r->next()) {
+            if (columna(r.get(), "ESTADO") != "ACTIVO") continue;
+            ProductoLista p;
+            p.id = columna(r.get(), "ID_PRODUCTO");
+            p.nombre = columna(r.get(), "NOMBRE");
+            p.categoria = columna(r.get(), "CATEGORIA");
+            p.marca = columna(r.get(), "MARCA");
+            p.precio = columna(r.get(), "PRECIO");
+            lista.push_back(p);
+        }
+        r.reset();
+    }
+    drenarResultados(s.get());
+    return lista;
+}
+
+vector<CategoriaLista> consultarCategorias(const string &busqueda)
+{
+    vector<CategoriaLista> lista;
+    unique_ptr<sql::PreparedStatement> s(globalCon->prepareStatement("CALL SP_LISTAR_CATEGORIAS()"));
+    {
+        unique_ptr<sql::ResultSet> r(s->executeQuery());
+        while (r->next()) {
+            if (columna(r.get(), "ESTADO") != "ACTIVO") continue;
+            CategoriaLista c;
+            c.id = columna(r.get(), "ID_CATEGORIA");
+            c.nombre = columna(r.get(), "NOMBRE");
+            if (busqueda.empty() || contieneTexto(c.nombre, busqueda)) lista.push_back(c);
+        }
+        r.reset();
+    }
+    drenarResultados(s.get());
+    return lista;
+}
+
+// Numero de una lista de 1 a maximo. 0 = Enter; -1 = no es un numero de la lista (avisa).
+long leerNumeroLista(const string &mensaje, size_t maximo)
+{
+    const string texto = recortar(leerDatoSeguro(mensaje));
+    if (!cin) throw CancelarOperacionException();
+    if (texto.empty()) return 0;
+    if (valorValido(texto, 0, true)) {
+        const size_t n = stoul(texto);
+        if (n >= 1 && n <= maximo) return static_cast<long>(n);
+    }
+    cout << ROJO << "Numero invalido: elija un numero de la lista (1 a " << maximo << ")." << RESET << endl;
+    return -1;
+}
+
+void avisoLimite(size_t total)
+{
+    if (total > LIMITE_LISTA)
+        cout << "Se muestran las primeras " << LIMITE_LISTA << " de " << total
+             << ". Refine la busqueda para ver las demas." << endl;
+}
+
+// Busca producto por nombre o codigo (1), categoria (2) o marca (3) y elige de la lista numerada.
+// Enter en el modo o en el texto = cancelar (nullopt). Sin resultados, o numero invalido: se vuelve a buscar.
+optional<ProductoLista> elegirProducto()
+{
+    for (;;) {
+        cout << "Buscar producto por: 1. Nombre o codigo 2. Categoria 3. Marca" << endl;
+        const string modo = recortar(leerDatoSeguro("Modo (1-3, Enter = cancelar): "));
+        if (!cin) throw CancelarOperacionException();
+        if (modo.empty()) return nullopt;
+        if (modo != "1" && modo != "2" && modo != "3") {
+            cout << ROJO << "Valor invalido: elija 1, 2 o 3." << RESET << endl;
+            continue;
+        }
+        const string etiqueta = modo == "1" ? "Nombre o codigo" : modo == "2" ? "Categoria" : "Marca";
+        const string texto = recortar(leerDatoSeguro(etiqueta + " a buscar (Enter = cancelar): "));
+        if (!cin) throw CancelarOperacionException();
+        if (texto.empty()) return nullopt;
+        if (texto.size() > LARGO_BUSQUEDA) {
+            cout << ROJO << "Texto demasiado largo: maximo " << LARGO_BUSQUEDA << " caracteres." << RESET << endl;
+            continue;
+        }
+        // Nombre o codigo: la base filtra. Categoria o marca: se trae todo y se filtra por ese campo.
+        vector<ProductoLista> lista;
+        for (const ProductoLista &p : consultarProductos(modo == "1" ? texto : string())) {
+            if (modo == "1" || (modo == "2" && contieneTexto(p.categoria, texto)) ||
+                (modo == "3" && contieneTexto(p.marca, texto)))
+                lista.push_back(p);
+        }
+        if (lista.empty()) {
+            cout << ROJO << "Sin resultados para '" << texto << "'. Pruebe otra busqueda." << RESET << endl;
+            continue;
+        }
+        const size_t visibles = min(lista.size(), LIMITE_LISTA);
+        cout << "Coincidencias: " << lista.size() << endl;
+        for (size_t i = 0; i < visibles; ++i) {
+            const ProductoLista &p = lista[i];
+            cout << "  " << i + 1 << ". " << p.nombre << " | " << p.categoria << " | " << p.marca << " | $"
+                 << p.precio << endl;
+        }
+        avisoLimite(lista.size());
+        const long n = leerNumeroLista("Numero de la lista (Enter = buscar de nuevo): ", visibles);
+        if (n <= 0) continue;
+        const ProductoLista &elegido = lista[static_cast<size_t>(n) - 1];
+        cout << VERDE << "Producto: " << elegido.nombre << " (#" << elegido.id << ")" << RESET << endl;
+        return elegido;
+    }
+}
+
+// Categoria de una lista numerada (activas). Enter en el texto = todas; Enter en el numero = cancelar.
+optional<CategoriaLista> elegirCategoria()
+{
+    for (;;) {
+        const string texto = recortar(leerDatoSeguro("Categoria a buscar (Enter = todas): "));
+        if (!cin) throw CancelarOperacionException();
+        const vector<CategoriaLista> lista = consultarCategorias(texto);
+        if (lista.empty()) {
+            cout << ROJO << "Sin categorias para '" << texto << "'. Pruebe otra busqueda." << RESET << endl;
+            continue;
+        }
+        const size_t visibles = min(lista.size(), LIMITE_LISTA);
+        for (size_t i = 0; i < visibles; ++i)
+            cout << "  " << i + 1 << ". " << lista[i].nombre << " (#" << lista[i].id << ")" << endl;
+        avisoLimite(lista.size());
+        const long n = leerNumeroLista("Numero de la categoria (Enter = cancelar): ", visibles);
+        if (n == 0) return nullopt;
+        if (n < 0) continue;
+        const CategoriaLista &elegida = lista[static_cast<size_t>(n) - 1];
+        cout << VERDE << "Categoria: " << elegida.nombre << " (#" << elegida.id << ")" << RESET << endl;
+        return elegida;
+    }
+}
+
 void crearPromocionUI()
 {
     const string nombre = pedirTexto("Nombre de la promocion: ", "", true);
     const string inicio = pedirFecha("Desde (YYYY-MM-DD): ", "", true);
     const string fin = pedirFecha("Hasta (YYYY-MM-DD): ", "", true);
-    const string alcance = pedirAlcance();
+    const string alcance = pedirAlcance("");
     Arg categoria, producto;
-    if (alcance == "2") categoria = pedirDato("ID de la categoria: ", "", true, false, 0, true);
-    if (alcance == "3") producto = pedirDato("ID del producto: ", "", true, false, 0, true);
+    if (alcance == "2") {
+        const auto elegida = elegirCategoria();
+        if (!elegida) {
+            cout << "Operacion cancelada: no se creo la promocion." << endl;
+            return;
+        }
+        categoria = elegida->id;
+    }
+    if (alcance == "3") {
+        const auto elegido = elegirProducto();
+        if (!elegido) {
+            cout << "Operacion cancelada: no se creo la promocion." << endl;
+            return;
+        }
+        producto = elegido->id;
+    }
     const string inicial = pedirDato("Inicial minima (%, Enter = de la politica): ", "", false, false, 2, false);
     const string plazo = pedirDato("Plazo maximo (meses, Enter = de la politica): ", "", false, false, 0, true);
     const auto fila = llamar("CALL 45_SP_CREAR_PROMOCION(?, ?, ?, ?, ?, ?, ?)",
@@ -829,22 +1013,47 @@ void crearPromocionUI()
     mostrarAlcanceUI(fila[0]);
 }
 
-// Enter deja el valor actual; "-" quita el dato opcional (NULL = de la politica, o ninguna categoria).
+// Enter en nombre, fechas, alcance o inicial/plazo deja el valor actual. Alcance: Enter = el actual;
+// si el alcance no cambia, pregunta si cambia el producto o la categoria (Enter = no). "-" quita la
+// inicial o el plazo propios (de la politica).
 void editarPromocionUI(const Promocion &p)
 {
     const string nombre = pedirTexto("Nombre [" + p.nombre + "]: ", p.nombre, false);
     const string inicio = pedirFecha("Desde (YYYY-MM-DD) [" + p.inicio + "]: ", p.inicio, false);
     const string fin = pedirFecha("Hasta (YYYY-MM-DD) [" + p.fin + "]: ", p.fin, false);
-    const string catActual = p.idCategoria.empty() ? "-" : p.idCategoria;
-    const string prodActual = p.idProducto.empty() ? "-" : p.idProducto;
+    const string alcanceActual = p.idProducto.empty() ? (p.idCategoria.empty() ? "1" : "2") : "3";
+    const string alcance = pedirAlcance(alcanceActual);
+    const bool cambiaAlcance = alcance != alcanceActual;
+    Arg categoria, producto; // NULL = sin categoria o sin producto (general)
+    if (alcance == "2") {
+        if (!cambiaAlcance && !confirmar("Cambiar la categoria " + p.nombreAlcance + " (#" + p.idCategoria + ")? (s/n) [n]: ")) {
+            categoria = p.idCategoria;
+        } else {
+            const auto elegida = elegirCategoria();
+            if (!elegida) {
+                cout << "Operacion cancelada: no se cambio nada." << endl;
+                return;
+            }
+            categoria = elegida->id;
+        }
+    } else if (alcance == "3") {
+        if (!cambiaAlcance && !confirmar("Cambiar el producto " + p.nombreAlcance + " (#" + p.idProducto + ")? (s/n) [n]: ")) {
+            producto = p.idProducto;
+        } else {
+            const auto elegido = elegirProducto();
+            if (!elegido) {
+                cout << "Operacion cancelada: no se cambio nada." << endl;
+                return;
+            }
+            producto = elegido->id;
+        }
+    }
     const string iniActual = p.inicialMin.empty() ? "-" : formatoPct(aCentesimas(p.inicialMin));
     const string plzActual = p.plazoMax.empty() ? "-" : p.plazoMax;
-    const string cat = pedirDato("Categoria (ID, - = ninguna) [" + catActual + "]: ", catActual, false, true, 0, true);
-    const string prod = pedirDato("Producto (ID, - = ninguno) [" + prodActual + "]: ", prodActual, false, true, 0, true);
     const string ini = pedirDato("Inicial minima (%, - = de la politica) [" + iniActual + "]: ", iniActual, false, true, 2, false);
     const string plz = pedirDato("Plazo maximo (meses, - = de la politica) [" + plzActual + "]: ", plzActual, false, true, 0, true);
     llamar("CALL 45_SP_EDITAR_PROMOCION(?, ?, ?, ?, ?, ?, ?, ?)",
-           {p.id, nombre, inicio, fin, valorOpcional(cat), valorOpcional(prod), inicialGuardada(ini), valorOpcional(plz)},
+           {p.id, nombre, inicio, fin, categoria, producto, inicialGuardada(ini), valorOpcional(plz)},
            {"ID_PROMOCION"});
     cout << VERDE << "Promocion editada: #" << p.id << "." << RESET << endl;
     mostrarAlcanceUI(p.id);

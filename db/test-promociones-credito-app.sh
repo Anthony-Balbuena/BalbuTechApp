@@ -4,9 +4,9 @@
 #
 # Cubre:
 #   a) VENDEDOR no ve "Reglas de credito"; GERENTE ve "Promociones" dentro de ella.
-#   b) Crear (inactiva): nombre obligatorio, fecha con formato, fin anterior al inicio y producto
-#      inexistente con el mensaje exacto de la base; alcance general, categoria y producto; inicial
-#      y plazo en Enter = los de la politica.
+#   b) Crear (inactiva): nombre obligatorio, fecha con formato, fin anterior al inicio con el mensaje
+#      exacto de la base; alcance general, categoria (selector) y producto (selector); inicial y plazo
+#      en Enter = los de la politica.
 #   c) Listar: nombre, fechas, alcance, inicial/plazo y estado (FUTURA / INACTIVA / ...).
 #   d) Ver: datos y tabla de tasas en forma humana; "Sin tabla propia" si no tiene.
 #   e) Editar datos (inactiva); con la promocion activa, la base rechaza el cambio.
@@ -18,6 +18,9 @@
 #   i) Desactivar (confirmacion; dos veces: mensaje de la base); acortar (adelantar; extender: mensaje);
 #      borrar con confirmacion.
 #   j) La lab queda como estaba: sin fixtures ZZ PROM APP, promociones y tasas ajenas intactas.
+#   k) Selector de producto (Nombre o codigo, Categoria, Marca) con lista numerada, numero invalido,
+#      sin resultados, lista larga (21 coincidencias: 20 y aviso), cancelar; selector de categoria
+#      (lista numerada); editar reusa los selectores y Enter mantiene el alcance actual.
 #
 # Solo laboratorio: 127.0.0.1:3310 / BALBU_TECH_TEST_LAB. Uso:
 #   set -a; . /home/balbuena/.local/share/balbutech-lab/credentials.env; set +a
@@ -91,6 +94,7 @@ limpiar_db() {
     M --force >"$TMP/limpieza.txt" 2>&1 <<SQL
 DELETE FROM TASAS_CREDITO WHERE ID_PROMOCION IN (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE LIKE '$PREFIJO');
 DELETE FROM PROMOCIONES_CREDITO WHERE NOMBRE LIKE '$PREFIJO';
+DELETE FROM PRODUCTOS WHERE NOMBRE LIKE '$PREFIJO';
 DELETE FROM SESIONES WHERE ID_USUARIO IN (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO IN ('$GER_USER', '$VEN_USER'));
 DELETE FROM USUARIOS WHERE USUARIO IN ('$GER_USER', '$VEN_USER');
 DELETE FROM EMPLEADOS WHERE CEDULA IN ('$CED_GER', '$CED_VEN');
@@ -109,7 +113,7 @@ limpiar() {
     else
         echo 'OK    lab: promociones y tasas ajenas como estaban'
     fi
-    quedan="$(N "SELECT (SELECT COUNT(*) FROM PROMOCIONES_CREDITO WHERE NOMBRE LIKE '$PREFIJO') + (SELECT COUNT(*) FROM USUARIOS WHERE USUARIO IN ('$GER_USER', '$VEN_USER')) + (SELECT COUNT(*) FROM EMPLEADOS WHERE CEDULA IN ('$CED_GER', '$CED_VEN'));")" || quedan=ERROR
+    quedan="$(N "SELECT (SELECT COUNT(*) FROM PRODUCTOS WHERE NOMBRE LIKE '$PREFIJO') + (SELECT COUNT(*) FROM PROMOCIONES_CREDITO WHERE NOMBRE LIKE '$PREFIJO') + (SELECT COUNT(*) FROM USUARIOS WHERE USUARIO IN ('$GER_USER', '$VEN_USER')) + (SELECT COUNT(*) FROM EMPLEADOS WHERE CEDULA IN ('$CED_GER', '$CED_VEN'));")" || quedan=ERROR
     [ "$quedan" = 0 ] || { echo "FALLO: quedan fixtures o promociones de prueba: $quedan" >&2; fail=1; }
     # KEEP_TMP=1 deja la salida de las sesiones para diagnostico.
     if [ "${KEEP_TMP:-0}" = 1 ]; then echo "Salida de la app conservada en $TMP"; else rm -rf -- "$TMP"; fi
@@ -151,6 +155,18 @@ SELECT E.ID_EMPLEADO, R.ID_ROL, '$VEN_USER', A.CONTRASENA, 'ACTIVO', A.SALT_LOGI
  WHERE E.CEDULA = '$CED_VEN';
 " >"$TMP/setup.txt" || fatal "escenario" "no se pudo armar el escenario (ver $TMP/setup.txt)"
 ok "escenario armado (politica 12 / 20.00; fixtures GERENTE y VENDEDOR; sin promociones ZZ PROM APP)"
+
+# 21 productos ZZ PROM APP LISTA (mas de 20: el selector muestra 20 y avisa). Se borran al salir.
+[ "$(N "SELECT COUNT(*) FROM PRODUCTOS WHERE NOMBRE LIKE '$PREFIJO';")" = 0 ] \
+    || fatal "escenario" "ya hay productos 'ZZ PROM APP': no se corre"
+SQL_LISTA="INSERT INTO PRODUCTOS (NOMBRE, DESCRIPCION, PRECIO, P_COMPRA, CODIGO, ESTADO, ES_REPUESTO, ID_MARCA, ID_CATEGORIA, ID_PROVEEDOR, EXENTO_ITBIS) VALUES "
+sep=""
+for i in $(seq -w 1 21); do
+    SQL_LISTA+="$sep('ZZ PROM APP LISTA $i', 'ZZ PROM APP lista larga', 10.00, 5.00, 'ZZPAL$i', 'ACTIVO', 0, 1, 1, (SELECT MIN(ID_PROVEEDOR) FROM PROVEEDORES), 0)"
+    sep=", "
+done
+M -e "$SQL_LISTA;" >"$TMP/setup-productos.txt" || fatal "escenario" "no se pudieron crear los productos de la lista (ver $TMP/setup-productos.txt)"
+ok "escenario: 21 productos ZZ PROM APP LISTA para la lista larga"
 
 # ---------------------------------------------------------------------------
 # Manejo de la app por FIFO
@@ -217,6 +233,9 @@ administrar() {  # administrar <id>
     paso 'ID de la promocion: ' "$1" || return 1
     espera F "=== PROMOCION #$1 ===" || { fallo "administrar #$1" "no abre el submenu de la promocion"; return 1; }
 }
+# numero_de <regex>: numero de la ultima linea numerada de la lista que coincide (sin colores).
+# (La app no repite lo tecleado: la primera fila queda en la misma linea que el aviso; por eso ' +'.)
+numero_de() { sed 's/\x1b\[[0-9;]*m//g' "$OUT" | grep -oE " +[0-9]+\. $1" | tail -1 | grep -oE '[0-9]+' | head -1; }
 # Estado en la base (ESTADO) de una promocion por ID.
 estado_de() { N "SELECT ESTADO FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $1;"; }
 
@@ -283,7 +302,13 @@ paso 'Nombre de la promocion: ' 'ZZ PROM APP RAM'
 paso 'Desde (YYYY-MM-DD): ' "$D30"
 paso 'Hasta (YYYY-MM-DD): ' "$D60"
 paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '2'
-paso 'ID de la categoria: ' '3'
+espera F 'Categoria a buscar (Enter = todas): ' || fallo "k) categoria" "no pide buscar categoria"
+avanzar; escribir '\n'
+espera E ' +[0-9]+\. RAM \(#3\)$' && ok "k) categoria: lista numerada de categorias activas" \
+    || fallo "k) categoria: lista" "falta la fila numerada 'RAM (#3)'"
+n_cat="$(numero_de 'RAM \(#3\)')"
+paso 'Numero de la categoria (Enter = cancelar): ' "$n_cat"
+espera F 'Categoria: RAM (#3)' && ok "k) categoria: confirma la eleccion" || fallo "k) categoria: confirma" "falta 'Categoria: RAM (#3)'"
 paso 'Inicial minima (%, Enter = de la politica): ' '30'
 paso 'Plazo maximo (meses, Enter = de la politica): ' '6'
 espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "b) crear categoria" "no confirma la alta"
@@ -304,31 +329,86 @@ paso 'Plazo maximo (meses, Enter = de la politica): ' ''
 espera F 'ERROR: LA FECHA DE FIN ES ANTERIOR A LA DE INICIO.' && ok "b) fin anterior al inicio: mensaje exacto de la base" \
     || fallo "b) fin anterior" "falta el mensaje exacto de la base"
 
+PNOM="$(N "SELECT NOMBRE FROM PRODUCTOS WHERE ID_PRODUCTO = 2;")"
 elegir 'Crear promocion' || fatal "b)" "no aparece Crear promocion (4)"
 paso 'Nombre de la promocion: ' 'ZZ PROM APP PRODUCTO'
 paso 'Desde (YYYY-MM-DD): ' "$D30"
 paso 'Hasta (YYYY-MM-DD): ' "$D60"
 paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '3'
-paso 'ID del producto: ' '999999'
-paso 'Inicial minima (%, Enter = de la politica): ' ''
-paso 'Plazo maximo (meses, Enter = de la politica): ' ''
-espera F 'ERROR: EL PRODUCTO NO EXISTE.' && ok "b) producto inexistente: mensaje exacto de la base" \
-    || fallo "b) producto inexistente" "falta 'ERROR: EL PRODUCTO NO EXISTE.'"
-elegir 'Crear promocion' || fatal "b)" "no aparece Crear promocion (5)"
-paso 'Nombre de la promocion: ' 'ZZ PROM APP PRODUCTO'
-paso 'Desde (YYYY-MM-DD): ' "$D30"
-paso 'Hasta (YYYY-MM-DD): ' "$D60"
-paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '3'
-paso 'ID del producto: ' '2'
+espera F 'Buscar producto por: 1. Nombre o codigo 2. Categoria 3. Marca' \
+    && ok "k) producto: menu de busqueda por nombre o codigo, categoria o marca" \
+    || fallo "k) menu de busqueda" "falta 'Buscar producto por: 1. Nombre o codigo 2. Categoria 3. Marca'"
+paso 'Modo (1-3, Enter = cancelar): ' '9'
+espera F 'Valor invalido: elija 1, 2 o 3.' && ok "k) modo invalido: se repite" \
+    || fallo "k) modo invalido" "falta 'Valor invalido: elija 1, 2 o 3.'"
+paso 'Modo (1-3, Enter = cancelar): ' '2'
+paso 'Categoria a buscar (Enter = cancelar): ' 'NADA'
+espera F "Sin resultados para 'NADA'. Pruebe otra busqueda." && ok "k) sin resultados: mensaje y vuelve a buscar" \
+    || fallo "k) sin resultados" "falta el mensaje de sin resultados"
+paso 'Modo (1-3, Enter = cancelar): ' '2'
+paso 'Categoria a buscar (Enter = cancelar): ' 'tarjeta'
+espera E ' +[0-9]+\. LAB QA Graphics Card 85K \| TARJETA DE VIDEO \| MSI \| \$[0-9.]+$' \
+    && ok "k) lista: nombre, categoria, marca y precio" \
+    || fallo "k) lista" "falta la fila numerada con nombre, categoria, marca y precio"
+paso 'Numero de la lista (Enter = buscar de nuevo): ' '99'
+espera F 'Numero invalido: elija un numero de la lista' && ok "k) numero invalido: mensaje claro" \
+    || fallo "k) numero invalido" "falta 'Numero invalido: elija un numero de la lista'"
+paso 'Modo (1-3, Enter = cancelar): ' '3'
+paso 'Marca a buscar (Enter = cancelar): ' 'msi'
+espera E ' +[0-9]+\. LAB QA Graphics Card 85K \|' || fallo "k) marca" "la marca MSI no lista el producto"
+n_prod="$(numero_de 'LAB QA Graphics Card 85K \|')"
+paso 'Numero de la lista (Enter = buscar de nuevo): ' "$n_prod"
+espera F "Producto: $PNOM (#2)" && ok "k) producto: confirma 'Producto: <nombre> (#id)'" \
+    || fallo "k) producto: confirma" "falta 'Producto: $PNOM (#2)'"
 paso 'Inicial minima (%, Enter = de la politica): ' ''
 paso 'Plazo maximo (meses, Enter = de la politica): ' ''
 espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "b) crear producto" "no confirma la alta"
 P="$(id_de 'Promocion creada:')"
-PNOM="$(N "SELECT NOMBRE FROM PRODUCTOS WHERE ID_PRODUCTO = 2;")"
 espera F "Alcance: Producto: $PNOM (#2)" && ok "b) crear producto: confirma el nombre del alcance" \
     || fallo "b) confirmacion producto" "falta 'Alcance: Producto: $PNOM (#2)'"
 igual "$(N "SELECT CONCAT(IFNULL(ID_CATEGORIA, 'N'), '|', ID_PRODUCTO) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $P;")" \
       'N|2' "b) producto 2: alcance de producto"
+
+# k) Producto por codigo (una coincidencia) para una promocion de producto 1 (la editamos luego).
+elegir 'Crear promocion' || fatal "k)" "no aparece Crear promocion (EDITA)"
+paso 'Nombre de la promocion: ' 'ZZ PROM APP EDITA'
+paso 'Desde (YYYY-MM-DD): ' "$D30"
+paso 'Hasta (YYYY-MM-DD): ' "$D60"
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '3'
+paso 'Modo (1-3, Enter = cancelar): ' '1'
+paso 'Nombre o codigo a buscar (Enter = cancelar): ' 'LAB-QA-001'
+espera F 'Numero de la lista (Enter = buscar de nuevo): ' || fallo "k) codigo" "no lista el producto por codigo"
+n_cod="$(numero_de 'LAB QA Laptop 30K \|')"
+paso 'Numero de la lista (Enter = buscar de nuevo): ' "$n_cod"
+espera F 'Producto: LAB QA Laptop 30K (#1)' && ok "k) codigo exacto: un resultado" \
+    || fallo "k) codigo" "falta 'Producto: LAB QA Laptop 30K (#1)'"
+paso 'Inicial minima (%, Enter = de la politica): ' ''
+paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "k) crear EDITA" "no confirma la alta"
+EDI="$(id_de 'Promocion creada:')"
+
+# k) Cancelar: sin resultados, lista larga (21 coincidencias: se muestran 20 y aviso), Enter para salir.
+elegir 'Crear promocion' || fatal "k)" "no aparece Crear promocion (CANCELA)"
+paso 'Nombre de la promocion: ' 'ZZ PROM APP CANCELA'
+paso 'Desde (YYYY-MM-DD): ' "$D30"
+paso 'Hasta (YYYY-MM-DD): ' "$D60"
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '3'
+paso 'Modo (1-3, Enter = cancelar): ' '1'
+paso 'Nombre o codigo a buscar (Enter = cancelar): ' 'ZZ NO EXISTE'
+espera F "Sin resultados para 'ZZ NO EXISTE'. Pruebe otra busqueda." || fallo "k) sin resultados (2)" "falta el mensaje"
+paso 'Modo (1-3, Enter = cancelar): ' '1'
+paso 'Nombre o codigo a buscar (Enter = cancelar): ' 'ZZ PROM APP LISTA'
+espera F 'Coincidencias: 21' && espera F 'Se muestran las primeras 20 de 21. Refine la busqueda para ver las demas.' \
+    && espera E ' +20\. ZZ PROM APP LISTA 20 \|' \
+    && ok "k) lista larga: 20 filas y aviso de que hay 21" \
+    || fallo "k) lista larga" "falta el aviso 'Se muestran las primeras 20 de 21' o la fila 20"
+if sed 's/\x1b\[[0-9;]*m//g' "$OUT" | grep -qE ' +21\. ZZ PROM APP LISTA'; then
+    fallo "k) lista larga: sin fila 21" "la fila 21 se muestra"
+else ok "k) lista larga: la fila 21 no se muestra"; fi
+paso 'Numero de la lista (Enter = buscar de nuevo): ' ''
+paso 'Modo (1-3, Enter = cancelar): ' ''
+espera F 'Operacion cancelada: no se creo la promocion.' && igual "$(N "SELECT COUNT(*) FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZ PROM APP CANCELA';")" 0 "k) cancelar: no se crea la promocion" \
+    || fallo "k) cancelar" "no cancela o creo la promocion"
 
 # (d) Ver la general: sin tabla propia y con la politica en inicial y plazo.
 administrar "$G" || fatal "d)" "no abre la promocion general"
@@ -343,8 +423,7 @@ elegir 'Editar datos' || fatal "e)" "no aparece Editar datos"
 paso 'Nombre [ZZ PROM APP GENERAL]: ' 'ZZ PROM APP GENERAL B'
 paso 'Desde (YYYY-MM-DD) [' ''
 paso 'Hasta (YYYY-MM-DD) [' ''
-paso 'Categoria (ID, - = ninguna) [' ''
-paso 'Producto (ID, - = ninguno) [' ''
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto) [1]: ' ''
 paso 'Inicial minima (%, - = de la politica) [' '30'
 paso 'Plazo maximo (meses, - = de la politica) [' '6'
 espera F "Promocion editada: #$G." && ok "e) editar: confirma" || fallo "e) editar" "falta 'Promocion editada: #$G.'"
@@ -352,6 +431,58 @@ espera F 'Alcance: General' && ok "e) editar: confirma el alcance General" || fa
 igual "$(N "SELECT CONCAT(NOMBRE, '|', INICIAL_MINIMA_PCT, '|', PLAZO_MAXIMO_MESES) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $G;")" \
       'ZZ PROM APP GENERAL B|30.00|6' "e) editar: nombre, inicial 30 y plazo 6 guardados"
 
+# k) Editar con los selectores: EDITA (producto 1) cambia a otro producto con el mismo alcance, y
+# luego pasa a categoria; R (categoria 3) mantiene su alcance con Enter y 'n'. Sale del submenu de G
+# y vuelve a el al final (la seccion (f) sigue en G).
+elegir 'Volver' || fatal "k) editar" "no sale del submenu de la general"
+administrar "$EDI" || fatal "k) editar" "no abre EDITA"
+elegir 'Editar datos' || fatal "k) editar" "no aparece Editar datos (EDITA)"
+paso 'Nombre [ZZ PROM APP EDITA]: ' ''
+paso 'Desde (YYYY-MM-DD) [' ''
+paso 'Hasta (YYYY-MM-DD) [' ''
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto) [3]: ' ''
+paso 'Cambiar el producto LAB QA Laptop 30K (#1)? (s/n) [n]: ' 's'
+paso 'Modo (1-3, Enter = cancelar): ' '1'
+paso 'Nombre o codigo a buscar (Enter = cancelar): ' 'LAB-QA-002'
+espera F 'Numero de la lista (Enter = buscar de nuevo): ' || fallo "k) editar producto" "no lista el producto nuevo"
+n_ed="$(numero_de 'LAB QA Graphics Card 85K \|')"
+paso 'Numero de la lista (Enter = buscar de nuevo): ' "$n_ed"
+espera F 'Producto: LAB QA Graphics Card 85K (#2)' && ok "k) editar: elige producto con el selector" \
+    || fallo "k) editar producto" "falta 'Producto: LAB QA Graphics Card 85K (#2)'"
+paso 'Inicial minima (%, - = de la politica) [' ''
+paso 'Plazo maximo (meses, - = de la politica) [' ''
+espera F "Promocion editada: #$EDI." && igual "$(N "SELECT CONCAT(IFNULL(ID_CATEGORIA, 'N'), '|', ID_PRODUCTO) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $EDI;")" 'N|2' "k) editar: producto 2 guardado" \
+    || fallo "k) editar producto" "no guarda el producto elegido"
+elegir 'Editar datos' || fatal "k) editar" "no aparece Editar datos (EDITA 2)"
+paso 'Nombre [ZZ PROM APP EDITA]: ' ''
+paso 'Desde (YYYY-MM-DD) [' ''
+paso 'Hasta (YYYY-MM-DD) [' ''
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto) [3]: ' '2'
+paso 'Categoria a buscar (Enter = todas): ' 'TARJETA'
+espera F 'TARJETA DE VIDEO (#2)' || fallo "k) editar categoria" "no lista la categoria"
+n_ed2="$(numero_de 'TARJETA DE VIDEO \(#2\)')"
+paso 'Numero de la categoria (Enter = cancelar): ' "$n_ed2"
+paso 'Inicial minima (%, - = de la politica) [' ''
+paso 'Plazo maximo (meses, - = de la politica) [' ''
+espera F "Promocion editada: #$EDI." && igual "$(N "SELECT CONCAT(IFNULL(ID_CATEGORIA, 'N'), '|', IFNULL(ID_PRODUCTO, 'N')) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $EDI;")" '2|N' "k) editar: cambia de producto a categoria con el selector" \
+    || fallo "k) editar a categoria" "no guarda la categoria elegida"
+espera F 'Alcance: Categoria: TARJETA DE VIDEO (#2)' && ok "k) editar: confirma el alcance elegido" \
+    || fallo "k) editar: alcance" "falta 'Alcance: Categoria: TARJETA DE VIDEO (#2)'"
+elegir 'Volver' || fatal "k) editar" "no vuelve de EDITA"
+
+administrar "$R" || fatal "k) editar" "no abre la categoria R"
+elegir 'Editar datos' || fatal "k) editar" "no aparece Editar datos (R)"
+paso 'Nombre [ZZ PROM APP RAM]: ' ''
+paso 'Desde (YYYY-MM-DD) [' ''
+paso 'Hasta (YYYY-MM-DD) [' ''
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto) [2]: ' ''
+paso 'Cambiar la categoria RAM (#3)? (s/n) [n]: ' 'n'
+paso 'Inicial minima (%, - = de la politica) [30]: ' ''
+paso 'Plazo maximo (meses, - = de la politica) [6]: ' ''
+espera F "Promocion editada: #$R." && igual "$(N "SELECT ID_CATEGORIA FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $R;")" 3 "k) editar: Enter mantiene el alcance y 'n' no cambia la categoria" \
+    || fallo "k) editar R" "cambio la categoria sin pedirlo"
+elegir 'Volver' || fatal "k) editar" "no vuelve de R"
+administrar "$G" || fatal "k) editar" "no vuelve a la general"
 # (f) Tabla de tasas de la general: solape y tasa ajena con mensajes de la base; agregar, cambiar y borrar.
 elegir 'Agregar tasa' || fatal "f)" "no aparece Agregar tasa"
 paso 'Plazo desde (meses): ' '1'
@@ -430,8 +561,7 @@ elegir 'Editar datos' || fatal "h)" "no aparece Editar datos (activa)"
 paso 'Nombre [ZZ PROM APP GENERAL B]: ' ''
 paso 'Desde (YYYY-MM-DD) [' ''
 paso 'Hasta (YYYY-MM-DD) [' ''
-paso 'Categoria (ID, - = ninguna) [' ''
-paso 'Producto (ID, - = ninguno) [' ''
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto) [1]: ' ''
 paso 'Inicial minima (%, - = de la politica) [' ''
 paso 'Plazo maximo (meses, - = de la politica) [' ''
 espera F 'ERROR: DESACTIVE LA PROMOCION ANTES DE CAMBIARLA.' && ok "h) activa: editar rechazado con el mensaje de la base" \
@@ -521,8 +651,7 @@ elegir 'Editar datos' || fatal "i)" "no aparece Editar datos (activa 2)"
 paso 'Nombre [ZZ PROM APP GENERAL B]: ' ''
 paso 'Desde (YYYY-MM-DD) [' ''
 paso 'Hasta (YYYY-MM-DD) [' ''
-paso 'Categoria (ID, - = ninguna) [' ''
-paso 'Producto (ID, - = ninguno) [' ''
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto) [1]: ' ''
 paso 'Inicial minima (%, - = de la politica) [' ''
 paso 'Plazo maximo (meses, - = de la politica) [' ''
 espera F 'ERROR: DESACTIVE LA PROMOCION ANTES DE CAMBIARLA.' || fallo "i) editar activa 2" "no rechaza"
@@ -545,7 +674,7 @@ espera F "Promocion borrada: #$G." && igual "$(N "SELECT COUNT(*) FROM PROMOCION
 # Al borrar, el submenu de la promocion termina solo: la pantalla vuelve al menu de promociones.
 
 # Limpieza desde la app: R (activa) se desactiva y borra; X y P (inactivas) se borran.
-for id in "$R" "$X" "$P"; do
+for id in "$R" "$X" "$P" "$EDI"; do
     administrar "$id" || fatal "i) limpieza" "no abre la promocion $id"
     if [ "$id" = "$R" ]; then
         elegir 'Desactivar' || fatal "i) limpieza" "no aparece Desactivar (R)"

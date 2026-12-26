@@ -458,13 +458,29 @@ Reglas:
   Reglas de credito). Menú: Listar promociones; Crear promocion; Ver o administrar una promocion (pide el ID).
 - **Listar**: ID, nombre, desde y hasta (YYYY-MM-DD), alcance (`General`, `Categoria #<id>`, `Producto #<id>`),
   inicial/plazo (`inicial 30%, plazo 6 meses` o `de la politica`), estado (`INACTIVA`, `FUTURA`, `VIGENTE`,
-  `VENCIDA`, de `VIGENCIA`) y si fue usada (`Si`/`No`). Sin filas: `No hay promociones.`. El alcance se muestra
-  por ID: `balbu_app` no tiene SELECT sobre PRODUCTOS y no hay procedimiento de nombres.
+  `VENCIDA`, de `VIGENCIA`) y si fue usada (`Si`/`No`). Sin filas: `No hay promociones.`. El alcance muestra el nombre del producto o categoría y su ID, devueltos por los procedimientos de lectura;
+  `balbu_app` no necesita SELECT directo sobre PRODUCTOS.
 - **Crear** (queda inactiva): nombre, desde y hasta (YYYY-MM-DD; formato mal = `Formato invalido: use
-  YYYY-MM-DD`), alcance 1 general / 2 categoría (ID) / 3 producto (ID), inicial mínima y plazo máximo (Enter =
-  los de la política). Mensaje: `Promocion creada: #<id> (inactiva).`.
+  YYYY-MM-DD`), alcance 1 general / 2 categoría / 3 producto (se elige con los selectores de abajo; ya no se
+  escribe el ID), inicial mínima y plazo máximo (Enter = los de la política). Mensaje: `Promocion creada: #<id>
+  (inactiva).` seguido de `Alcance: ...`.
+- **Selector de producto** (alcance 3; `SP_CONSULTAR_PRODUCTOS_FILTRADO`, modo `EXCLUIR` como la venta; solo
+  `ACTIVO`, con `CONSULTAR_PRODUCTOS`): `Buscar producto por: 1. Nombre o codigo 2. Categoria 3. Marca`. Modo 1
+  busca en la base (nombre parcial o código exacto); 2 y 3 traen el catálogo y filtran por categoría o marca
+  (sin distinguir mayúsculas). Lista numerada: `N. nombre | categoría | marca | $precio`, luego `Numero de la
+  lista (Enter = buscar de nuevo)`. Elegido: `Producto: <nombre> (#<id>)`. Sin resultados: `Sin resultados para
+  '<texto>'. Pruebe otra busqueda.`; número fuera de la lista: `Numero invalido: elija un numero de la lista (1 a N).`;
+  ambos vuelven a buscar. Enter en el modo o en el texto cancela (`Operacion cancelada: no se creo la promocion.`).
+- **Selector de categoría** (alcance 2; `SP_LISTAR_CATEGORIAS`, `CATEGORIAS_VER`; solo `ACTIVO`): `Categoria a
+  buscar (Enter = todas)` filtra por nombre; lista `N. nombre (#<id>)`; `Numero de la categoria (Enter =
+  cancelar)`; elegida: `Categoria: <nombre> (#<id>)`.
+- Listas largas: se muestran 20 filas (productos incluyen `Coincidencias: N`) y `Se muestran las primeras 20 de N. Refine la busqueda
+  para ver las demas.`. Sin paginar: el usuario afina el texto.
+- Sin grants ni procedimientos nuevos: `balbu_app` ya tiene `EXECUTE` sobre `SP_CONSULTAR_PRODUCTOS_FILTRADO` y
+  `SP_LISTAR_CATEGORIAS` (`db/grant-minimos.sql`).
 - **Ver o administrar** (por ID): submenú con Ver datos y tabla de tasas (con `Sin tabla propia: usa la tabla de la
-  politica vigente.` si no tiene); Editar datos (Enter conserva, `-` quita categoría/producto o devuelve inicial/plazo
+  politica vigente.` si no tiene); Editar datos (Enter conserva nombre, fechas y alcance; el alcance usa los mismos
+  selectores: si no cambia, `Cambiar el producto <nombre> (#<id>)? (s/n) [n]` o la categoría; `-` devuelve inicial/plazo
   a la política); Agregar, Cambiar y Borrar tasa (mismos rangos inclusivos que la política); Validar; Activar;
   Desactivar; Acortar fecha de fin; Borrar; Volver.
 - **Validar**: `Promocion VALIDA: sin huecos, solapes ni promociones pisadas.` o `Promocion INVALIDA: h hueco(s), s
@@ -538,10 +554,10 @@ original y borra la política de prueba (compara una foto de POLITICAS_CREDITO y
 
 `db/test-promociones-credito-app.sh` (T2 promociones-credito) maneja la app por FIFO con fixtures `ZZ PROM APP`
 (GERENTE y VENDEDOR con el hash del admin) y cubre: VENDEDOR no ve Reglas de credito; GERENTE ve Promociones; crear
-(errores de fecha, fin anterior y producto inexistente con el mensaje de la base; alcance general, categoría y
-producto); listar con estados; ver ("Sin tabla propia"); editar; tabla de tasas (solape, cambiar, borrar ajena y
+(errores de fecha, fin anterior con el mensaje de la base; alcance general; categoría y producto con sus selectores:
+búsqueda por nombre, código, categoría y marca, número inválido, sin resultados, cancelar, lista de 21 con aviso); listar con estados; ver ("Sin tabla propia"); editar; tabla de tasas (solape, cambiar, borrar ajena y
 propia); validar (VALIDO, huecos y promoción que se pisa); activar (cancelar, tabla incompleta con lista, solape
 del mismo nivel, niveles distintos válidos, dos veces); desactivar dos veces; acortar (adelantar y extender);
-borrar. Al salir borra sus fixtures y compara una foto de las promociones y tasas ajenas. Solo `BALBU_TECH_TEST_LAB`
-(127.0.0.1:3310). No cubre: promoción usada (no hay línea financiada en la prueba), estado VENCIDA, nombres de
-producto (ver nota de Listar).
+borrar. Editar: cambio de producto a categoría con el selector y Enter/`n` que mantienen el alcance. Crea 21
+productos `ZZ PROM APP LISTA` para la lista larga. Al salir borra sus fixtures y compara una foto de las promociones y
+tasas ajenas. Solo `BALBU_TECH_TEST_LAB` (127.0.0.1:3310). No cubre: promoción usada (no hay línea financiada en la prueba) ni estado VENCIDA.
