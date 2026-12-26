@@ -212,6 +212,22 @@ esperada+=" CREDITO_VENDER:ADMIN CREDITO_VENDER:GERENTE CREDITO_VENDER:SUBGERENT
 esperada+=" CREDITO_VER:ADMIN CREDITO_VER:CONTABILIDAD CREDITO_VER:GERENTE CREDITO_VER:SUBGERENTE CREDITO_VER:VENDEDOR"
 igual "$matriz" "$esperada" "S16 matriz de permisos de credito exacta"
 
+# 6. Promociones desde la app (odd promociones-credito, S5, S6): auditoria y permisos.
+igual "$(Q "SELECT COUNT(*) FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'PROMOCIONES_CREDITO'
+              AND COLUMN_NAME IN ('ID_EMPLEADO_CREA', 'FECHA_CREACION', 'ID_EMPLEADO_ESTADO', 'FECHA_ESTADO', 'FECHA_ULTIMO_CAMBIO');")" "5" \
+    "S6 promociones: alta, activacion y ultimo cambio guardan empleado y fecha"
+igual "$(Q "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
+            WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'FK_PROMOCION_ESTADO_EMPLEADO'
+              AND REFERENCED_TABLE_NAME = 'EMPLEADOS';")" "1" "S6 quien activo o desactivo es un empleado valido"
+igual "$(Q "SELECT COUNT(*) FROM PERMISO_POR_RUTINA
+            WHERE PERMISO = 'CREDITO_POLITICAS' AND EXIGIR = 1 AND RUTINA LIKE '45\\_SP\\_%PROMOCION%';")" "12" \
+    "S5 los 12 procedimientos publicos de promociones exigen CREDITO_POLITICAS"
+igual "$(Q "SELECT COUNT(*) FROM PERMISO_POR_RUTINA
+            WHERE PERMISO = 'CREDITO_POLITICAS' AND EXIGIR = 0 AND RUTINA IN ('45_SP_VALIDAR_DATOS_PROMOCION',
+            '45_SP_PUEDE_CAMBIAR_PROMOCION', '45_SP_CALCULAR_CHOQUES_PROMOCION');")" "3" \
+    "S5 los internos de promociones no exigen (la puerta que los llama ya exigio)"
+
 echo
 if [ "$fallos" -eq 0 ]; then
     echo "Resultado: todo OK"
