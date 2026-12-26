@@ -82,7 +82,10 @@ El log completo queda en la carpeta `~/pase-techo-credito-*` (la más reciente: 
 El paso 9 (`verificar-esquema`) es solo informativo: puede mostrar diferencias de orden de columnas de
 `POLITICAS_CREDITO` que dejó el pase de reglas. No frena el pase.
 
-## Plan B (si algo falla después del respaldo)
+## Plan B (solo si el pase ya empezó a cambiar la base)
+
+El script muestra el plan B **solo** si falla después de empezar la migración. Si dice
+`Se detuvo antes de cambiar nada ... NO restaures nada`, la base sigue como estaba: **no uses el plan B**.
 
 Con el plan B **la app vieja debe seguir instalada**.
 
@@ -98,8 +101,10 @@ Si no los ves en pantalla, están al final del log:
 grep -h -E "^(sudo mariadb|cat )" ~/pase-techo-credito-*/pase.log | tail -n 3
 ```
 
-Si el mensaje dice `el pase cambio grants, permisos o politica que no debia tocar`, o `no se pudo leer la huella de grants`,
-el script se detiene después del respaldo: **no lo repitas automáticamente**. Usa el plan B y avísame.
+Si el mensaje dice `el pase cambio grants, permisos o politica que no debia tocar`, o
+`no se pudo leer la huella de grants despues del pase`, el pase ya cambió la base: **no lo repitas
+automáticamente**. Usa el plan B y avísame. Si dice `no se pudo leer la huella de grants antes del pase`,
+no se cambió nada: avísame con el texto exacto.
 
 Después de restaurar, abre la app vieja y confirma que ves las ventas y los créditos de antes del pase.
 

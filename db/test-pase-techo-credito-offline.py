@@ -205,7 +205,10 @@ class DeploymentTest(unittest.TestCase):
         self.assert_failure(result, 'no se pudo leer la huella de grants antes del pase', events, root)
         self.assertEqual(events, [])
         self.assertFalse((root / 'migrated').exists())
-        self.assertIn('PLAN B - volver al respaldo', result.stdout)
+        # Nothing changed yet: no destructive restore plan, the backup stays for reference.
+        self.assertNotIn('PLAN B', result.stdout)
+        self.assertNotIn('DROP DATABASE', result.stdout)
+        self.assertIn('Se detuvo antes de cambiar nada', result.stdout)
 
     def test_grants_fingerprint_after_failure_stops_after_grants(self):
         root, result, events = self.run_case('fingerprint_after')

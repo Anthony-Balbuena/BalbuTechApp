@@ -75,6 +75,9 @@ TS_INICIO=$(date +%s)
 RESPALDO=""
 GRANTS_ANTES=""
 RESPALDO_OK=0
+# 1 justo antes del primer paso que escribe en la base (la migracion). Solo entonces el
+# plan B (borrar y restaurar) tiene sentido.
+CAMBIOS_OK=0
 VIGENTE_ANTES=""
 PERMISOS_ANTES=""
 GRANTS_HUELLA_ANTES=""
@@ -104,12 +107,15 @@ plan_b() { # [referencia]
   printf '%s\n' "cat $GRANTS_ANTES | sudo mariadb" | tee -a "$LOG"
 }
 
-# Antes del respaldo no se cambio nada en la base. Despues, se indica el plan B.
+# Plan B solo si el pase ya empezo a cambiar la base; antes no hay nada que restaurar.
 fallo() {
   log "ERROR: $*"
-  if [ "$RESPALDO_OK" = 1 ]; then
-    log "El pase se detuvo DESPUES del respaldo."
+  if [ "$CAMBIOS_OK" = 1 ]; then
+    log "El pase se detuvo DESPUES de empezar a cambiar la base."
     plan_b
+  elif [ "$RESPALDO_OK" = 1 ]; then
+    log "Se detuvo antes de cambiar nada: la base $DB_NAME sigue como estaba. NO restaures nada."
+    log "El respaldo de hoy quedo en $RESPALDO (no hace falta usarlo)."
   else
     log "Se detuvo antes de cambiar nada: la base $DB_NAME sigue como estaba."
   fi
@@ -513,6 +519,8 @@ main() {
   log "  limite general (LIMITE_CLIENTE) de la politica vigente: $lim"
   plan_b referencia
 
+  # Desde aca el pase escribe en la base: un fallo muestra el plan B.
+  CAMBIOS_OK=1
   # Paso 2: migracion del techo (dos procedimientos, DROP + CREATE).
   for m in "${MIGRACIONES[@]}"; do
     correr "2 migracion $m" "$PASE_DIR/2-$m.log" f_migracion "$MIG_DIR/$m" \
