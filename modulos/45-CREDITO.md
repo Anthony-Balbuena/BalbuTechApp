@@ -347,6 +347,29 @@ pantalla, el archivo y la reimpresión coinciden, y un replay no cambia el conte
 **Anular pago (contado).** Para un pago de una venta fiada, la base rechaza `SP_ANULAR_PAGO` y la pantalla
 apunta a `Reversar abono`. Los pagos de contado no cambian.
 
+## Reglas de crédito desde la app: borrador y publicación (T1 reglas-credito)
+
+La política se versiona: `POLITICAS_CREDITO.ESTADO` es `BORRADOR` (en edición), `VIGENTE` (la que usan las ventas, con `VIGENTE = 1`) o `HISTORICA` (con `VIGENTE` NULL). `CK_POLITICA_ESTADO` ata ESTADO a VIGENTE; `UQ_POLITICA_BORRADOR` (columna generada `BORRADOR_UNICO`) deja a lo sumo un borrador. Al publicar se guarda `ID_EMPLEADO_PUBLICA` y `FECHA_PUBLICACION`.
+
+Ninguna venta, cotización ni monto máximo lee un borrador: siguen leyendo solo `VIGENTE = 1` y sus tasas. Los contratos conservan el ID de la política con la que se aprobaron.
+
+| Procedimiento | Qué hace | Errores principales (exactos) |
+|---|---|---|
+| `45_SP_CREAR_BORRADOR_POLITICA()` | Copia la vigente y todas sus tasas. Si ya hay borrador, lo devuelve (`CREADO` 0). | `NO HAY UNA POLITICA DE CREDITO VIGENTE.` |
+| `45_SP_DESCARTAR_BORRADOR_POLITICA()` | Borra el borrador y sus tasas. | `NO HAY BORRADOR DE POLITICA DE CREDITO PARA DESCARTAR.` |
+| `45_SP_EDITAR_BORRADOR_POLITICA(inicial, plazo, limite, topes x3, gracia, mora, aumento puntos, aumento meses)` | Cambia los valores del borrador; los límites son los CHECK de la tabla, con mensaje en español. | `LA INICIAL MINIMA DEBE ESTAR ENTRE 0 Y 100.` (y los demás de cada campo) |
+| `45_SP_AGREGAR_TASA_BORRADOR(plazo desde, plazo hasta, inicial desde, inicial hasta, tasa)` | Nueva fila de tasa en el borrador. | Mensajes de rango; el solape lo da `TR_TASA_SIN_SOLAPE_INS`: `EL RANGO DE PLAZO E INICIAL SE SOLAPA CON OTRA FILA DE LA MISMA TABLA DE TASAS.` |
+| `45_SP_CAMBIAR_TASA_BORRADOR(id tasa, ...)` / `45_SP_BORRAR_TASA_BORRADOR(id tasa)` | Cambia o borra una fila, solo si es del borrador. | `LA TASA NO ESTA EN EL BORRADOR DE POLITICA.` |
+| `45_SP_VALIDAR_BORRADOR_POLITICA()` | No cambia nada. Resultado 1: `VALIDO`/`INVALIDO` con cantidad de huecos y solapes. Resultado 2: cada rango (plazo e inicial inclusivos, en %). | `NO HAY BORRADOR DE POLITICA DE CREDITO PARA VALIDAR.` |
+| `45_SP_PUBLICAR_BORRADOR_POLITICA()` | Valida; si hay huecos o solapes no cambia nada. Si está completo: la vigente pasa a `HISTORICA`, el borrador a `VIGENTE`, con quién y cuándo. | `NO SE PUBLICA: LA TABLA DE TASAS TIENE n HUECO(S) Y m SOLAPE(S). VEA LA VALIDACION.` |
+| `45_SP_LEER_POLITICA_VIGENTE()` / `45_SP_LEER_BORRADOR_POLITICA()` | Cabecera y tasas de la vigente / del borrador (sin borrador, sin filas). | — |
+
+Reglas de validación de huecos: el plazo cubre 1..`PLAZO_MAXIMO_MESES` y la inicial cubre `INICIAL_MINIMA_PCT`..100. Los rangos son `[min, max)`; el 100 % solo queda cubierto por una fila sin tope (`INICIAL_MAX` NULL). Un rango sin cubrir es `HUECO`; uno cubierto dos veces es `SOLAPE`.
+
+Aumento por plazo (S4): mientras ninguna política se haya publicado desde la app (`FECHA_PUBLICACION` nula en todas), el borrador nuevo arranca con `INCREMENTO_TASA_PUNTOS = 0`. Después copia el aumento de la vigente.
+
+Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los internos (`45_SP_EMPLEADO_SESION_POLITICA`, `45_SP_CALCULAR_HUECOS_BORRADOR`, `45_SP_VALIDAR_TASA_BORRADOR`, `45_SP_LEER_POLITICA`) lo tienen sin exigir. Migración y rollback: `db/migraciones/2026-12-31-reglas-credito.sql` y `...-rollback.sql`; prueba: `db/test-reglas-credito.sh`.
+
 ## Permisos
 
 Los permisos se asignan a los roles solo cuando la corrida los crea. Así,
