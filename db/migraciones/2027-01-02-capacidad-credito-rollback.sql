@@ -1,9 +1,9 @@
 -- 2027-01-02 (capacidad de pago editable): VUELTA ATRAS de 2027-01-02-capacidad-credito.sql.
 -- Re-ejecutable: restaura los cuerpos de main (c4e087b, el 30 % fijo) de las seis rutinas (DROP + CREATE)
 -- y quita POLITICAS_CREDITO.CAPACIDAD_PCT y su CHECK (solo si existen).
--- Se NIEGA si la politica vigente o el borrador tienen CAPACIDAD_PCT distinto de 30: volver a los
--- cuerpos anteriores fijaria el 30 % sin que nadie lo decida (decision del propietario, con respaldo).
--- Como la columna solo tiene 30 en todas las filas al revertir, quitarla no borra datos.
+-- Se NIEGA si CUALQUIER politica (vigente, historica o borrador) tiene CAPACIDAD_PCT distinto de 30:
+-- volver a los cuerpos anteriores fijaria el 30 % sin que nadie lo decida, y quitar la columna borraria
+-- ese valor historico (decision del propietario, con respaldo). Con todas en 30, quitarla no borra datos.
 -- Despues de revertir (igual que los demas rollbacks de credito):
 --   python3 db/injectar-guardas.py <DB> --aplicar
 --   bash db/aplicar-grants.sh <DB>
@@ -16,7 +16,7 @@ SET @has_col := (
 );
 -- Solo se lee la columna si existe (en una segunda corrida ya no existe).
 SET @sql_n := IF(@has_col = 1,
-    'SELECT COUNT(*) INTO @n_capacidad FROM POLITICAS_CREDITO WHERE (VIGENTE = 1 OR ESTADO = ''BORRADOR'') AND CAPACIDAD_PCT <> 30.00',
+    'SELECT COUNT(*) INTO @n_capacidad FROM POLITICAS_CREDITO WHERE CAPACIDAD_PCT <> 30.00',
     'SET @n_capacidad = 0');
 PREPARE s_n FROM @sql_n;
 EXECUTE s_n;
@@ -26,7 +26,7 @@ DELIMITER //
 BEGIN NOT ATOMIC
     IF @n_capacidad > 0 THEN
         SIGNAL SQLSTATE '45000'
-            SET MESSAGE_TEXT = 'ERROR: LA CAPACIDAD DE PAGO DE LA POLITICA VIGENTE O DEL BORRADOR NO ES 30: NO SE REVIERTE SIN DECISION DEL PROPIETARIO.';
+            SET MESSAGE_TEXT = 'ERROR: HAY POLITICAS CON CAPACIDAD DISTINTA DE 30: NO SE REVIERTE SIN DECISION DEL PROPIETARIO.';
     END IF;
 END //
 DELIMITER ;
