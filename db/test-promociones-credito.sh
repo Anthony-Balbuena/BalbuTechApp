@@ -43,6 +43,13 @@ M() {
         --default-character-set=utf8mb4 -N -B --database="$DB_NAME" "$@" 2>&1
 }
 
+# MH: igual que M pero con encabezados de columna (sin -N).
+MH() {
+    MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp \
+        -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --force \
+        --default-character-set=utf8mb4 -B --database="$DB_NAME" "$@" 2>&1
+}
+
 # ---------- Constructores del script SQL ----------
 SQL="DELIMITER //
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci//
@@ -296,6 +303,14 @@ s "SELECT 'M|VAL_NI_FIN'"
 try ACT_NI "CALL 45_SP_ACTIVAR_PROMOCION(@pni)"
 rd ACT_NI_ESTADO "SELECT ESTADO FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pni"
 
+# R3-002: una TMP_CHOQUES_PROMOCION que quedo de una llamada anterior no rompe la validacion.
+s "CREATE TEMPORARY TABLE TMP_CHOQUES_PROMOCION (BASURA INT)"
+mk VAL_TMP
+s "CALL 45_SP_VALIDAR_PROMOCION(@pn)"
+s "SELECT 'M|VAL_TMP_FIN'"
+# R3-003 (pin): la activacion bloquea la politica vigente antes de leer la competencia (ver comentario en el SP).
+rd ACT_LOCK "SELECT LOCATE('SELECT COUNT(*) INTO v_bloqueo FROM POLITICAS_CREDITO WHERE VIGENTE = 1 FOR UPDATE', ROUTINE_DEFINITION) > 0 AND LOCATE('SELECT COUNT(*) INTO v_bloqueo FROM POLITICAS_CREDITO WHERE VIGENTE = 1 FOR UPDATE', ROUTINE_DEFINITION) < LOCATE('CALL 45_SP_CALCULAR_CHOQUES_PROMOCION(P_ID_PROMOCION)', ROUTINE_DEFINITION) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_NAME = '45_SP_ACTIVAR_PROMOCION'"
+
 # ---------- S6: quien y cuando al activar y al desactivar ----------
 rd ACT_A_AUDITORIA "SELECT CONCAT(ID_EMPLEADO_ESTADO = @emp_g, '|', IFNULL(FECHA_ESTADO, 'NULL')) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pa"
 
@@ -326,6 +341,15 @@ s "UPDATE PROMOCIONES_CREDITO SET ESTADO = 'ACTIVA' WHERE ID_PROMOCION = @pv"
 mk LST
 s "CALL 45_SP_LISTAR_PROMOCIONES()"
 s "SELECT 'M|LST_FIN'"
+# S1 nombre del alcance: LEER de la promocion de categoria y de la de producto.
+s "SET @pdc = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR D')"
+s "SET @pcp = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR C')"
+mk LEER_CAT
+s "CALL 45_SP_LEER_PROMOCION(@pdc)"
+s "SELECT 'M|LEER_CAT_FIN'"
+mk LEER_PROD
+s "CALL 45_SP_LEER_PROMOCION(@pcp)"
+s "SELECT 'M|LEER_PROD_FIN'"
 try DES_PROD "CALL 45_SP_DESACTIVAR_PROMOCION(@pprod)"
 mk Q_CAT2
 s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00')), @cli, 3000.00, 6, 'MENSUAL')"
@@ -370,6 +394,12 @@ DELIMITER ;
 
 OUT=$(printf '%s' "$SQL" | M)
 rc=$?
+# Encabezados de columna (corrida sin -N, mismo guion y mismo ROLLBACK): el nombre de la columna es lo que lee la app.
+OUT_H=$(printf '%s' "$SQL" | MH)
+# cabecera <etiqueta>: linea de encabezados del primer resultado que sigue al marcador M|<etiqueta>.
+cabecera() {
+    printf '%s\n' "$OUT_H" | awk -v L="M|$1" '$0 == L { n++; if (n == 2) { getline; print; exit } }'
+}
 fallos=0
 
 ok() { echo "OK: $1"; }
@@ -485,6 +515,8 @@ esperar "S4 N: activa sin tabla" "$(val ACT_N_ESTADO)" "ACTIVA"
 esperar "S4 NI: tabla que cubre el plazo y la inicial de la politica: VALIDO" \
     "$(fila VAL_NI 2,3,4,5)" "VALIDO|0|0|0"
 esperar "S4 NI: activa con efectivo heredado" "$(val ACT_NI_ESTADO)" "ACTIVA"
+esperar "R3-002: validar con una tabla temporal previa sigue VALIDO" "$(fila VAL_TMP 2,3,4,5)" "VALIDO|0|0|0"
+esperar "R3-003: activar bloquea la politica vigente antes del chequeo de solapes" "$(val ACT_LOCK)" "1"
 
 # S6
 esperar "S6 activar A: quien (gerente) y cuando (fecha de activacion)" \
@@ -515,6 +547,14 @@ esperar "S7 listado: FUTURA la A de 2031" "$(columna LST 'ZZPR A' 6)" "FUTURA"
 esperar "S7 listado: VENCIDA la activa con fin pasado" "$(columna LST 'ZZPR V' 6)" "VENCIDA"
 esperar "S7 listado: INACTIVA la desactivada" "$(columna LST 'ZZPR USADA' 6)" "INACTIVA"
 esperar "S7 listado: la usada lo marca" "$(columna LST 'ZZPR USADA' 13)" "1"
+esperar "S1 alcance: LISTAR agrega NOMBRE_ALCANCE al final (USADA antes)" "$(cabecera LST | awk -F'\t' '{print $(NF-1)"|"$NF}')" "USADA|NOMBRE_ALCANCE"
+esperar "S1 alcance: LEER agrega NOMBRE_ALCANCE al final (USADA antes)" "$(cabecera LEER_G1 | awk -F'\t' '{print $(NF-1)"|"$NF}')" "USADA|NOMBRE_ALCANCE"
+esperar "S1 alcance: listar general = General" "$(columna LST 'ZZPR G1 EDITADA' 14)" "General"
+esperar "S1 alcance: listar categoria = nombre de la categoria" "$(columna LST 'ZZPR D' 14)" "ZZPR CATEGORIA"
+esperar "S1 alcance: listar producto = nombre del producto" "$(columna LST 'ZZPR C' 14)" "ZZPR CELULAR"
+esperar "S1 alcance: leer general = General" "$(fila LEER_G1 15)" "General"
+esperar "S1 alcance: leer categoria = nombre de la categoria" "$(fila LEER_CAT 15)" "ZZPR CATEGORIA"
+esperar "S1 alcance: leer producto = nombre del producto" "$(fila LEER_PROD 15)" "ZZPR CELULAR"
 esperar "S7 listado: ACTIVA la de producto antes de apagarla" "$(columna LST 'ZZPR PROD HOY' 5)" "ACTIVA"
 
 # S5: VENDEDOR y ADMIN

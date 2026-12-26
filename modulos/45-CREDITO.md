@@ -423,6 +423,7 @@ Una promoción nace `INACTIVA`. Se administra con `CREDITO_POLITICAS` (GERENTE y
 `db/migraciones/2027-01-03-promociones-credito.sql`; vuelta atrás: `...-rollback.sql`, que se niega si alguna
 promoción tiene `FECHA_ULTIMO_CAMBIO` (la creó o cambió un procedimiento nuevo: quitar esa auditoría es decisión
 del propietario). Prueba: `db/test-promociones-credito.sh`.
+Pase a producción (T3): `db/pase-promociones-credito.sh` (guía `db/PASE-PROMOCIONES-CREDITO.md`); exige topes, reglas, techo y capacidad aplicados. Agrega solo la auditoría, 15 rutinas y sus permisos; el EXECUTE de `balbu_app` queda en los 12 públicos de cada cuenta y en ninguno de los internos. Prueba offline: `db/test-pase-promociones-credito-offline.py`.
 
 | Procedimiento | Qué hace | Errores principales (exactos) |
 |---|---|---|
@@ -434,8 +435,8 @@ del propietario). Prueba: `db/test-promociones-credito.sh`.
 | `45_SP_DESACTIVAR_PROMOCION(id)` | Pasa a inactiva, también si ya se usó. Guarda quién y cuándo. | `LA PROMOCION YA ESTA INACTIVA.` |
 | `45_SP_ACORTAR_PROMOCION(id, nueva fecha de fin)` | Adelanta el fin (entre el inicio y el fin actual, sin incluirlo). Permitido aunque esté usada o activa. | `ACORTAR SOLO PUEDE ADELANTAR LA FECHA DE FIN.`; `LA NUEVA FECHA DE FIN ES ANTERIOR AL INICIO.` |
 | `45_SP_BORRAR_PROMOCION(id)` | Borra una inactiva que nunca se usó, con sus tasas. | `LA PROMOCION YA FUE USADA EN UN CREDITO; NO SE PUEDE BORRAR.`; `DESACTIVE LA PROMOCION ANTES DE BORRARLA.` |
-| `45_SP_LISTAR_PROMOCIONES()` | Todas, con VIGENCIA `INACTIVA` / `FUTURA` / `VIGENTE` / `VENCIDA`, ALCANCE y USADA. | — |
-| `45_SP_LEER_PROMOCION(id)` | Cabecera (con auditoría y USADA) y tabla propia. | `LA PROMOCION NO EXISTE.` |
+| `45_SP_LISTAR_PROMOCIONES()` | Todas, con VIGENCIA `INACTIVA` / `FUTURA` / `VIGENTE` / `VENCIDA`, ALCANCE, USADA y al final `NOMBRE_ALCANCE` (nombre del producto o categoría, o `General`). | — |
+| `45_SP_LEER_PROMOCION(id)` | Cabecera (con auditoría, USADA y al final `NOMBRE_ALCANCE`) y tabla propia. | `LA PROMOCION NO EXISTE.` |
 
 Reglas:
 
@@ -450,6 +451,34 @@ Reglas:
   política vigente. Sin tabla propia, es válida.
 - Auxiliares internos (sin permiso propio): `45_SP_CALCULAR_CHOQUES_PROMOCION`, `45_SP_VALIDAR_DATOS_PROMOCION`,
   `45_SP_PUEDE_CAMBIAR_PROMOCION`. Reutiliza `45_SP_EMPLEADO_SESION_POLITICA` y `45_SP_VALIDAR_TASA_BORRADOR`.
+
+### App: Promociones (T2 promociones-credito, S1-S4, S6)
+
+- Ventas → Reglas de credito → **Promociones** (solo `CREDITO_POLITICAS`: ADMIN y GERENTE; VENDEDOR no ve
+  Reglas de credito). Menú: Listar promociones; Crear promocion; Ver o administrar una promocion (pide el ID).
+- **Listar**: ID, nombre, desde y hasta (YYYY-MM-DD), alcance (`General`, `Categoria #<id>`, `Producto #<id>`),
+  inicial/plazo (`inicial 30%, plazo 6 meses` o `de la politica`), estado (`INACTIVA`, `FUTURA`, `VIGENTE`,
+  `VENCIDA`, de `VIGENCIA`) y si fue usada (`Si`/`No`). Sin filas: `No hay promociones.`. El alcance se muestra
+  por ID: `balbu_app` no tiene SELECT sobre PRODUCTOS y no hay procedimiento de nombres.
+- **Crear** (queda inactiva): nombre, desde y hasta (YYYY-MM-DD; formato mal = `Formato invalido: use
+  YYYY-MM-DD`), alcance 1 general / 2 categoría (ID) / 3 producto (ID), inicial mínima y plazo máximo (Enter =
+  los de la política). Mensaje: `Promocion creada: #<id> (inactiva).`.
+- **Ver o administrar** (por ID): submenú con Ver datos y tabla de tasas (con `Sin tabla propia: usa la tabla de la
+  politica vigente.` si no tiene); Editar datos (Enter conserva, `-` quita categoría/producto o devuelve inicial/plazo
+  a la política); Agregar, Cambiar y Borrar tasa (mismos rangos inclusivos que la política); Validar; Activar;
+  Desactivar; Acortar fecha de fin; Borrar; Volver.
+- **Validar**: `Promocion VALIDA: sin huecos, solapes ni promociones pisadas.` o `Promocion INVALIDA: h hueco(s), s
+  solape(s) y p promocion(es) pisada(s).` seguido de la lista (`HUECO: ...`, `SOLAPE: ...`,
+  `PROMOCION: se pisa con #<id> (<nombre>)`).
+- **Activar, desactivar y borrar** piden confirmación (`s/n`; `n` = `Operacion cancelada: no se cambio nada.`).
+  Activar con tabla incompleta muestra el mensaje de la base y la lista; cualquier otro rechazo (solape con la
+  promoción que nombra, vencida, ya activa) se muestra tal cual. Editar, cambiar tablas o borrar una activa
+  pide desactivarla antes (mensaje de la base). Acortar solo adelanta. Los errores de la base se muestran tal cual.
+- Procedimientos que llama la app (`CREDITO_POLITICAS`, `EXECUTE` para `balbu_app` en `db/grant-minimos.sql`):
+  los 12 públicos de la tabla de arriba (`LISTAR`, `LEER`, `CREAR`, `EDITAR`, tres de tasas, `VALIDAR`, `ACTIVAR`,
+  `DESACTIVAR`, `ACORTAR`, `BORRAR`). Código: `credito_reglas.cpp` (`promocionesUI`).
+- Prueba: `db/test-promociones-credito-app.sh` (FIFO; fixtures `ZZ PROM APP`, que borra al salir; compara una
+  foto de las promociones ajenas). Solo `BALBU_TECH_TEST_LAB` (127.0.0.1:3310).
 
 ## Permisos
 
@@ -506,3 +535,13 @@ publicar completo (la vigente nueva, la anterior queda histórica); descartar; c
 confirmación ("n" lo deja igual, "s" lo guarda, sin cambio no pregunta). Al salir restaura la vigente
 original y borra la política de prueba (compara una foto de POLITICAS_CREDITO y TASAS_CREDITO). Solo
 `BALBU_TECH_TEST_LAB` (127.0.0.1:3310).
+
+`db/test-promociones-credito-app.sh` (T2 promociones-credito) maneja la app por FIFO con fixtures `ZZ PROM APP`
+(GERENTE y VENDEDOR con el hash del admin) y cubre: VENDEDOR no ve Reglas de credito; GERENTE ve Promociones; crear
+(errores de fecha, fin anterior y producto inexistente con el mensaje de la base; alcance general, categoría y
+producto); listar con estados; ver ("Sin tabla propia"); editar; tabla de tasas (solape, cambiar, borrar ajena y
+propia); validar (VALIDO, huecos y promoción que se pisa); activar (cancelar, tabla incompleta con lista, solape
+del mismo nivel, niveles distintos válidos, dos veces); desactivar dos veces; acortar (adelantar y extender);
+borrar. Al salir borra sus fixtures y compara una foto de las promociones y tasas ajenas. Solo `BALBU_TECH_TEST_LAB`
+(127.0.0.1:3310). No cubre: promoción usada (no hay línea financiada en la prueba), estado VENCIDA, nombres de
+producto (ver nota de Listar).

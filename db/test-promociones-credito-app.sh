@@ -1,0 +1,573 @@
+#!/usr/bin/env bash
+# Promociones de credito en la app (odd promociones-credito, T2 / S1-S4, S6).
+# Maneja la app real por FIFO, como db/test-reglas-credito-app.sh.
+#
+# Cubre:
+#   a) VENDEDOR no ve "Reglas de credito"; GERENTE ve "Promociones" dentro de ella.
+#   b) Crear (inactiva): nombre obligatorio, fecha con formato, fin anterior al inicio y producto
+#      inexistente con el mensaje exacto de la base; alcance general, categoria y producto; inicial
+#      y plazo en Enter = los de la politica.
+#   c) Listar: nombre, fechas, alcance, inicial/plazo y estado (FUTURA / INACTIVA / ...).
+#   d) Ver: datos y tabla de tasas en forma humana; "Sin tabla propia" si no tiene.
+#   e) Editar datos (inactiva); con la promocion activa, la base rechaza el cambio.
+#   f) Agregar, cambiar y borrar tasas; solape y borrado de una tasa ajena con el mensaje de la base.
+#   g) Validar: huecos listados, promociones que se pisan; VALIDO sin huecos.
+#   h) Activar: confirmacion (n no cambia nada); rechazo por tabla con conteo y lista; rechazo por
+#      solape con otra promocion activa del mismo nivel (nombra la otra); niveles distintos se pueden
+#      solapar (S3); activar dos veces: mensaje de la base.
+#   i) Desactivar (confirmacion; dos veces: mensaje de la base); acortar (adelantar; extender: mensaje);
+#      borrar con confirmacion.
+#   j) La lab queda como estaba: sin fixtures ZZ PROM APP, promociones y tasas ajenas intactas.
+#
+# Solo laboratorio: 127.0.0.1:3310 / BALBU_TECH_TEST_LAB. Uso:
+#   set -a; . /home/balbuena/.local/share/balbutech-lab/credentials.env; set +a
+#   export DB_HOST=127.0.0.1 DB_PORT=3310 DB_NAME=BALBU_TECH_TEST_LAB TMPDIR=/tmp
+#   BALBU_USER="$APP_LOGIN_USER" BALBU_PASS="$APP_LOGIN_PASSWORD" bash db/test-promociones-credito-app.sh
+# Los usuarios GERENTE y VENDEDOR son fixtures ZZ PROM APP (mismo hash de clave que el admin) y se
+# borran al salir. Las promociones de prueba se llaman "ZZ PROM APP ..." y tambien se borran.
+set -u
+export BALBU_ALLOW_DEV_LOGIN=1
+
+APP="${APP:-./output/app}"
+LIMITE="${LIMITE:-900}"   # tope por sesion de la app (segundos)
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-3310}"
+DB_NAME="${DB_NAME:-BALBU_TECH_TEST_LAB}"
+if [ "$DB_HOST" != 127.0.0.1 ] || [ "$DB_PORT" != 3310 ] || [ "$DB_NAME" != BALBU_TECH_TEST_LAB ]; then
+    echo 'NO correr: solo 127.0.0.1:3310/BALBU_TECH_TEST_LAB.' >&2; exit 2
+fi
+DB_ADMIN_USER="${DB_ADMIN_USER:?Falta DB_ADMIN_USER}"
+DB_ADMIN_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD}"
+ADMIN_USER="${BALBU_USER:?Falta BALBU_USER (admin)}"
+ADMIN_PASS="${BALBU_PASS:?Falta BALBU_PASS (clave del admin)}"
+# La app lee DB_* de su entorno (database.cpp); como las otras pruebas de app, usa la cuenta admin del lab.
+DB_USER="$DB_ADMIN_USER"; DB_PASSWORD="$DB_ADMIN_PASSWORD"
+export DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD DB_ADMIN_USER DB_ADMIN_PASSWORD
+
+cd "$(dirname "$0")/.." || exit 1
+if [ ! -x "$APP" ]; then
+    echo "FALTA el binario $APP: corre 'bash build.sh' primero." >&2
+    exit 1
+fi
+APP_ABS="$(pwd)/${APP#./}"
+
+M() { MYSQL_PWD="$DB_ADMIN_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" --default-character-set=utf8mb4 --database="$DB_NAME" "$@" 2>&1; }
+N() { M -N -B -e "$1"; }
+
+GER_USER=zz_prom_ger
+VEN_USER=zz_prom_ven
+CED_GER=00388800031
+CED_VEN=00388800032
+PREFIJO='ZZ PROM APP%'
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/promapp.XXXXXX")" || exit 1
+APP_PID=""
+OUT=""
+marca=0
+fail=0
+fallos=0
+RESTAURAR=0
+SNAP_ANTES=""
+
+ok()    { echo "OK    $1"; }
+fallo() { echo "FALLO $1: $2"; fail=1; fallos=$((fallos+1)); }
+fatal() { echo "FALLO $1: $2" >&2; fail=1; fallos=$((fallos+1)); exit 1; }
+igual() { if [ "$1" = "$2" ]; then ok "$3"; else fallo "$3" "obtenido '$1', esperado '$2'"; fi; }
+
+# Foto de las promociones y tasas AJENAS a la prueba: deben quedar como estaban.
+SNAP_SQL="SET SESSION group_concat_max_len = 1000000;
+SELECT CONCAT_WS('|',
+  (SELECT COUNT(*) FROM PROMOCIONES_CREDITO WHERE NOMBRE NOT LIKE '$PREFIJO'),
+  (SELECT MD5(IFNULL(GROUP_CONCAT(CONCAT_WS('#', ID_PROMOCION, NOMBRE, ESTADO, FECHA_INICIO, FECHA_FIN,
+      IFNULL(ID_CATEGORIA, 'N'), IFNULL(ID_PRODUCTO, 'N'), IFNULL(INICIAL_MINIMA_PCT, 'N'),
+      IFNULL(PLAZO_MAXIMO_MESES, 'N')) ORDER BY ID_PROMOCION SEPARATOR ';'), ''))
+     FROM PROMOCIONES_CREDITO WHERE NOMBRE NOT LIKE '$PREFIJO'),
+  (SELECT COUNT(*) FROM TASAS_CREDITO WHERE ID_PROMOCION IN
+     (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE NOT LIKE '$PREFIJO')));"
+
+# ---------------------------------------------------------------------------
+# Fixtures y restauracion
+# ---------------------------------------------------------------------------
+limpiar_db() {
+    M --force >"$TMP/limpieza.txt" 2>&1 <<SQL
+DELETE FROM TASAS_CREDITO WHERE ID_PROMOCION IN (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE LIKE '$PREFIJO');
+DELETE FROM PROMOCIONES_CREDITO WHERE NOMBRE LIKE '$PREFIJO';
+DELETE FROM SESIONES WHERE ID_USUARIO IN (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO IN ('$GER_USER', '$VEN_USER'));
+DELETE FROM USUARIOS WHERE USUARIO IN ('$GER_USER', '$VEN_USER');
+DELETE FROM EMPLEADOS WHERE CEDULA IN ('$CED_GER', '$CED_VEN');
+SQL
+}
+
+limpiar() {
+    local rc=$? quedan
+    trap - EXIT
+    trap '' PIPE
+    if [ -n "$APP_PID" ]; then exec 3>&-; kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null; fi
+    # Primero las promociones (apuntan a empleados por FK), luego fixtures; la foto ajena debe igualar.
+    limpiar_db || { echo 'FALLO limpieza de fixtures y promociones de prueba' >&2; fail=1; }
+    if [ "$(N "$SNAP_SQL" | tail -1)" != "$SNAP_ANTES" ]; then
+        echo 'FALLO: promociones y tasas ajenas a la prueba no quedaron como estaban' >&2; fail=1
+    else
+        echo 'OK    lab: promociones y tasas ajenas como estaban'
+    fi
+    quedan="$(N "SELECT (SELECT COUNT(*) FROM PROMOCIONES_CREDITO WHERE NOMBRE LIKE '$PREFIJO') + (SELECT COUNT(*) FROM USUARIOS WHERE USUARIO IN ('$GER_USER', '$VEN_USER')) + (SELECT COUNT(*) FROM EMPLEADOS WHERE CEDULA IN ('$CED_GER', '$CED_VEN'));")" || quedan=ERROR
+    [ "$quedan" = 0 ] || { echo "FALLO: quedan fixtures o promociones de prueba: $quedan" >&2; fail=1; }
+    # KEEP_TMP=1 deja la salida de las sesiones para diagnostico.
+    if [ "${KEEP_TMP:-0}" = 1 ]; then echo "Salida de la app conservada en $TMP"; else rm -rf -- "$TMP"; fi
+    echo "Resultado: $fallos fallo(s)"
+    if [ "$fail" -ne 0 ] || [ "$rc" -ne 0 ]; then exit 1; fi
+    exit 0
+}
+trap limpiar EXIT
+
+# ---------------------------------------------------------------------------
+# Escenario: la lab tiene la politica conocida y no hay fixtures de esta prueba.
+# ---------------------------------------------------------------------------
+echo "--- 0. escenario ---"
+[ "$(N "SELECT COUNT(*) FROM PROMOCIONES_CREDITO WHERE NOMBRE LIKE '$PREFIJO';")" = 0 ] \
+    || fatal "escenario" "ya hay promociones 'ZZ PROM APP': no se corre"
+[ "$(N "SELECT COUNT(*) FROM USUARIOS WHERE USUARIO IN ('$GER_USER', '$VEN_USER');")" = 0 ] \
+    || fatal "escenario" "ya existen los usuarios de prueba: no se corre"
+[ "$(N "SELECT CONCAT(PLAZO_MAXIMO_MESES, '|', INICIAL_MINIMA_PCT) FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")" = '12|20.00' ] \
+    || fatal "escenario" "la politica vigente de la lab no es plazo 12 e inicial 20.00"
+SNAP_ANTES="$(N "$SNAP_SQL" | tail -1)"
+RESTAURAR=1
+D30="$(N "SELECT DATE_FORMAT(CURDATE() + INTERVAL 30 DAY, '%Y-%m-%d');")"
+D40="$(N "SELECT DATE_FORMAT(CURDATE() + INTERVAL 40 DAY, '%Y-%m-%d');")"
+D60="$(N "SELECT DATE_FORMAT(CURDATE() + INTERVAL 60 DAY, '%Y-%m-%d');")"
+D90="$(N "SELECT DATE_FORMAT(CURDATE() + INTERVAL 90 DAY, '%Y-%m-%d');")"
+[[ "$D30$D40$D60$D90" =~ ^[0-9-]{40}$ ]] || fatal "escenario" "no se pudieron calcular las fechas"
+
+M -e "
+INSERT INTO EMPLEADOS (NOMBRE, CEDULA, CARGO, SALARIO, TELEFONO, EMAIL, FECHA_INGRESO) VALUES
+ ('ZZ PROM APP GERENTE', '$CED_GER', 'QA', 1000, '8093880031', 'zz.prom.ger@correo.test', DATE_SUB(CURDATE(), INTERVAL 1 MONTH)),
+ ('ZZ PROM APP VENDEDOR', '$CED_VEN', 'QA', 1000, '8093880032', 'zz.prom.ven@correo.test', DATE_SUB(CURDATE(), INTERVAL 1 MONTH));
+INSERT INTO USUARIOS (ID_EMPLEADO, ID_ROL, USUARIO, CONTRASENA, ESTADO, SALT_LOGIN, ITER_LOGIN, CLAVE_SERVIDOR)
+SELECT E.ID_EMPLEADO, R.ID_ROL, '$GER_USER', A.CONTRASENA, 'ACTIVO', A.SALT_LOGIN, A.ITER_LOGIN, A.CLAVE_SERVIDOR
+  FROM EMPLEADOS E JOIN ROLES R ON R.NOMBRE_ROL = 'GERENTE' JOIN USUARIOS A ON A.USUARIO = '$ADMIN_USER'
+ WHERE E.CEDULA = '$CED_GER';
+INSERT INTO USUARIOS (ID_EMPLEADO, ID_ROL, USUARIO, CONTRASENA, ESTADO, SALT_LOGIN, ITER_LOGIN, CLAVE_SERVIDOR)
+SELECT E.ID_EMPLEADO, R.ID_ROL, '$VEN_USER', A.CONTRASENA, 'ACTIVO', A.SALT_LOGIN, A.ITER_LOGIN, A.CLAVE_SERVIDOR
+  FROM EMPLEADOS E JOIN ROLES R ON R.NOMBRE_ROL = 'VENDEDOR' JOIN USUARIOS A ON A.USUARIO = '$ADMIN_USER'
+ WHERE E.CEDULA = '$CED_VEN';
+" >"$TMP/setup.txt" || fatal "escenario" "no se pudo armar el escenario (ver $TMP/setup.txt)"
+ok "escenario armado (politica 12 / 20.00; fixtures GERENTE y VENDEDOR; sin promociones ZZ PROM APP)"
+
+# ---------------------------------------------------------------------------
+# Manejo de la app por FIFO
+# ---------------------------------------------------------------------------
+abrir_app() {  # abrir_app <salida> <usuario> <clave>
+    local fifo="$1.fifo"
+    rm -f "$fifo"; mkfifo "$fifo"
+    ( exec timeout "$LIMITE" env BALBU_USER="$2" BALBU_PASS="$3" "$APP_ABS" <"$fifo" >"$1" 2>&1 ) &
+    APP_PID=$!
+    exec 3>"$fifo"
+    marca=0
+}
+trap '' PIPE
+escribir() { printf '%b' "$1" >&3 2>/dev/null || true; }
+desplazamiento() { stat -c %s "$1"; }
+# espera <F|E> <patron>: busca texto NUEVO (desde la marca, sin colores). F = literal, E = regex.
+espera() {
+    local modo="$1" patron="$2" tramo
+    for _ in $(seq 1 150); do
+        tramo="$(tail -c +$(( marca + 1 )) "$OUT" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')"
+        if { [ "$modo" = F ] && grep -qF -- "$patron" <<<"$tramo"; } ||
+           { [ "$modo" = E ] && grep -Eq -- "$patron" <<<"$tramo"; }; then
+            return 0
+        fi
+        sleep 0.2
+    done
+    return 1
+}
+# avanzar: la app esta esperando una respuesta, asi que todo lo impreso hasta ahora ya se leyo.
+avanzar() { marca=$(desplazamiento "$OUT"); }
+# elegir <etiqueta>: espera la opcion en el menu nuevo y responde su numero (etiqueta sin parentesis ni punto).
+elegir() {
+    espera E "^[0-9]+\\. $1 *\$" || return 1
+    local n
+    n="$(sed 's/\x1b\[[0-9;]*m//g' "$OUT" | grep -E "^[0-9]+\\. $1 *\$" | tail -1 | cut -d. -f1)"
+    avanzar
+    escribir "$n\n"
+}
+# paso <aviso> <respuesta>: espera el aviso nuevo y responde (vacio = Enter).
+paso() {
+    espera F "$1" || { fallo "$1" "la app no pidio el dato"; return 1; }
+    avanzar
+    escribir "$2\n"
+}
+# visto <texto>: aparece en cualquier parte de la sesion (sin colores).
+visto() { sed 's/\x1b\[[0-9;]*m//g' "$OUT" | grep -qF -- "$1"; }
+# Ojo: solo se cierra el descriptor 3; un 'exec 2>/dev/null' dejaria mudo todo el stderr del script.
+cerrar_app() { exec 3>&-; kill "$APP_PID" 2>/dev/null; wait "$APP_PID" 2>/dev/null || true; APP_PID=""; }
+# entrar <nombre> <usuario> <clave>: login y menu de Ventas.
+entrar() {
+    OUT="$TMP/$1.txt"
+    abrir_app "$OUT" "$2" "$3"
+    espera F 'Presione Enter para continuar' || return 1
+    avanzar
+    escribir '\n'
+    elegir 'Ventas' || return 1
+    espera E '^[0-9]+\. Volver al Menu Principal' || return 1
+}
+# id_de <aviso>: ultimo numero de '<aviso> #<id>' en la sesion.
+id_de() { sed 's/\x1b\[[0-9;]*m//g' "$OUT" | grep -oE "$1 #[0-9]+" | tail -1 | grep -oE '[0-9]+$'; }
+# Entrar a administrar una promocion por ID: queda en su submenu.
+administrar() {  # administrar <id>
+    elegir 'Ver o administrar una promocion' || return 1
+    paso 'ID de la promocion: ' "$1" || return 1
+    espera F "=== PROMOCION #$1 ===" || { fallo "administrar #$1" "no abre el submenu de la promocion"; return 1; }
+}
+# Estado en la base (ESTADO) de una promocion por ID.
+estado_de() { N "SELECT ESTADO FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $1;"; }
+
+# ---------------------------------------------------------------------------
+# 1. VENDEDOR: no ve la opcion (a).
+# ---------------------------------------------------------------------------
+echo "--- 1. VENDEDOR ---"
+if entrar ven "$VEN_USER" "$ADMIN_PASS"; then
+    if visto 'Reglas de credito'; then
+        fallo "a) VENDEDOR no ve Reglas de credito" "aparece en Ventas"
+    else
+        ok "a) VENDEDOR no ve Reglas de credito"
+    fi
+    cerrar_app
+else
+    fatal "VENDEDOR" "no entro al submenu de Ventas (login o menu)"
+fi
+
+# ---------------------------------------------------------------------------
+# 2. GERENTE: Reglas de credito -> Promociones.
+# ---------------------------------------------------------------------------
+echo "--- 2. GERENTE: menu de promociones ---"
+entrar ger "$GER_USER" "$ADMIN_PASS" || fatal "GERENTE" "no entro al submenu de Ventas (login o menu)"
+elegir 'Reglas de credito' || fatal "a)" "GERENTE no encuentra Reglas de credito"
+espera E '^3\. Promociones *$' && ok "a) GERENTE ve Promociones dentro de Reglas de credito" \
+    || fatal "a) Promociones" "falta la opcion 'Promociones' en Reglas de credito"
+espera E '^4\. Volver *$' && ok "a) Reglas de credito tiene Volver en la opcion 4" \
+    || fallo "a) Volver en 4" "no aparece '4. Volver'"
+elegir 'Promociones' || fatal "a)" "no entra a Promociones"
+espera F '=== PROMOCIONES DE CREDITO ===' && ok "a) titulo del menu de promociones" \
+    || fallo "a) titulo" "falta '=== PROMOCIONES DE CREDITO ==='"
+espera E '^1\. Listar promociones *$' && espera E '^2\. Crear promocion *$' \
+    && espera E '^3\. Ver o administrar una promocion *$' && ok "a) opciones: listar, crear, ver o administrar" \
+    || fallo "a) opciones del menu" "faltan opciones de promociones"
+
+# (c) Listar: la lista muestra las promociones de la lab (sin fixtures propias todavia).
+elegir 'Listar promociones' || fatal "c)" "no aparece Listar promociones"
+espera F 'ALCANCE' && espera F 'INICIAL / PLAZO' && ok "c) listar: columnas" \
+    || fallo "c) listar columnas" "faltan ALCANCE o INICIAL / PLAZO"
+espera F 'Presione Enter para volver' || fallo "c) listar" "no vuelve con Enter"
+avanzar; escribir '\n'
+
+# (b) Crear: errores de la base y del formato; luego alta general, de categoria y de producto.
+elegir 'Crear promocion' || fatal "b)" "no aparece Crear promocion"
+paso 'Nombre de la promocion: ' '' && espera F 'Dato obligatorio.' && ok "b) nombre obligatorio" \
+    || fallo "b) nombre obligatorio" "falta 'Dato obligatorio.'"
+paso 'Nombre de la promocion: ' 'ZZ PROM APP GENERAL'
+paso 'Desde (YYYY-MM-DD): ' 'hoy' && espera F 'Formato invalido: use YYYY-MM-DD' && ok "b) fecha con formato invalido se repite" \
+    || fallo "b) formato de fecha" "falta 'Formato invalido: use YYYY-MM-DD'"
+paso 'Desde (YYYY-MM-DD): ' "$D30"
+paso 'Hasta (YYYY-MM-DD): ' "$D60"
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '1'
+paso 'Inicial minima (%, Enter = de la politica): ' ''
+paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' && ok "b) crear general: confirma inactiva" \
+    || fallo "b) crear general" "falta 'Promocion creada: #<id> (inactiva).'"
+G="$(id_de 'Promocion creada:')"
+[[ "$G" =~ ^[0-9]+$ ]] || fatal "b)" "no se obtuvo el ID de la promocion general"
+igual "$(N "SELECT CONCAT(ESTADO, '|', IFNULL(INICIAL_MINIMA_PCT, 'N'), '|', IFNULL(PLAZO_MAXIMO_MESES, 'N'), '|', IF(ID_EMPLEADO_CREA IS NULL, 'N', 'S')) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $G;")" \
+      'INACTIVA|N|N|S' "b) general: inactiva, sin inicial ni plazo propios, con empleado que la creo"
+
+elegir 'Crear promocion' || fatal "b)" "no aparece Crear promocion (2)"
+paso 'Nombre de la promocion: ' 'ZZ PROM APP RAM'
+paso 'Desde (YYYY-MM-DD): ' "$D30"
+paso 'Hasta (YYYY-MM-DD): ' "$D60"
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '2'
+paso 'ID de la categoria: ' '3'
+paso 'Inicial minima (%, Enter = de la politica): ' '30'
+paso 'Plazo maximo (meses, Enter = de la politica): ' '6'
+espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "b) crear categoria" "no confirma la alta"
+R="$(id_de 'Promocion creada:')"
+CNOM="$(N "SELECT NOMBRE FROM CATEGORIAS WHERE ID_CATEGORIA = 3;")"
+espera F "Alcance: Categoria: $CNOM (#3)" && ok "b) crear categoria: confirma el nombre del alcance" \
+    || fallo "b) confirmacion categoria" "falta 'Alcance: Categoria: $CNOM (#3)'"
+igual "$(N "SELECT CONCAT(ID_CATEGORIA, '|', IFNULL(ID_PRODUCTO, 'N'), '|', INICIAL_MINIMA_PCT, '|', PLAZO_MAXIMO_MESES) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $R;")" \
+      '3|N|30.00|6' "b) categoria 3: inicial 30 y plazo 6 propios"
+
+elegir 'Crear promocion' || fatal "b)" "no aparece Crear promocion (3)"
+paso 'Nombre de la promocion: ' 'ZZ PROM APP MAL'
+paso 'Desde (YYYY-MM-DD): ' "$D60"
+paso 'Hasta (YYYY-MM-DD): ' "$D30"
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '1'
+paso 'Inicial minima (%, Enter = de la politica): ' ''
+paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+espera F 'ERROR: LA FECHA DE FIN ES ANTERIOR A LA DE INICIO.' && ok "b) fin anterior al inicio: mensaje exacto de la base" \
+    || fallo "b) fin anterior" "falta el mensaje exacto de la base"
+
+elegir 'Crear promocion' || fatal "b)" "no aparece Crear promocion (4)"
+paso 'Nombre de la promocion: ' 'ZZ PROM APP PRODUCTO'
+paso 'Desde (YYYY-MM-DD): ' "$D30"
+paso 'Hasta (YYYY-MM-DD): ' "$D60"
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '3'
+paso 'ID del producto: ' '999999'
+paso 'Inicial minima (%, Enter = de la politica): ' ''
+paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+espera F 'ERROR: EL PRODUCTO NO EXISTE.' && ok "b) producto inexistente: mensaje exacto de la base" \
+    || fallo "b) producto inexistente" "falta 'ERROR: EL PRODUCTO NO EXISTE.'"
+elegir 'Crear promocion' || fatal "b)" "no aparece Crear promocion (5)"
+paso 'Nombre de la promocion: ' 'ZZ PROM APP PRODUCTO'
+paso 'Desde (YYYY-MM-DD): ' "$D30"
+paso 'Hasta (YYYY-MM-DD): ' "$D60"
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '3'
+paso 'ID del producto: ' '2'
+paso 'Inicial minima (%, Enter = de la politica): ' ''
+paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "b) crear producto" "no confirma la alta"
+P="$(id_de 'Promocion creada:')"
+PNOM="$(N "SELECT NOMBRE FROM PRODUCTOS WHERE ID_PRODUCTO = 2;")"
+espera F "Alcance: Producto: $PNOM (#2)" && ok "b) crear producto: confirma el nombre del alcance" \
+    || fallo "b) confirmacion producto" "falta 'Alcance: Producto: $PNOM (#2)'"
+igual "$(N "SELECT CONCAT(IFNULL(ID_CATEGORIA, 'N'), '|', ID_PRODUCTO) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $P;")" \
+      'N|2' "b) producto 2: alcance de producto"
+
+# (d) Ver la general: sin tabla propia y con la politica en inicial y plazo.
+administrar "$G" || fatal "d)" "no abre la promocion general"
+elegir 'Ver datos y tabla de tasas' || fatal "d)" "no aparece Ver datos"
+espera F 'Estado: INACTIVA' && espera F 'Alcance: General' && espera F 'Inicial minima: de la politica' \
+    && espera F 'Plazo maximo: de la politica' && espera F 'Sin tabla propia: usa la tabla de la politica vigente.' \
+    && ok "d) ver: general, inactiva, de la politica, sin tabla propia" \
+    || fallo "d) ver general" "faltan datos de la promocion general"
+
+# (e) Editar datos (inactiva): renombrar, fijar inicial y plazo propios.
+elegir 'Editar datos' || fatal "e)" "no aparece Editar datos"
+paso 'Nombre [ZZ PROM APP GENERAL]: ' 'ZZ PROM APP GENERAL B'
+paso 'Desde (YYYY-MM-DD) [' ''
+paso 'Hasta (YYYY-MM-DD) [' ''
+paso 'Categoria (ID, - = ninguna) [' ''
+paso 'Producto (ID, - = ninguno) [' ''
+paso 'Inicial minima (%, - = de la politica) [' '30'
+paso 'Plazo maximo (meses, - = de la politica) [' '6'
+espera F "Promocion editada: #$G." && ok "e) editar: confirma" || fallo "e) editar" "falta 'Promocion editada: #$G.'"
+espera F 'Alcance: General' && ok "e) editar: confirma el alcance General" || fallo "e) editar alcance" "falta 'Alcance: General'"
+igual "$(N "SELECT CONCAT(NOMBRE, '|', INICIAL_MINIMA_PCT, '|', PLAZO_MAXIMO_MESES) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $G;")" \
+      'ZZ PROM APP GENERAL B|30.00|6' "e) editar: nombre, inicial 30 y plazo 6 guardados"
+
+# (f) Tabla de tasas de la general: solape y tasa ajena con mensajes de la base; agregar, cambiar y borrar.
+elegir 'Agregar tasa' || fatal "f)" "no aparece Agregar tasa"
+paso 'Plazo desde (meses): ' '1'
+paso 'Plazo hasta (meses, vacio = sin limite): ' '6'
+paso 'Inicial desde (%): ' '30'
+paso 'Inicial hasta (%, vacio = sin limite): ' '49.99'
+paso 'Tasa anual (%): ' '18'
+espera F 'Tasa agregada: #' && espera F 'plazo 1 a 6 meses, inicial 30% a 49.99%' && ok "f) agregar tasa: rango humano" \
+    || fallo "f) agregar tasa" "no confirma la tasa con su rango"
+T1="$(id_de 'Tasa agregada:')"
+elegir 'Agregar tasa' || fatal "f)" "no aparece Agregar tasa (2)"
+paso 'Plazo desde (meses): ' '1'
+paso 'Plazo hasta (meses, vacio = sin limite): ' '6'
+paso 'Inicial desde (%): ' '40'
+paso 'Inicial hasta (%, vacio = sin limite): ' ''
+paso 'Tasa anual (%): ' '5'
+espera F 'ERROR: EL RANGO DE PLAZO E INICIAL SE SOLAPA CON OTRA FILA DE LA MISMA TABLA DE TASAS.' \
+    && ok "f) solape dentro de la promocion: mensaje exacto de la base" \
+    || fallo "f) solape" "falta el mensaje exacto de solape"
+elegir 'Agregar tasa' || fatal "f)" "no aparece Agregar tasa (3)"
+paso 'Plazo desde (meses): ' '1'
+paso 'Plazo hasta (meses, vacio = sin limite): ' '6'
+paso 'Inicial desde (%): ' '50'
+paso 'Inicial hasta (%, vacio = sin limite): ' ''
+paso 'Tasa anual (%): ' '22'
+espera F 'Tasa agregada: #' && espera F 'inicial 50% a sin limite' && ok "f) agregar tasa: 50% a sin limite" \
+    || fallo "f) agregar 50%" "no confirma la fila de 50 % o mas"
+T3="$(id_de 'Tasa agregada:')"
+elegir 'Cambiar tasa' || fatal "f)" "no aparece Cambiar tasa"
+paso 'ID de la tasa: ' "$T1"
+paso 'Plazo desde (meses) [1]: ' ''
+paso 'Plazo hasta (meses, - = sin limite) [6]: ' ''
+paso 'Inicial desde (%) [30]: ' ''
+paso 'Inicial hasta (%, - = sin limite) [49.99]: ' ''
+paso 'Tasa anual (%) [18.00]: ' '18.5'
+espera F "Tasa cambiada: #$T1" && espera F '18.50' && ok "f) cambiar tasa: confirma y muestra 18.50" \
+    || fallo "f) cambiar tasa" "no confirma la tasa nueva"
+elegir 'Borrar tasa' || fatal "f)" "no aparece Borrar tasa"
+paso 'ID de la tasa a borrar: ' '999999'
+espera F 'ERROR: LA TASA NO ESTA EN UNA PROMOCION.' && ok "f) borrar tasa ajena: mensaje exacto de la base" \
+    || fallo "f) borrar tasa ajena" "falta 'ERROR: LA TASA NO ESTA EN UNA PROMOCION.'"
+elegir 'Borrar tasa' || fatal "f)" "no aparece Borrar tasa (2)"
+paso 'ID de la tasa a borrar: ' "$T3"
+espera F "Tasa borrada: #$T3." && ok "f) borrar tasa propia" || fallo "f) borrar tasa" "falta 'Tasa borrada: #$T3.'"
+elegir 'Agregar tasa' || fatal "f)" "no aparece Agregar tasa (4)"
+paso 'Plazo desde (meses): ' '1'
+paso 'Plazo hasta (meses, vacio = sin limite): ' '6'
+paso 'Inicial desde (%): ' '50'
+paso 'Inicial hasta (%, vacio = sin limite): ' ''
+paso 'Tasa anual (%): ' '22'
+espera F 'Tasa agregada: #' || fallo "f) volver a agregar 50%" "no confirma"
+T3="$(id_de 'Tasa agregada:')"
+
+# (g) Validar: la general ya cubre plazo 1..6 e inicial 30..100 (VALIDO).
+elegir 'Validar' || fatal "g)" "no aparece Validar"
+espera F 'Promocion VALIDA: sin huecos, solapes ni promociones pisadas.' && ok "g) validar: tabla completa es VALIDA" \
+    || fallo "g) validar completa" "falta 'Promocion VALIDA: sin huecos, solapes ni promociones pisadas.'"
+elegir 'Volver' || fatal "d)" "no vuelve de la promocion"
+espera E '^3\. Ver o administrar una promocion' && ok "g) volver al menu de promociones" || fallo "g) volver" "no vuelve"
+
+# (h) Activar: "n" no cambia nada; "s" activa; activar de nuevo lo rechaza la base.
+administrar "$G" || fatal "h)" "no abre la general"
+elegir 'Activar' || fatal "h)" "no aparece Activar"
+paso "Activar la promocion #$G? (s/n): " 'n'
+espera F 'Operacion cancelada: no se cambio nada.' && igual "$(estado_de "$G")" INACTIVA "h) 'n' no activa" \
+    || fallo "h) cancelar" "no cancela o cambio el estado"
+elegir 'Activar' || fatal "h)" "no aparece Activar (2)"
+paso "Activar la promocion #$G? (s/n): " 's'
+espera F "Promocion activada: #$G." && igual "$(estado_de "$G")" ACTIVA "h) 's' activa la general" \
+    || fallo "h) activar general" "no activa"
+elegir 'Activar' || fatal "h)" "no aparece Activar (3)"
+paso "Activar la promocion #$G? (s/n): " 's'
+espera F 'ERROR: LA PROMOCION YA ESTA ACTIVA.' && ok "h) activar dos veces: mensaje exacto de la base" \
+    || fallo "h) activar dos veces" "falta 'ERROR: LA PROMOCION YA ESTA ACTIVA.'"
+elegir 'Editar datos' || fatal "h)" "no aparece Editar datos (activa)"
+paso 'Nombre [ZZ PROM APP GENERAL B]: ' ''
+paso 'Desde (YYYY-MM-DD) [' ''
+paso 'Hasta (YYYY-MM-DD) [' ''
+paso 'Categoria (ID, - = ninguna) [' ''
+paso 'Producto (ID, - = ninguno) [' ''
+paso 'Inicial minima (%, - = de la politica) [' ''
+paso 'Plazo maximo (meses, - = de la politica) [' ''
+espera F 'ERROR: DESACTIVE LA PROMOCION ANTES DE CAMBIARLA.' && ok "h) activa: editar rechazado con el mensaje de la base" \
+    || fallo "h) editar activa" "falta 'ERROR: DESACTIVE LA PROMOCION ANTES DE CAMBIARLA.'"
+elegir 'Volver' || fatal "h)" "no vuelve (general)"
+
+# Promocion de categoria 3 con tabla incompleta: activar la rechaza con el conteo y la lista.
+administrar "$R" || fatal "h)" "no abre la categoria"
+elegir 'Agregar tasa' || fatal "h)" "no aparece Agregar tasa (R)"
+paso 'Plazo desde (meses): ' '1'
+paso 'Plazo hasta (meses, vacio = sin limite): ' '6'
+paso 'Inicial desde (%): ' '30'
+paso 'Inicial hasta (%, vacio = sin limite): ' '49.99'
+paso 'Tasa anual (%): ' '18'
+espera F 'Tasa agregada: #' || fallo "h) tasa R" "no confirma"
+elegir 'Activar' || fatal "h)" "no aparece Activar (R)"
+paso "Activar la promocion #$R? (s/n): " 's'
+espera F 'ERROR: NO SE ACTIVA: LA TABLA DE TASAS TIENE 1 HUECO(S) Y 0 SOLAPE(S). VEA LA VALIDACION.' \
+    && espera F 'Lista de huecos y solapes:' && espera F 'HUECO: plazo 1 a 6 meses, inicial 50% a 100%' \
+    && ok "h) activar con tabla incompleta: conteo de la base y lista" \
+    || fallo "h) tabla incompleta" "falta el conteo, la lista o el hueco"
+igual "$(estado_de "$R")" INACTIVA "h) la tabla incompleta deja la promocion inactiva"
+elegir 'Agregar tasa' || fatal "h)" "no aparece Agregar tasa (R2)"
+paso 'Plazo desde (meses): ' '1'
+paso 'Plazo hasta (meses, vacio = sin limite): ' '6'
+paso 'Inicial desde (%): ' '50'
+paso 'Inicial hasta (%, vacio = sin limite): ' ''
+paso 'Tasa anual (%): ' '22'
+espera F 'Tasa agregada: #' || fallo "h) tasa R2" "no confirma"
+elegir 'Activar' || fatal "h)" "no aparece Activar (R2)"
+paso "Activar la promocion #$R? (s/n): " 's'
+espera F "Promocion activada: #$R." && ok "h) categoria con tabla completa se activa (niveles distintos pueden solaparse)" \
+    || fallo "h) activar categoria" "no activa la categoria"
+elegir 'Volver' || fatal "h)" "no vuelve (R)"
+
+# Promocion general que se pisa con la activa G: el alta se crea, la validacion la nombra y activar la rechaza.
+elegir 'Crear promocion' || fatal "h)" "no aparece Crear promocion (X)"
+paso 'Nombre de la promocion: ' 'ZZ PROM APP SOLAPE'
+paso 'Desde (YYYY-MM-DD): ' "$D40"
+paso 'Hasta (YYYY-MM-DD): ' "$D90"
+paso 'Alcance (1 = general, 2 = categoria, 3 = producto): ' '1'
+paso 'Inicial minima (%, Enter = de la politica): ' ''
+paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "h) crear X" "no confirma"
+X="$(id_de 'Promocion creada:')"
+administrar "$X" || fatal "h)" "no abre X"
+elegir 'Validar' || fatal "h)" "no aparece Validar (X)"
+espera F "PROMOCION: se pisa con #$G (ZZ PROM APP GENERAL B)" && ok "h) validar: nombra la promocion que se pisa" \
+    || fallo "h) validar X" "falta 'PROMOCION: se pisa con #$G (ZZ PROM APP GENERAL B)'"
+elegir 'Activar' || fatal "h)" "no aparece Activar (X)"
+paso "Activar la promocion #$X? (s/n): " 's'
+espera F "ERROR: SE PISA CON LA PROMOCION $G (ZZ PROM APP GENERAL B)." \
+    && ok "h) activar con solape del mismo nivel: rechazo que nombra la otra" \
+    || fallo "h) solape al activar" "falta 'ERROR: SE PISA CON LA PROMOCION $G (ZZ PROM APP GENERAL B).'"
+igual "$(estado_de "$X")" INACTIVA "h) el rechazo deja la promocion inactiva"
+elegir 'Volver' || fatal "h)" "no vuelve (X)"
+
+# Listado: la general es FUTURA y activa; la categoria, FUTURA y activa; X, INACTIVA.
+elegir 'Listar promociones' || fatal "i)" "no aparece Listar promociones (2)"
+espera E "ZZ PROM APP GENERAL B.*FUTURA" && espera E 'ZZ PROM APP RAM.*FUTURA' && espera E 'ZZ PROM APP SOLAPE.*INACTIVA' \
+    && espera E 'ZZ PROM APP RAM.*Categoria: .*\(#3\).*inicial 30%, plazo 6 meses' \
+    && ok "i) listar: estado FUTURA/INACTIVA, alcance y inicial/plazo" \
+    || fallo "i) listar" "faltan estados o alcance en la lista"
+espera E 'ZZ PROM APP PRODUCTO.*Producto: .*\(#2\).*de la politica' && ok "i) listar: producto y de la politica" \
+    || fallo "i) listar producto" "falta la fila del producto"
+espera F 'Presione Enter para volver' || fallo "i) listar" "no vuelve con Enter"
+PNOM="$(N "SELECT NOMBRE FROM PRODUCTOS WHERE ID_PRODUCTO = 2;")"
+CNOM="$(N "SELECT NOMBRE FROM CATEGORIAS WHERE ID_CATEGORIA = 3;")"
+visto "Producto: $PNOM (#2)" && visto "Categoria: $CNOM (#3)" && ok "i) listar: muestra el nombre del producto y de la categoria" \
+    || fallo "i) listar nombres" "faltan 'Producto: $PNOM (#2)' o 'Categoria: $CNOM (#3)'"
+avanzar; escribir '\n'
+
+# i) ver la de producto: su alcance con el nombre.
+administrar "$P" || fatal "i) ver producto" "no abre la promocion de producto"
+elegir 'Ver datos y tabla de tasas' || fatal "i) ver producto" "no aparece Ver datos"
+espera F "Alcance: Producto: $PNOM (#2)" && ok "i) ver: alcance de producto con su nombre" \
+    || fallo "i) ver producto" "falta 'Alcance: Producto: $PNOM (#2)'"
+elegir 'Volver' || fatal "i) ver producto" "no vuelve (producto)"
+
+# (i) Desactivar, acortar (adelantar y extender), borrar. Desactivar dos veces: mensaje de la base.
+administrar "$G" || fatal "i)" "no abre la general (2)"
+elegir 'Acortar fecha de fin' || fatal "i)" "no aparece Acortar"
+paso 'Nueva fecha de fin (YYYY-MM-DD): ' "$D90"
+espera F 'ERROR: ACORTAR SOLO PUEDE ADELANTAR LA FECHA DE FIN.' && ok "i) acortar no extiende: mensaje exacto de la base" \
+    || fallo "i) extender" "falta 'ERROR: ACORTAR SOLO PUEDE ADELANTAR LA FECHA DE FIN.'"
+elegir 'Editar datos' || fatal "i)" "no aparece Editar datos (activa 2)"
+paso 'Nombre [ZZ PROM APP GENERAL B]: ' ''
+paso 'Desde (YYYY-MM-DD) [' ''
+paso 'Hasta (YYYY-MM-DD) [' ''
+paso 'Categoria (ID, - = ninguna) [' ''
+paso 'Producto (ID, - = ninguno) [' ''
+paso 'Inicial minima (%, - = de la politica) [' ''
+paso 'Plazo maximo (meses, - = de la politica) [' ''
+espera F 'ERROR: DESACTIVE LA PROMOCION ANTES DE CAMBIARLA.' || fallo "i) editar activa 2" "no rechaza"
+elegir 'Acortar fecha de fin' || fatal "i)" "no aparece Acortar (2)"
+paso 'Nueva fecha de fin (YYYY-MM-DD): ' "$D40"
+espera F "Fecha de fin acortada: #$G hasta $D40." && igual "$(N "SELECT FECHA_FIN FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $G;")" \
+    "$D40" "i) acortar adelanta la fecha de fin" || fallo "i) acortar" "no adelanta la fecha"
+elegir 'Desactivar' || fatal "i)" "no aparece Desactivar"
+paso "Desactivar la promocion #$G? (s/n): " 's'
+espera F "Promocion desactivada: #$G." && igual "$(estado_de "$G")" INACTIVA "i) desactivar" \
+    || fallo "i) desactivar" "no desactiva"
+elegir 'Desactivar' || fatal "i)" "no aparece Desactivar (2)"
+paso "Desactivar la promocion #$G? (s/n): " 's'
+espera F 'ERROR: LA PROMOCION YA ESTA INACTIVA.' && ok "i) desactivar dos veces: mensaje exacto de la base" \
+    || fallo "i) desactivar dos veces" "falta 'ERROR: LA PROMOCION YA ESTA INACTIVA.'"
+elegir 'Borrar' || fatal "i)" "no aparece Borrar (G)"
+paso "Borrar la promocion #$G y sus tasas? (s/n): " 's'
+espera F "Promocion borrada: #$G." && igual "$(N "SELECT COUNT(*) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $G;")" 0 "i) borrar: la promocion inactiva y sin uso desaparece" \
+    || fallo "i) borrar" "no borra la promocion"
+# Al borrar, el submenu de la promocion termina solo: la pantalla vuelve al menu de promociones.
+
+# Limpieza desde la app: R (activa) se desactiva y borra; X y P (inactivas) se borran.
+for id in "$R" "$X" "$P"; do
+    administrar "$id" || fatal "i) limpieza" "no abre la promocion $id"
+    if [ "$id" = "$R" ]; then
+        elegir 'Desactivar' || fatal "i) limpieza" "no aparece Desactivar (R)"
+        paso "Desactivar la promocion #$R? (s/n): " 's'
+        espera F "Promocion desactivada: #$R." || fallo "i) desactivar R" "no desactiva"
+    fi
+    elegir 'Borrar' || fatal "i) limpieza" "no aparece Borrar ($id)"
+    paso "Borrar la promocion #$id y sus tasas? (s/n): " 's'
+    espera F "Promocion borrada: #$id." || fallo "i) borrar $id" "no borra"
+done
+
+# Id inexistente: la base lo dice tal cual y la pantalla vuelve al menu.
+elegir 'Ver o administrar una promocion' || fatal "d)" "no aparece Ver o administrar (inexistente)"
+paso 'ID de la promocion: ' '999999'
+espera F 'ERROR: LA PROMOCION NO EXISTE.' && ok "d) promocion inexistente: mensaje exacto de la base" \
+    || fallo "d) inexistente" "falta 'ERROR: LA PROMOCION NO EXISTE.'"
+espera E '^3\. Ver o administrar una promocion' && ok "d) vuelve al menu de promociones tras el error" \
+    || fallo "d) vuelta" "no vuelve al menu"
+
+elegir 'Volver' || fatal "a)" "no vuelve de Promociones"
+elegir 'Volver' || fatal "a)" "no vuelve de Reglas de credito"
+cerrar_app
+
+echo "Nota QA: fixtures ZZ PROM APP y promociones de prueba se borran al salir."
+exit 0

@@ -48,6 +48,7 @@ struct Tasa {
 struct Validacion {
     bool hayFila = false;
     string resultado, huecos, solapes;
+    int promos = 0; // filas PROMOCION (promociones que se pisan); solo las devuelve la validacion de promociones
     vector<string> lineas;
 };
 
@@ -180,15 +181,21 @@ bool confirmar(const string &mensaje)
     return respuesta == "s" || respuesta == "S";
 }
 
+// Enlaza los argumentos en orden (NULL = nullopt).
+void bindArgs(sql::PreparedStatement *p, const vector<Arg> &args)
+{
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (args[i]) p->setString(static_cast<unsigned int>(i + 1), *args[i]);
+        else p->setNull(static_cast<unsigned int>(i + 1), sql::DataType::VARCHAR);
+    }
+}
+
 // Llama a un procedimiento con argumentos (NULL = nullopt) y devuelve las columnas de la
 // primera fila (vacio si no hay fila). Lo que el procedimiento lance llega como SQLException.
 vector<string> llamar(const string &sentencia, const vector<Arg> &args, const vector<string> &columnas)
 {
     unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(sentencia));
-    for (size_t i = 0; i < args.size(); ++i) {
-        if (args[i]) p->setString(static_cast<unsigned int>(i + 1), *args[i]);
-        else p->setNull(static_cast<unsigned int>(i + 1), sql::DataType::VARCHAR);
-    }
+    bindArgs(p.get(), args);
     vector<string> valores;
     unique_ptr<sql::ResultSet> r(p->executeQuery());
     if (r->next()) {
@@ -197,6 +204,23 @@ vector<string> llamar(const string &sentencia, const vector<Arg> &args, const ve
     r.reset();
     drenarResultados(p.get());
     return valores;
+}
+
+// Segundo resultado de un procedimiento: sus tasas (politica o promocion).
+void leerTasasSiguientes(sql::PreparedStatement *p, vector<Tasa> &tasas)
+{
+    if (!p->getMoreResults()) return;
+    unique_ptr<sql::ResultSet> t(p->getResultSet());
+    while (t->next()) {
+        Tasa fila;
+        fila.id = columna(t.get(), "ID_TASA");
+        fila.plazoDesde = columna(t.get(), "PLAZO_DESDE_MESES");
+        fila.plazoHasta = columna(t.get(), "PLAZO_HASTA_MESES");
+        fila.inicialDesde = columna(t.get(), "INICIAL_DESDE_PCT");
+        fila.inicialHasta = columna(t.get(), "INICIAL_HASTA_PCT");
+        fila.tasa = columna(t.get(), "TASA_ANUAL");
+        tasas.push_back(fila);
+    }
 }
 
 // Lee la politica (primer resultado) y sus tasas (segundo resultado).
@@ -225,19 +249,7 @@ void leerPolitica(const string &sentencia, Politica &pol, vector<Tasa> &tasas)
         }
         r.reset();
     }
-    if (p->getMoreResults()) {
-        unique_ptr<sql::ResultSet> t(p->getResultSet());
-        while (t->next()) {
-            Tasa fila;
-            fila.id = columna(t.get(), "ID_TASA");
-            fila.plazoDesde = columna(t.get(), "PLAZO_DESDE_MESES");
-            fila.plazoHasta = columna(t.get(), "PLAZO_HASTA_MESES");
-            fila.inicialDesde = columna(t.get(), "INICIAL_DESDE_PCT");
-            fila.inicialHasta = columna(t.get(), "INICIAL_HASTA_PCT");
-            fila.tasa = columna(t.get(), "TASA_ANUAL");
-            tasas.push_back(fila);
-        }
-    }
+    leerTasasSiguientes(p.get(), tasas);
     drenarResultados(p.get());
 }
 
@@ -251,10 +263,12 @@ void leerBorrador(Politica &pol, vector<Tasa> &tasas)
     leerPolitica("CALL 45_SP_LEER_BORRADOR_POLITICA()", pol, tasas);
 }
 
-Validacion validarBorrador()
+// Validacion de una tabla (politica o promocion): resultado, conteos y la lista de cada problema.
+Validacion leerValidacion(const string &sentencia, const vector<Arg> &args)
 {
     Validacion v;
-    unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement("CALL 45_SP_VALIDAR_BORRADOR_POLITICA()"));
+    unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(sentencia));
+    bindArgs(p.get(), args);
     {
         unique_ptr<sql::ResultSet> r(p->executeQuery());
         if (r->next()) {
@@ -268,6 +282,12 @@ Validacion validarBorrador()
     if (p->getMoreResults()) {
         unique_ptr<sql::ResultSet> t(p->getResultSet());
         while (t->next()) {
+            if (columna(t.get(), "TIPO") == "PROMOCION") {
+                ++v.promos;
+                v.lineas.push_back("PROMOCION: se pisa con #" + columna(t.get(), "ID_PROMOCION_OTRA") + " (" +
+                                   columna(t.get(), "NOMBRE_OTRA") + ")");
+                continue;
+            }
             v.lineas.push_back(columna(t.get(), "TIPO") + ": plazo " + columna(t.get(), "PLAZO_DESDE_MESES") +
                                " a " + columna(t.get(), "PLAZO_HASTA_MESES") + " meses, inicial " +
                                formatoPct(aCentesimas(columna(t.get(), "INICIAL_DESDE_PCT"))) + "% a " +
@@ -276,6 +296,27 @@ Validacion validarBorrador()
     }
     drenarResultados(p.get());
     return v;
+}
+
+Validacion validarBorrador()
+{
+    return leerValidacion("CALL 45_SP_VALIDAR_BORRADOR_POLITICA()", {});
+}
+
+// Tabla de tasas en forma humana (la misma para la politica y para una promocion).
+void mostrarTablaTasas(const vector<Tasa> &tasas)
+{
+    const size_t W_ID = 6, W_PLAZO = 22, W_INI = 22, W_TASA = 14;
+    const size_t ANCHO = W_ID + W_PLAZO + W_INI + W_TASA + 3 * 3;
+    cout << "\n"
+         << tablaCelda("ID", W_ID) << " | " << tablaCelda("PLAZO", W_PLAZO) << " | "
+         << tablaCelda("INICIAL", W_INI) << " | " << tablaCelda("TASA ANUAL %", W_TASA) << "\n"
+         << tablaLinea(ANCHO) << "\n";
+    for (const Tasa &t : tasas) {
+        cout << tablaCelda(t.id, W_ID) << " | " << tablaCelda(plazoHumano(t), W_PLAZO) << " | "
+             << tablaCelda(inicialHumano(t), W_INI) << " | " << tablaCelda(formatoTasa(t.tasa), W_TASA) << "\n";
+    }
+    cout << tablaLinea(ANCHO) << endl;
 }
 
 void mostrarPolitica(const string &titulo, const Politica &p, const vector<Tasa> &tasas)
@@ -300,17 +341,7 @@ void mostrarPolitica(const string &titulo, const Politica &p, const vector<Tasa>
         cout << "Sin tasas cargadas." << endl;
         return;
     }
-    const size_t W_ID = 6, W_PLAZO = 22, W_INI = 22, W_TASA = 14;
-    const size_t ANCHO = W_ID + W_PLAZO + W_INI + W_TASA + 3 * 3;
-    cout << "\n"
-         << tablaCelda("ID", W_ID) << " | " << tablaCelda("PLAZO", W_PLAZO) << " | "
-         << tablaCelda("INICIAL", W_INI) << " | " << tablaCelda("TASA ANUAL %", W_TASA) << "\n"
-         << tablaLinea(ANCHO) << "\n";
-    for (const Tasa &t : tasas) {
-        cout << tablaCelda(t.id, W_ID) << " | " << tablaCelda(plazoHumano(t), W_PLAZO) << " | "
-             << tablaCelda(inicialHumano(t), W_INI) << " | " << tablaCelda(formatoTasa(t.tasa), W_TASA) << "\n";
-    }
-    cout << tablaLinea(ANCHO) << endl;
+    mostrarTablaTasas(tasas);
 }
 
 void mostrarListaValidacion(const Validacion &v)
@@ -403,7 +434,8 @@ void cambiarValoresUI(const Politica &b)
     cout << VERDE << "Politica del borrador actualizada." << RESET << endl;
 }
 
-void agregarTasaUI()
+// prefijo: el ID de la promocion (sus tasas); vacio para el borrador de la politica.
+void agregarTasaUI(const string &sentencia, const vector<Arg> &prefijo)
 {
     const string desde = pedirDato("Plazo desde (meses): ", "", true, false, 0, true);
     const string hasta = pedirDato("Plazo hasta (meses, vacio = sin limite): ", "", false, true, 0, true);
@@ -413,14 +445,16 @@ void agregarTasaUI()
     const Arg plazoHasta = plazoHastaGuardado(hasta);
     const Arg inicialHastaBase = inicialHastaGuardado(inicialHasta);
     const string inicialBase = formatearMonto(aCentesimas(inicial));
-    const auto fila = llamar("CALL 45_SP_AGREGAR_TASA_BORRADOR(?, ?, ?, ?, ?)",
-                             {desde, plazoHasta, inicialBase, inicialHastaBase, tasa}, {"ID_TASA"});
+    vector<Arg> args = prefijo;
+    args.insert(args.end(), {desde, plazoHasta, inicialBase, inicialHastaBase, tasa});
+    const auto fila = llamar(sentencia, args, {"ID_TASA"});
     Tasa nueva{fila.empty() ? "" : fila[0], desde, plazoHasta ? *plazoHasta : "", inicialBase,
                inicialHastaBase ? *inicialHastaBase : "", tasa};
     cout << VERDE << "Tasa agregada: #" << nueva.id << " (" << descripcionTasa(nueva) << ")." << RESET << endl;
 }
 
-void cambiarTasaUI(const vector<Tasa> &tasas)
+// lugar: "en el borrador" o "en la promocion" (solo para el mensaje de tasa no encontrada).
+void cambiarTasaUI(const vector<Tasa> &tasas, const string &sentencia, const string &lugar)
 {
     const string idTexto = pedirDato("ID de la tasa: ", "", true, false, 0, true);
     const Tasa *actual = nullptr;
@@ -428,7 +462,7 @@ void cambiarTasaUI(const vector<Tasa> &tasas)
         if (t.id == idTexto) actual = &t;
     }
     if (actual == nullptr) {
-        cout << ROJO << "No hay una tasa #" << idTexto << " en el borrador." << RESET << endl;
+        cout << ROJO << "No hay una tasa #" << idTexto << " " << lugar << "." << RESET << endl;
         return;
     }
     // Enter deja el valor actual, mostrado en la forma que la app usa (inclusivo, "-" = sin limite).
@@ -448,17 +482,16 @@ void cambiarTasaUI(const vector<Tasa> &tasas)
     const Arg plazoHasta = plazoHastaGuardado(hasta);
     const Arg inicialHastaBase = inicialHastaGuardado(inicialHasta);
     const string inicialBase = formatearMonto(aCentesimas(inicial));
-    llamar("CALL 45_SP_CAMBIAR_TASA_BORRADOR(?, ?, ?, ?, ?, ?)",
-           {idTexto, desde, plazoHasta, inicialBase, inicialHastaBase, tasa}, {"ID_TASA"});
+    llamar(sentencia, {idTexto, desde, plazoHasta, inicialBase, inicialHastaBase, tasa}, {"ID_TASA"});
     Tasa cambiada{idTexto, desde, plazoHasta ? *plazoHasta : "", inicialBase,
                   inicialHastaBase ? *inicialHastaBase : "", tasa};
     cout << VERDE << "Tasa cambiada: #" << idTexto << " (" << descripcionTasa(cambiada) << ")." << RESET << endl;
 }
 
-void borrarTasaUI()
+void borrarTasaUI(const string &sentencia)
 {
     const string idTexto = pedirDato("ID de la tasa a borrar: ", "", true, false, 0, true);
-    llamar("CALL 45_SP_BORRAR_TASA_BORRADOR(?)", {idTexto}, {"ID_TASA"});
+    llamar(sentencia, {idTexto}, {"ID_TASA"});
     cout << VERDE << "Tasa borrada: #" << idTexto << "." << RESET << endl;
 }
 
@@ -565,9 +598,9 @@ void editarBorradorUI()
         bool fin = false;
         switch (opcion) {
             case 1: intentar([&]() { cambiarValoresUI(borrador); }); break;
-            case 2: intentar([&]() { agregarTasaUI(); }); break;
-            case 3: intentar([&]() { cambiarTasaUI(tasas); }); break;
-            case 4: intentar([&]() { borrarTasaUI(); }); break;
+            case 2: intentar([&]() { agregarTasaUI("CALL 45_SP_AGREGAR_TASA_BORRADOR(?, ?, ?, ?, ?)", {}); }); break;
+            case 3: intentar([&]() { cambiarTasaUI(tasas, "CALL 45_SP_CAMBIAR_TASA_BORRADOR(?, ?, ?, ?, ?, ?)", "en el borrador"); }); break;
+            case 4: intentar([&]() { borrarTasaUI("CALL 45_SP_BORRAR_TASA_BORRADOR(?)"); }); break;
             case 5: intentar([&]() { validarUI(); }); break;
             case 6: intentar([&]() { fin = publicarUI(); }); break;
             case 7: intentar([&]() { fin = descartarUI(); }); break;
@@ -578,11 +611,390 @@ void editarBorradorUI()
     }
 }
 
+// ---------------------------------------------------------------------------
+// Promociones de credito (odd promociones-credito, T2 / S1-S4, S6). Toda regla la decide la base
+// (45_SP_*_PROMOCION); aqui solo se piden datos, se muestran rangos humanos y los mensajes de la
+// base tal cual. Alcance: 1 general, 2 categoria, 3 producto (la app muestra los IDs).
+// ---------------------------------------------------------------------------
+
+struct Promocion {
+    string id, nombre, inicio, fin, estado, vigencia, alcance, idProducto, idCategoria, nombreAlcance;
+    string inicialMin, plazoMax, idEmpCrea, fechaCreacion, idEmpEstado, fechaEstado;
+    bool usada = false;
+};
+
+// AAAA-MM-DD con digitos y guiones; que la fecha exista lo valida la base.
+bool fechaISOValida(const string &texto)
+{
+    if (texto.size() != 10 || texto[4] != '-' || texto[7] != '-') return false;
+    for (size_t i = 0; i < texto.size(); ++i) {
+        if (i == 4 || i == 7) continue;
+        if (!isdigit(static_cast<unsigned char>(texto[i]))) return false;
+    }
+    return true;
+}
+
+// Enter = porDefecto (si es obligatorio y no hay, vuelve a pedir).
+string pedirTexto(const string &mensaje, const string &porDefecto, bool obligatorio)
+{
+    for (;;) {
+        const string texto = recortar(leerDatoSeguro(mensaje));
+        if (!cin) throw CancelarOperacionException();
+        if (!texto.empty()) return texto;
+        if (!obligatorio) return porDefecto;
+        cout << ROJO << "Dato obligatorio." << RESET << endl;
+    }
+}
+
+string pedirFecha(const string &mensaje, const string &porDefecto, bool obligatorio)
+{
+    for (;;) {
+        const string texto = pedirTexto(mensaje, porDefecto, obligatorio);
+        if (texto.empty() || fechaISOValida(texto)) return texto;
+        cout << ROJO << "Formato invalido: use YYYY-MM-DD (ej. 2027-02-01)." << RESET << endl;
+    }
+}
+
+string pedirAlcance()
+{
+    for (;;) {
+        const string texto = pedirDato("Alcance (1 = general, 2 = categoria, 3 = producto): ", "", true, false, 0, true);
+        if (texto == "1" || texto == "2" || texto == "3") return texto;
+        cout << ROJO << "Valor invalido: elija 1, 2 o 3." << RESET << endl;
+    }
+}
+
+// "-" o vacio = NULL (ninguna, ninguno, de la politica).
+Arg valorOpcional(const string &texto)
+{
+    if (texto.empty() || texto == "-") return nullopt;
+    return texto;
+}
+
+// Inicial minima en % de la app -> valor de la base (2 decimales).
+Arg inicialGuardada(const string &texto)
+{
+    if (texto.empty() || texto == "-") return nullopt;
+    return formatearMonto(aCentesimas(texto));
+}
+
+// Producto o categoria con su nombre y su ID (la base lo devuelve en NOMBRE_ALCANCE).
+string alcanceHumano(const Promocion &p)
+{
+    if (!p.idProducto.empty()) return "Producto: " + p.nombreAlcance + " (#" + p.idProducto + ")";
+    if (!p.idCategoria.empty()) return "Categoria: " + p.nombreAlcance + " (#" + p.idCategoria + ")";
+    return "General";
+}
+
+string inicialPlazoHumano(const Promocion &p)
+{
+    if (p.inicialMin.empty() && p.plazoMax.empty()) return "de la politica";
+    const string ini = p.inicialMin.empty() ? "de la politica" : formatoPct(aCentesimas(p.inicialMin)) + "%";
+    const string plazo = p.plazoMax.empty() ? "de la politica" : p.plazoMax + " meses";
+    return "inicial " + ini + ", plazo " + plazo;
+}
+
+// Cabecera (con auditoria y USADA) y tabla propia de una promocion. La base dice si no existe.
+void leerPromocion(const string &id, Promocion &p, vector<Tasa> &tasas)
+{
+    unique_ptr<sql::PreparedStatement> s(globalCon->prepareStatement("CALL 45_SP_LEER_PROMOCION(?)"));
+    bindArgs(s.get(), vector<Arg>{id});
+    {
+        unique_ptr<sql::ResultSet> r(s->executeQuery());
+        if (r->next()) {
+            p.id = columna(r.get(), "ID_PROMOCION");
+            p.nombre = columna(r.get(), "NOMBRE");
+            p.inicio = columna(r.get(), "FECHA_INICIO");
+            p.fin = columna(r.get(), "FECHA_FIN");
+            p.estado = columna(r.get(), "ESTADO");
+            p.idProducto = columna(r.get(), "ID_PRODUCTO");
+            p.idCategoria = columna(r.get(), "ID_CATEGORIA");
+            p.inicialMin = columna(r.get(), "INICIAL_MINIMA_PCT");
+            p.plazoMax = columna(r.get(), "PLAZO_MAXIMO_MESES");
+            p.idEmpCrea = columna(r.get(), "ID_EMPLEADO_CREA");
+            p.fechaCreacion = columna(r.get(), "FECHA_CREACION");
+            p.idEmpEstado = columna(r.get(), "ID_EMPLEADO_ESTADO");
+            p.fechaEstado = columna(r.get(), "FECHA_ESTADO");
+            p.usada = columna(r.get(), "USADA") == "1";
+            p.nombreAlcance = columna(r.get(), "NOMBRE_ALCANCE");
+            p.alcance = alcanceHumano(p);
+        }
+        r.reset();
+    }
+    leerTasasSiguientes(s.get(), tasas);
+    drenarResultados(s.get());
+}
+
+vector<Promocion> leerPromociones()
+{
+    vector<Promocion> lista;
+    unique_ptr<sql::PreparedStatement> s(globalCon->prepareStatement("CALL 45_SP_LISTAR_PROMOCIONES()"));
+    {
+        unique_ptr<sql::ResultSet> r(s->executeQuery());
+        while (r->next()) {
+            Promocion p;
+            p.id = columna(r.get(), "ID_PROMOCION");
+            p.nombre = columna(r.get(), "NOMBRE");
+            p.inicio = columna(r.get(), "FECHA_INICIO");
+            p.fin = columna(r.get(), "FECHA_FIN");
+            p.estado = columna(r.get(), "ESTADO");
+            p.vigencia = columna(r.get(), "VIGENCIA");
+            p.idProducto = columna(r.get(), "ID_PRODUCTO");
+            p.idCategoria = columna(r.get(), "ID_CATEGORIA");
+            p.inicialMin = columna(r.get(), "INICIAL_MINIMA_PCT");
+            p.plazoMax = columna(r.get(), "PLAZO_MAXIMO_MESES");
+            p.usada = columna(r.get(), "USADA") == "1";
+            p.nombreAlcance = columna(r.get(), "NOMBRE_ALCANCE");
+            p.alcance = alcanceHumano(p);
+            lista.push_back(p);
+        }
+        r.reset();
+    }
+    drenarResultados(s.get());
+    return lista;
+}
+
+void mostrarPromocion(const Promocion &p, const vector<Tasa> &tasas)
+{
+    cout << "\n--- PROMOCION #" << p.id << " ---" << endl;
+    cout << "Nombre: " << p.nombre << endl;
+    cout << "Estado: " << p.estado << endl;
+    cout << "Fechas: " << p.inicio << " a " << p.fin << endl;
+    cout << "Alcance: " << p.alcance << endl;
+    cout << "Inicial minima: "
+         << (p.inicialMin.empty() ? string("de la politica") : formatoPct(aCentesimas(p.inicialMin)) + "% (propia)")
+         << endl;
+    cout << "Plazo maximo: "
+         << (p.plazoMax.empty() ? string("de la politica") : p.plazoMax + " meses (propio)") << endl;
+    cout << "Usada en creditos: " << (p.usada ? "Si" : "No") << endl;
+    cout << "Creada por empleado #" << p.idEmpCrea << " el " << p.fechaCreacion << endl;
+    if (p.idEmpEstado.empty()) cout << "Ultimo cambio de estado: sin registro" << endl;
+    else cout << "Ultimo cambio de estado: empleado #" << p.idEmpEstado << " el " << p.fechaEstado << endl;
+    if (tasas.empty()) cout << "Sin tabla propia: usa la tabla de la politica vigente." << endl;
+    else mostrarTablaTasas(tasas);
+}
+
+void listarPromocionesUI()
+{
+    const vector<Promocion> lista = leerPromociones();
+    if (lista.empty()) {
+        cout << "No hay promociones." << endl;
+        return;
+    }
+    const size_t W_ID = 6, W_NOMBRE = 24, W_FECHA = 10, W_ALCANCE = 48, W_PLAZO = 32, W_ESTADO = 9, W_USO = 5;
+    const size_t ANCHO = W_ID + W_NOMBRE + 2 * W_FECHA + W_ALCANCE + W_PLAZO + W_ESTADO + W_USO + 7 * 3;
+    cout << "\n"
+         << tablaCelda("ID", W_ID) << " | " << tablaCelda("NOMBRE", W_NOMBRE) << " | "
+         << tablaCelda("DESDE", W_FECHA) << " | " << tablaCelda("HASTA", W_FECHA) << " | "
+         << tablaCelda("ALCANCE", W_ALCANCE) << " | " << tablaCelda("INICIAL / PLAZO", W_PLAZO) << " | "
+         << tablaCelda("ESTADO", W_ESTADO) << " | " << tablaCelda("USADA", W_USO) << "\n"
+         << tablaLinea(ANCHO) << "\n";
+    for (const Promocion &p : lista) {
+        cout << tablaCelda(p.id, W_ID) << " | " << tablaCelda(p.nombre, W_NOMBRE) << " | "
+             << tablaCelda(p.inicio, W_FECHA) << " | " << tablaCelda(p.fin, W_FECHA) << " | "
+             << tablaCelda(p.alcance, W_ALCANCE) << " | " << tablaCelda(inicialPlazoHumano(p), W_PLAZO) << " | "
+             << tablaCelda(p.vigencia, W_ESTADO) << " | " << tablaCelda(p.usada ? "Si" : "No", W_USO) << "\n";
+    }
+    cout << tablaLinea(ANCHO) << endl;
+}
+
+// Lee la promocion de vuelta (LEER) y muestra su alcance con el nombre: un ID mal elegido se ve enseguida.
+void mostrarAlcanceUI(const string &id)
+{
+    Promocion p;
+    vector<Tasa> tasas;
+    leerPromocion(id, p, tasas);
+    cout << "Alcance: " << p.alcance << endl;
+}
+
+void crearPromocionUI()
+{
+    const string nombre = pedirTexto("Nombre de la promocion: ", "", true);
+    const string inicio = pedirFecha("Desde (YYYY-MM-DD): ", "", true);
+    const string fin = pedirFecha("Hasta (YYYY-MM-DD): ", "", true);
+    const string alcance = pedirAlcance();
+    Arg categoria, producto;
+    if (alcance == "2") categoria = pedirDato("ID de la categoria: ", "", true, false, 0, true);
+    if (alcance == "3") producto = pedirDato("ID del producto: ", "", true, false, 0, true);
+    const string inicial = pedirDato("Inicial minima (%, Enter = de la politica): ", "", false, false, 2, false);
+    const string plazo = pedirDato("Plazo maximo (meses, Enter = de la politica): ", "", false, false, 0, true);
+    const auto fila = llamar("CALL 45_SP_CREAR_PROMOCION(?, ?, ?, ?, ?, ?, ?)",
+                             {nombre, inicio, fin, categoria, producto, inicialGuardada(inicial), valorOpcional(plazo)},
+                             {"ID_PROMOCION"});
+    if (fila.empty()) {
+        cout << ROJO << "La base no devolvio la promocion creada." << RESET << endl;
+        return;
+    }
+    cout << VERDE << "Promocion creada: #" << fila[0] << " (inactiva)." << RESET << endl;
+    mostrarAlcanceUI(fila[0]);
+}
+
+// Enter deja el valor actual; "-" quita el dato opcional (NULL = de la politica, o ninguna categoria).
+void editarPromocionUI(const Promocion &p)
+{
+    const string nombre = pedirTexto("Nombre [" + p.nombre + "]: ", p.nombre, false);
+    const string inicio = pedirFecha("Desde (YYYY-MM-DD) [" + p.inicio + "]: ", p.inicio, false);
+    const string fin = pedirFecha("Hasta (YYYY-MM-DD) [" + p.fin + "]: ", p.fin, false);
+    const string catActual = p.idCategoria.empty() ? "-" : p.idCategoria;
+    const string prodActual = p.idProducto.empty() ? "-" : p.idProducto;
+    const string iniActual = p.inicialMin.empty() ? "-" : formatoPct(aCentesimas(p.inicialMin));
+    const string plzActual = p.plazoMax.empty() ? "-" : p.plazoMax;
+    const string cat = pedirDato("Categoria (ID, - = ninguna) [" + catActual + "]: ", catActual, false, true, 0, true);
+    const string prod = pedirDato("Producto (ID, - = ninguno) [" + prodActual + "]: ", prodActual, false, true, 0, true);
+    const string ini = pedirDato("Inicial minima (%, - = de la politica) [" + iniActual + "]: ", iniActual, false, true, 2, false);
+    const string plz = pedirDato("Plazo maximo (meses, - = de la politica) [" + plzActual + "]: ", plzActual, false, true, 0, true);
+    llamar("CALL 45_SP_EDITAR_PROMOCION(?, ?, ?, ?, ?, ?, ?, ?)",
+           {p.id, nombre, inicio, fin, valorOpcional(cat), valorOpcional(prod), inicialGuardada(ini), valorOpcional(plz)},
+           {"ID_PROMOCION"});
+    cout << VERDE << "Promocion editada: #" << p.id << "." << RESET << endl;
+    mostrarAlcanceUI(p.id);
+}
+
+void validarPromocionUI(const string &id)
+{
+    const Validacion v = leerValidacion("CALL 45_SP_VALIDAR_PROMOCION(?)", {id});
+    if (!v.hayFila) {
+        cout << ROJO << "No se pudo validar: la base no devolvio resultado." << RESET << endl;
+        return;
+    }
+    if (v.resultado == "VALIDO") {
+        cout << VERDE << "Promocion VALIDA: sin huecos, solapes ni promociones pisadas." << RESET << endl;
+        return;
+    }
+    if (v.resultado != "INVALIDO") {
+        cout << ROJO << "Resultado de validar no reconocido: '" << v.resultado << "'." << RESET << endl;
+        return;
+    }
+    cout << ROJO << "Promocion INVALIDA: " << v.huecos << " hueco(s), " << v.solapes << " solape(s) y " << v.promos
+         << " promocion(es) pisada(s)." << RESET << endl;
+    mostrarListaValidacion(v);
+}
+
+void activarPromocionUI(const string &id)
+{
+    if (!confirmar("Activar la promocion #" + id + "? (s/n): ")) {
+        cout << "Operacion cancelada: no se cambio nada." << endl;
+        return;
+    }
+    try {
+        llamar("CALL 45_SP_ACTIVAR_PROMOCION(?)", {id}, {"RESULTADO"});
+    } catch (const sql::SQLException &e) {
+        const string mensaje = e.what();
+        cout << ROJO << mensaje << RESET << endl;
+        // Solo la tabla con huecos o solapes muestra la lista; otro error (solape, vencida) queda tal cual.
+        if (esTablaInvalida(mensaje)) {
+            cout << "Lista de huecos y solapes:" << endl;
+            try {
+                mostrarListaValidacion(leerValidacion("CALL 45_SP_VALIDAR_PROMOCION(?)", {id}));
+            } catch (const sql::SQLException &e2) {
+                cout << ROJO << e2.what() << RESET << endl;
+            }
+        }
+        return;
+    }
+    cout << VERDE << "Promocion activada: #" << id << "." << RESET << endl;
+}
+
+void desactivarPromocionUI(const string &id)
+{
+    if (!confirmar("Desactivar la promocion #" + id + "? (s/n): ")) {
+        cout << "Operacion cancelada: no se cambio nada." << endl;
+        return;
+    }
+    llamar("CALL 45_SP_DESACTIVAR_PROMOCION(?)", {id}, {"RESULTADO"});
+    cout << VERDE << "Promocion desactivada: #" << id << "." << RESET << endl;
+}
+
+void acortarPromocionUI(const string &id)
+{
+    const string nueva = pedirFecha("Nueva fecha de fin (YYYY-MM-DD): ", "", true);
+    llamar("CALL 45_SP_ACORTAR_PROMOCION(?, ?)", {id, nueva}, {"RESULTADO"});
+    cout << VERDE << "Fecha de fin acortada: #" << id << " hasta " << nueva << "." << RESET << endl;
+}
+
+// true si se borro (la promocion deja de existir).
+bool borrarPromocionUI(const string &id)
+{
+    if (!confirmar("Borrar la promocion #" + id + " y sus tasas? (s/n): ")) {
+        cout << "Operacion cancelada: no se cambio nada." << endl;
+        return false;
+    }
+    llamar("CALL 45_SP_BORRAR_PROMOCION(?)", {id}, {"RESULTADO"});
+    cout << VERDE << "Promocion borrada: #" << id << "." << RESET << endl;
+    return true;
+}
+
+// Submenu de una promocion: relee su cabecera y tabla en cada vuelta.
+void administrarPromocionUI(const string &id)
+{
+    const vector<string> opciones = {"Ver datos y tabla de tasas", "Editar datos", "Agregar tasa", "Cambiar tasa",
+                                     "Borrar tasa", "Validar", "Activar", "Desactivar", "Acortar fecha de fin",
+                                     "Borrar", "Volver"};
+    int opcion = 0;
+    while (true) {
+        Promocion p;
+        vector<Tasa> tasas;
+        try {
+            leerPromocion(id, p, tasas);
+        } catch (const sql::SQLException &e) {
+            cout << ROJO << e.what() << RESET << endl;
+            return;
+        }
+        cout << "\n=== PROMOCION #" << id << " ===" << endl;
+        for (size_t i = 0; i < opciones.size(); ++i) cout << i + 1 << ". " << opciones[i] << endl;
+        cout << "=========================" << endl;
+        cout << AZUL << "Seleccione una opcion: " << RESET;
+        if (!leerOpcionMenu(opcion)) {
+            cout << "\n[!] Entrada agotada. Saliendo del menu." << endl;
+            return;
+        }
+        bool fin = false;
+        switch (opcion) {
+            case 1: mostrarPromocion(p, tasas); break;
+            case 2: intentar([&]() { editarPromocionUI(p); }); break;
+            case 3: intentar([&]() { agregarTasaUI("CALL 45_SP_AGREGAR_TASA_PROMOCION(?, ?, ?, ?, ?, ?)", {Arg(id)}); }); break;
+            case 4: intentar([&]() { cambiarTasaUI(tasas, "CALL 45_SP_CAMBIAR_TASA_PROMOCION(?, ?, ?, ?, ?, ?)", "en la promocion"); }); break;
+            case 5: intentar([&]() { borrarTasaUI("CALL 45_SP_BORRAR_TASA_PROMOCION(?)"); }); break;
+            case 6: intentar([&]() { validarPromocionUI(id); }); break;
+            case 7: intentar([&]() { activarPromocionUI(id); }); break;
+            case 8: intentar([&]() { desactivarPromocionUI(id); }); break;
+            case 9: intentar([&]() { acortarPromocionUI(id); }); break;
+            case 10: intentar([&]() { fin = borrarPromocionUI(id); }); break;
+            case 11: return;
+            default: cout << ROJO << "Opcion no valida." << RESET << endl; break;
+        }
+        if (fin) return;
+    }
+}
+
+void promocionesUI()
+{
+    const vector<string> opciones = {"Listar promociones", "Crear promocion", "Ver o administrar una promocion", "Volver"};
+    int opcion = 0;
+    while (true) {
+        cout << "\n=== PROMOCIONES DE CREDITO ===" << endl;
+        for (size_t i = 0; i < opciones.size(); ++i) cout << i + 1 << ". " << opciones[i] << endl;
+        cout << "==============================" << endl;
+        cout << AZUL << "Seleccione una opcion: " << RESET;
+        if (!leerOpcionMenu(opcion)) {
+            cout << "\n[!] Entrada agotada. Saliendo del menu." << endl;
+            return;
+        }
+        switch (opcion) {
+            case 1: intentar([]() { listarPromocionesUI(); }); pausar(); break;
+            case 2: intentar([]() { crearPromocionUI(); }); break;
+            case 3: intentar([]() { administrarPromocionUI(pedirDato("ID de la promocion: ", "", true, false, 0, true)); }); break;
+            case 4: return;
+            default: cout << ROJO << "Opcion no valida." << RESET << endl; break;
+        }
+    }
+}
+
 } // namespace
 
 void reglasCreditoUI()
 {
-    const vector<string> opciones = {"Ver politica vigente", "Editar borrador", "Volver"};
+    const vector<string> opciones = {"Ver politica vigente", "Editar borrador", "Promociones", "Volver"};
     int opcion = 0;
     while (true) {
         cout << "\n=== REGLAS DE CREDITO ===" << endl;
@@ -596,7 +1008,8 @@ void reglasCreditoUI()
         switch (opcion) {
             case 1: intentar([]() { verPoliticaVigenteUI(); }); pausar(); break;
             case 2: editarBorradorUI(); break;
-            case 3: return;
+            case 3: promocionesUI(); break;
+            case 4: return;
             default: cout << ROJO << "Opcion no valida." << RESET << endl; break;
         }
     }
