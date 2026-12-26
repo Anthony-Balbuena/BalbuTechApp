@@ -140,6 +140,9 @@ BEGIN
     DECLARE v_ini_c INT DEFAULT NULL;
     DECLARE v_tiene INT DEFAULT 0;
 
+    -- Limpia la de una llamada anterior que fallo antes de su DROP final (R3-002).
+    DROP TEMPORARY TABLE IF EXISTS TMP_CHOQUES_PROMOCION;
+
     SELECT COALESCE(PR.PLAZO_MAXIMO_MESES, POL.PLAZO_MAXIMO_MESES),
            CAST(ROUND(COALESCE(PR.INICIAL_MINIMA_PCT, POL.INICIAL_MINIMA_PCT) * 100) AS SIGNED)
       INTO v_plazo_max, v_ini_c
@@ -150,7 +153,6 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: NO HAY UNA POLITICA DE CREDITO VIGENTE.';
     END IF;
 
-    DROP TEMPORARY TABLE IF EXISTS TMP_CHOQUES_PROMOCION;
     CREATE TEMPORARY TABLE TMP_CHOQUES_PROMOCION (
         TIPO VARCHAR(10) NOT NULL,
         PLAZO_DESDE_MESES INT NULL,
@@ -483,6 +485,12 @@ proc: BEGIN
         START TRANSACTION;
         SET v_propia = 1;
     END IF;
+
+    -- Serializa activaciones (R3-003): la politica vigente siempre existe, asi que su fila es un
+    -- bloqueo que cubre tambien las promociones generales (sin producto ni categoria, que el nivel
+    -- no bloquea). Va antes de cualquier lectura de la transaccion: una segunda activacion espera
+    -- a que termine la primera y su chequeo de solapes ve la promocion ya ACTIVA.
+    SELECT COUNT(*) INTO v_bloqueo FROM POLITICAS_CREDITO WHERE VIGENTE = 1 FOR UPDATE;
 
     SELECT ESTADO, FECHA_FIN, ID_PRODUCTO, ID_CATEGORIA
       INTO v_estado, v_fin, v_prod, v_cat

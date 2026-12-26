@@ -296,6 +296,14 @@ s "SELECT 'M|VAL_NI_FIN'"
 try ACT_NI "CALL 45_SP_ACTIVAR_PROMOCION(@pni)"
 rd ACT_NI_ESTADO "SELECT ESTADO FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pni"
 
+# R3-002: una TMP_CHOQUES_PROMOCION que quedo de una llamada anterior no rompe la validacion.
+s "CREATE TEMPORARY TABLE TMP_CHOQUES_PROMOCION (BASURA INT)"
+mk VAL_TMP
+s "CALL 45_SP_VALIDAR_PROMOCION(@pn)"
+s "SELECT 'M|VAL_TMP_FIN'"
+# R3-003 (pin): la activacion bloquea la politica vigente antes de leer la competencia (ver comentario en el SP).
+rd ACT_LOCK "SELECT LOCATE('SELECT COUNT(*) INTO v_bloqueo FROM POLITICAS_CREDITO WHERE VIGENTE = 1 FOR UPDATE', ROUTINE_DEFINITION) > 0 AND LOCATE('SELECT COUNT(*) INTO v_bloqueo FROM POLITICAS_CREDITO WHERE VIGENTE = 1 FOR UPDATE', ROUTINE_DEFINITION) < LOCATE('CALL 45_SP_CALCULAR_CHOQUES_PROMOCION(P_ID_PROMOCION)', ROUTINE_DEFINITION) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_NAME = '45_SP_ACTIVAR_PROMOCION'"
+
 # ---------- S6: quien y cuando al activar y al desactivar ----------
 rd ACT_A_AUDITORIA "SELECT CONCAT(ID_EMPLEADO_ESTADO = @emp_g, '|', IFNULL(FECHA_ESTADO, 'NULL')) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pa"
 
@@ -485,6 +493,8 @@ esperar "S4 N: activa sin tabla" "$(val ACT_N_ESTADO)" "ACTIVA"
 esperar "S4 NI: tabla que cubre el plazo y la inicial de la politica: VALIDO" \
     "$(fila VAL_NI 2,3,4,5)" "VALIDO|0|0|0"
 esperar "S4 NI: activa con efectivo heredado" "$(val ACT_NI_ESTADO)" "ACTIVA"
+esperar "R3-002: validar con una tabla temporal previa sigue VALIDO" "$(fila VAL_TMP 2,3,4,5)" "VALIDO|0|0|0"
+esperar "R3-003: activar bloquea la politica vigente antes del chequeo de solapes" "$(val ACT_LOCK)" "1"
 
 # S6
 esperar "S6 activar A: quien (gerente) y cuando (fecha de activacion)" \
