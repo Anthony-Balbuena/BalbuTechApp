@@ -366,6 +366,36 @@ esperar "S3 CHECK de la tabla rechaza 0 con su nombre (CK_POLITICA_CAPACIDAD_PCT
     "$(err CK_TAB | grep -c 'CK_POLITICA_CAPACIDAD_PCT')" "1"
 esperar "S3 CHECK rechazado no cambia el borrador" "$(val P2_SNAP_CK)" "$(val P2_SNAP_100)"
 
+# ---------- Rollback (2027-01-02): su guarda mira TODAS las politicas, no solo vigente/borrador ----------
+# Se ejecuta el encabezado real del rollback (la guarda; el DDL viene despues y no se toca) dentro
+# de una transaccion que se revierte. historica: una politica no vigente con 40 -> debe negarse.
+# todo30: sin esa fila -> no debe negarse.
+ROLLBACK_CAP="${ROLLBACK_CAP:-$(dirname "$0")/migraciones/2027-01-02-capacidad-credito-rollback.sql}"
+rollback_guarda() { # <caso: historica|todo30>
+    local encabezado sql
+    encabezado=$(awk '/^-- ---- Rutinas de main/{exit} {print}' "$ROLLBACK_CAP")
+    sql="START TRANSACTION;
+"
+    if [ "$1" = historica ]; then
+        sql+="INSERT INTO POLITICAS_CREDITO (NOMBRE, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, DIAS_GRACIA,
+            REQUIERE_APROBACION, MONTO_APROBACION, BLOQUEAR_SI_VENCIDO, MORA_PCT, INCREMENTO_TASA_PUNTOS,
+            INCREMENTO_TASA_MESES, TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO, CAPACIDAD_PCT, VIGENTE, ESTADO, ID_EMPLEADO_CREA)
+            SELECT CONCAT(NOMBRE, ' ZZCP HIST'), INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, DIAS_GRACIA,
+            REQUIERE_APROBACION, MONTO_APROBACION, BLOQUEAR_SI_VENCIDO, MORA_PCT, INCREMENTO_TASA_PUNTOS,
+            INCREMENTO_TASA_MESES, TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO, 40.00, NULL, 'HISTORICA', ID_EMPLEADO_CREA
+            FROM POLITICAS_CREDITO WHERE VIGENTE = 1;
+"
+    fi
+    sql+="$encabezado
+ROLLBACK;
+"
+    printf '%s' "$sql" | M
+}
+esperar "rollback se niega si una politica historica tiene 40 (no solo vigente/borrador)" \
+    "$(rollback_guarda historica | grep -c '^ERROR .*NO SE REVIERTE SIN DECISION')" "1"
+esperar "rollback no se niega con todas las politicas en 30" \
+    "$(rollback_guarda todo30 | grep -c '^ERROR .*NO SE REVIERTE SIN DECISION')" "0"
+
 if ! printf '%s\n' "$OUT" | grep -qE '^R\|FIN\|1$'; then
     falla "la corrida SQL no llego al final (rc=$rc)"
 fi
