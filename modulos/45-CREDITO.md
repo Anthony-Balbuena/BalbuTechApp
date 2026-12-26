@@ -423,6 +423,7 @@ Una promoción nace `INACTIVA`. Se administra con `CREDITO_POLITICAS` (GERENTE y
 `db/migraciones/2027-01-03-promociones-credito.sql`; vuelta atrás: `...-rollback.sql`, que se niega si alguna
 promoción tiene `FECHA_ULTIMO_CAMBIO` (la creó o cambió un procedimiento nuevo: quitar esa auditoría es decisión
 del propietario). Prueba: `db/test-promociones-credito.sh`.
+Pase a producción (T3): `db/pase-promociones-credito.sh` (guía `db/PASE-PROMOCIONES-CREDITO.md`); exige topes, reglas, techo y capacidad aplicados. Agrega solo la auditoría, 15 rutinas y sus permisos; el EXECUTE de `balbu_app` queda en los 12 públicos de cada cuenta y en ninguno de los internos. Prueba offline: `db/test-pase-promociones-credito-offline.py`.
 
 | Procedimiento | Qué hace | Errores principales (exactos) |
 |---|---|---|
