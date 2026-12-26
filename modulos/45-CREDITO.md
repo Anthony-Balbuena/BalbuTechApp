@@ -376,7 +376,8 @@ Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los inter
 
 - Ventas → "Reglas de credito" (solo `CREDITO_POLITICAS`: ADMIN y GERENTE; VENDEDOR no la ve).
 - **Ver politica vigente**: inicial mínima, plazo máximo, límite general, topes por categoría, días de gracia,
-  mora, aumento por plazo (puntos cada N meses) y la tabla de tasas. Sin tasas: "Sin tasas cargadas.".
+  mora, aumento por plazo (puntos cada N meses), capacidad de pago (% del ingreso para cuotas, `CAPACIDAD_PCT`,
+  por ejemplo "Capacidad de pago (% del ingreso para cuotas): 30%") y la tabla de tasas. Sin tasas: "Sin tasas cargadas.".
   Muestra quién y cuándo publicó (o "sin registro desde la app").
 - **Editar borrador**: crea el borrador (copia de la vigente y sus tasas) o lo retoma ("Borrador existente").
   Con borrador abierto, el menú es: Cambiar valores de la politica; Agregar tasa; Cambiar tasa; Borrar tasa;
@@ -393,6 +394,13 @@ Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los inter
   RD$<despues>` y pide `Confirmar el cambio del limite general? (s/n):`. "n" imprime `Cambio cancelado: el
   borrador sigue igual.` y no llama a la base; "s" guarda con `45_SP_EDITAR_BORRADOR_POLITICA`. Sin cambio no hay
   confirmación. Montos sin separador de miles, como el resto de la pantalla (`RD$100000.00`). Solo `CREDITO_POLITICAS`.
+- Capacidad de pago (`CAPACIDAD_PCT`, T2 capacidad-credito, S3/S4): último campo de "Cambiar valores de la politica"
+  ("Capacidad de pago (% del ingreso para cuotas) [30%]"). Rango 1 a 100 (la base lo valida con CHECK y el mensaje
+  `ERROR: LA CAPACIDAD DE PAGO DEBE ESTAR ENTRE 1 Y 100 POR CIENTO.`, que se muestra tal cual). Si cambia, la pantalla
+  muestra `Capacidad de pago (% del ingreso para cuotas): 30% -> 40%` y pide `Confirmar el cambio de la capacidad de
+  pago? (s/n):`; "n" cancela sin llamar a la base. Si cambian el limite y la capacidad a la vez, se piden las dos
+  confirmaciones (primero la del limite). Lo fuera de rango pide la confirmación antes de llegar a la base. Sin cambio
+  no hay confirmación. El borrador nuevo copia la vigente; publicar la lleva con la política.
 - Validar lista cada hueco o solape con su rango (`HUECO: plazo 7 a 12 meses, inicial 20% a 49.99%`).
   Publicar rechazado muestra el conteo de la base (`NO SE PUBLICA: ... n HUECO(S) Y m SOLAPE(S)...`) y después
   la lista. Los errores de la base (solape, CHECK de rango) se muestran tal cual.
