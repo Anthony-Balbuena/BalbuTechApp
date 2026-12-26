@@ -180,6 +180,8 @@ rechazo AG_TASA_SOLAPE "CALL 45_SP_AGREGAR_TASA_PROMOCION(@g1, 1, 7, 0.00, NULL,
 rechazo AG_TASA_TASA "CALL 45_SP_AGREGAR_TASA_PROMOCION(@g1, 13, 24, 0.00, NULL, -1.000000)"
 rechazo CH_TASA_POLITICA "CALL 45_SP_CAMBIAR_TASA_PROMOCION(@tpol, 1, 13, 10.00, NULL, 5.000000)"
 rechazo BR_TASA_POLITICA "CALL 45_SP_BORRAR_TASA_PROMOCION(@tpol)"
+rechazo CH_TASA_NOEXISTE "CALL 45_SP_CAMBIAR_TASA_PROMOCION(999999999, 1, 13, 10.00, NULL, 5.000000)"
+rechazo BR_TASA_NOEXISTE "CALL 45_SP_BORRAR_TASA_PROMOCION(999999999)"
 try CH_G1 "CALL 45_SP_CAMBIAR_TASA_PROMOCION(@tg1, 1, 13, 10.00, NULL, 11.000000)"
 rd CH_G1_TASA "SELECT TASA_ANUAL FROM TASAS_CREDITO WHERE ID_TASA = @tg1"
 
@@ -425,6 +427,8 @@ rech AG_TASA_SOLAPE "$M_SOLAPE_TASA" "S1 tabla: fila que se solapa con la de la 
 rech AG_TASA_TASA "ERROR: LA TASA ANUAL DEBE ESTAR ENTRE 0 Y 1000." "S1 tabla: tasa negativa"
 rech CH_TASA_POLITICA "$M_NO_TASA_PROMO" "S1 tabla: no cambia una fila de la politica"
 rech BR_TASA_POLITICA "$M_NO_TASA_PROMO" "S1 tabla: no borra una fila de la politica"
+rech CH_TASA_NOEXISTE "$M_NO_TASA_PROMO" "S1 tabla: cambiar una fila que no existe"
+rech BR_TASA_NOEXISTE "$M_NO_TASA_PROMO" "S1 tabla: borrar una fila que no existe"
 esperar "S1 tabla: cambiar fila propia sin error" "$(err CH_G1)" "NULL"
 esperar "S1 tabla: tasa cambiada" "$(val CH_G1_TASA)" "11.000000"
 esperar "S1 validar: VALIDO, sin huecos ni solapes ni promociones que se pisen" \
