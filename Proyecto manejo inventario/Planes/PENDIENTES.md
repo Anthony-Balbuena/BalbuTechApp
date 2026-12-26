@@ -50,14 +50,15 @@
 Hecho (en producción): topes por categoría y tope manual por cliente (PR #16, pase 25/12, `db/pase-topes-credito.sh`); pantalla Ventas → «Reglas de crédito» con borrador → validar → publicar de la política y su tabla de tasas, solo ADMIN y GERENTE (PR #17 + #21, pase 25/12 20:19, `db/pase-reglas-credito.sh`).
 
 - [ ] **Dueño:** cargar la tabla de tasas (plazo × % de inicial) desde Reglas de crédito, validar y publicar. Hasta entonces cotizar responde `NO HAY TASA`. Revisar también el plazo máximo (hoy 12 meses) y el aumento por plazo (hoy 0).
-- [ ] Techo de deuda editable: el techo por cliente deja de ser 100000 fijo y pasa a ser el límite general de la política, con confirmación antes → después (rama `feat/techo-credito-editable`, pase `db/pase-techo-credito.sh`). Falta PR, merge y pase.
-- [ ] Capacidad de pago (30 % del ingreso) editable por empresa: rama aparte. Los 6 meses de antigüedad mínima se mantienen; si se tocan, van en esa misma rama.
+- [x] ~~Techo de deuda editable~~ 25/12/2026: el techo por cliente es el límite general de la política, con confirmación antes → después (PR #22, pase `db/pase-techo-credito.sh`, respaldo `~/pase-techo-credito-*`). Para que un cliente pase de 100000 hay que subir el límite general **y** el tope de su categoría o su tope manual.
+- [ ] Capacidad de pago editable: un solo % del ingreso para cuotas (1 a 100, hoy 30) en la política, con confirmación antes → después (rama `feat/capacidad-credito-editable`, pase `db/pase-capacidad-credito.sh`). Falta PR, merge y pase; después del pase hay que compilar la app nueva (F5). Los 6 meses de antigüedad mínima se mantienen.
 - [ ] Promociones (fase 2b): crear y desactivar promociones con fechas, alcance (producto, categoría o general) y su propia tabla de tasas.
 - [ ] Idea, sin decidir: «una venta fiada de más de X pide autorización gerencial». Hoy `MONTO_APROBACION` (70000) es un valor guardado que no decide nada; sería una regla nueva.
 - [ ] Avisos de revisión de la pantalla de reglas (no bloquean): la prueba `db/test-reglas-credito-app.sh` usa login de desarrollo con el hash del admin (solo laboratorio); «Cambiar valores» confirma el guardado sin mirar la respuesta del procedimiento.
 - [ ] `db/pase-reglas-credito.sh` (ya ejecutado): si una lectura de control falla después del respaldo y antes de cambiar nada, imprime el plan B destructivo. Corregido en `db/pase-techo-credito.sh` (`CAMBIOS_OK`); aplicar lo mismo a los otros pases antes de reutilizarlos en el instalador.
 - [ ] Ensayo independiente (con MariaDB real, en copia descartable) del pase de reglas: el ensayo lo hizo el agente que lo implementó; falta corroborarlo por separado.
-- [ ] Limpieza: ramas `feat/reglas-credito-1-base` … `-4-correcciones` (remotas y locales) y sus carpetas en `.worktrees/`; bases de prueba sobrantes del laboratorio (`BALBU_TECH_SMOKE`, `BALBU_TECH_REGLAS_RB`, `BALBU_TECH_TOPES_PRE`, `BALBU_TECH_TOPES_RB`).
+- [x] ~~Limpieza de ramas de la cadena y del techo~~ 26/12/2026: borradas (locales y en GitHub) con sus carpetas de `.worktrees/`.
+- [ ] Limpieza pendiente: bases de prueba sobrantes del laboratorio (`BALBU_TECH_SMOKE`, `BALBU_TECH_REGLAS_RB`, `BALBU_TECH_TOPES_PRE`, `BALBU_TECH_TOPES_RB`; el borrado está bloqueado por una protección) y 4 carpetas viejas en `~/Desktop/BalbuTechApp-worktrees/` sin revisar.
 
 ## 🟡 P2 — Operación y mantenimiento
 
