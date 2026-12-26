@@ -124,12 +124,13 @@ antigüedad. No se consulta un buró externo.
   30000): tope de deuda por categoría del historial. Un CHECK impide que supere `LIMITE_CLIENTE`.
 - `PERFIL_CREDITO_CLIENTE.TOPE_MANUAL` (NULL = usa el de categoría) con `TOPE_MANUAL_MOTIVO`,
   `TOPE_MANUAL_EMPLEADO` (quién lo fijó o quitó) y `TOPE_MANUAL_FECHA`. Puede ser mayor o menor
-  que el de categoría, pero nunca mayor que el techo general (100000 o `LIMITE_CLIENTE` si es menor).
+  que el de categoría, pero nunca mayor que el techo general (`LIMITE_CLIENTE` de la política vigente).
 - `45_SP_TOPE_CREDITO_CLIENTE` (interno): el único cálculo del tope y de la deuda viva. Lo usan
   cotizar, crear y el monto máximo, así que dan la misma cifra para el mismo cliente.
 - `45_SP_FIJAR_TOPE_CREDITO_CLIENTE(P_ID_CLIENTE, P_TOPE_MANUAL, P_MOTIVO)`: fija el tope, o lo quita
   con `P_TOPE_MANUAL NULL`. Exige `CREDITO_POLITICAS`; el motivo es obligatorio en ambos casos; el
   cliente debe tener perfil. Un rechazo no cambia nada. Devuelve `RESULTADO`, `ID_CLIENTE`, `TOPE_MANUAL`.
+  El tope manual nunca supera `LIMITE_CLIENTE` de la política vigente: el mensaje lleva ese límite (`... (RD$<límite>).`).
 
 ### App: tope manual del cliente (T2 topes-credito, S5)
 
@@ -158,7 +159,7 @@ S29 suma a la recomendada y a ambos límites `((plazo − 1) DIV INCREMENTO_TASA
 
 La capacidad mensual máxima es el 30 % del ingreso neto menos la mayor obligación mensual
 activa durante el plazo. Lo vencido sin pagar (capital, interés y mora pendiente)
-cuenta en el mes actual (T8b, S34); en el alta se suma al primer mes del contrato nuevo. La deuda activa más el capital nuevo no puede superar RD$100,000; ese
+cuenta en el mes actual (T8b, S34); en el alta se suma al primer mes del contrato nuevo. La deuda activa más el capital nuevo no puede superar `LIMITE_CLIENTE` de la política vigente; ese
 tope global no admite excepción. Desde S40 (2026-12-25), menos de seis meses de antigüedad
 impide financiar sin excepción; la mora actual requiere excepción. Superar la capacidad **no** admite excepción (T7b, S24): la cotización responde
 `NO_FINANCIABLE`, la tasa candidata `NO_APLICA` y el alta falla, aun con autorización gerencial,
