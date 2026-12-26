@@ -8,6 +8,9 @@
 #     manual pasa; por encima de 150000 se rechaza; el tope manual acepta 150000 y rechaza 150001.
 #     Con LIMITE_CLIENTE = 80000 el techo baja en cotizar, crear, monto maximo y tope manual.
 #     Las categorias no superan LIMITE_CLIENTE (CHECK y validacion del borrador).
+#   - Con LIMITE 150000 y TOPE_FAVORABLE 150000 (sin tope manual): FAVORABLE cotiza y crea hasta
+#     150000; un cliente con deuda 50000 crea 80000 (total 130000) y no 160000 mas; ESTANDAR se
+#     queda en TOPE_ESTANDAR (60000) aunque el limite general sea 150000.
 #   - S3: VENDEDOR rechazado por la guarda al editar (sin cambios).
 #
 # Toda la fixture vive en UNA transaccion que se revierte al final (ROLLBACK): la politica
@@ -196,6 +199,91 @@ mk B_COT_SOBRE
 s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(@L_TV250, @cli, 90000.00, 12, 'MENSUAL')"
 try B_FIJ_140_FIN "CALL 45_SP_FIJAR_TOPE_CREDITO_CLIENTE(@cli, 140000.00, 'ZZTC manual 140000 final')"
 
+# ========== FASE B2 (S1): LIMITE 150000 y TOPE_FAVORABLE 150000 (publicado por el borrador) ==========
+# Sin tope manual: manda la categoria y el techo general.
+#   F: FAVORABLE con deuda viva 50000 (total hasta 150000).  G: FAVORABLE sin deuda.  E: ESTANDAR.
+borrador BF "20, 12, 150000.00, 150000.00, 60000.00, 30000.00, 5, 5.00, 0, 3"
+publicar BF_PUB
+rd BF_VIG "SELECT CONCAT(LIMITE_CLIENTE, '|', TOPE_FAVORABLE) FROM POLITICAS_CREDITO WHERE VIGENTE = 1"
+
+# Metodo de pago y turno de caja (REGISTRAR_PAGO los exige), igual que test-credito-alta.sh.
+s "INSERT INTO METODOS_PAGO (NOMBRE) VALUES ('ZZTC EFECTIVO B2')"
+s "SET @met = LAST_INSERT_ID()"
+s "BEGIN NOT ATOMIC IF NOT EXISTS (SELECT 1 FROM TURNO_CAJA WHERE ESTADO = 'ABIERTO') THEN CALL SP_ABRIR_TURNO('ZZ TC CAJA', @emp_v, 0.00); END IF; END"
+s "CALL SP_INSERTAR_CLIENTES('ZZ TC FAV DEUDA', '8097990031', 'zztc-f@test.local', NULL, '00277700111')"
+s "SET @cli_f = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700111')"
+s "CALL SP_INSERTAR_CLIENTES('ZZ TC FAV LIBRE', '8097990032', 'zztc-g@test.local', NULL, '00277700112')"
+s "SET @cli_g = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700112')"
+s "CALL SP_INSERTAR_CLIENTES('ZZ TC ESTANDAR', '8097990033', 'zztc-e@test.local', NULL, '00277700113')"
+s "SET @cli_e = (SELECT ID_CLIENTE FROM CLIENTES WHERE CEDULA = '00277700113')"
+s "INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA)
+   VALUES (@cli_f, 2000000.00, CURDATE() - INTERVAL 24 MONTH, @emp_v), (@cli_g, 2000000.00, CURDATE() - INTERVAL 24 MONTH, @emp_v),
+          (@cli_e, 2000000.00, CURDATE() - INTERVAL 24 MONTH, @emp_v)"
+# venta_b2 <variable> <factura> <cliente SQL> <cantidad de TV> <inicial registrada>: venta en proceso con pago inicial.
+venta_b2() {
+    s "INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp_v, $3, 0.00, '$2', NOW())"
+    s "SET @$1 = LAST_INSERT_ID()"
+    s "CALL SP_AGREGAR_DETALLE_VENTA(@$1, @TV, $4, @emp_v, 0.00)"
+    s "CALL 24_SP_REGISTRAR_PAGO(@$1, @met, $5, @emp_v, $5, UUID())"
+}
+# Historial FAVORABLE de <cliente SQL>: contrato de 50000 pagado a tiempo y LIQUIDADO (fixture, se revierte).
+hist_b2() {
+    venta_b2 "vh_$2" "ZZTC-H-$2" "$1" 1 50000.00
+    s "CALL 45_SP_CREAR_FINANCIAMIENTO(@vh_$2, 50000.00, 1, 'MENSUAL', 18.000000, JSON_ARRAY(JSON_OBJECT('numero', 1, 'vencimiento', DATE_ADD(CURDATE(), INTERVAL 1 MONTH), 'capital', 50000.00, 'interes', 750.00)), NULL, @emp_v, 0)"
+    s "SET @fh_$2 = (SELECT ID_FINANCIAMIENTO FROM FINANCIAMIENTOS WHERE ID_VENTA = @vh_$2)"
+    s "UPDATE CUOTAS SET VENCIMIENTO = CURDATE() WHERE ID_FINANCIAMIENTO = @fh_$2"
+    s "INSERT INTO PAGOS (ID_VENTA, ID_METODO_PAGO, ID_EMPLEADO, MONTO, MONTO_RECIBIDO, CLAVE_IDEMPOTENCIA, FECHA) VALUES (@vh_$2, @met, @emp_v, 50750.00, 50750.00, UUID(), CURDATE() - INTERVAL 1 DAY)"
+    s "SET @ph_$2 = LAST_INSERT_ID()"
+    s "CREATE TEMPORARY TABLE TMP_ZZTC_H AS SELECT ID_CUOTA, CAPITAL, INTERES FROM CUOTAS WHERE ID_FINANCIAMIENTO = @fh_$2"
+    s "INSERT INTO APLICACIONES_PAGO (ID_PAGO, ID_CUOTA, CAPITAL_APLICADO, INTERES_APLICADO) SELECT @ph_$2, ID_CUOTA, CAPITAL, INTERES FROM TMP_ZZTC_H"
+    s "DROP TEMPORARY TABLE TMP_ZZTC_H"
+    s "UPDATE CUOTAS SET ESTADO = 'PAGADA' WHERE ID_FINANCIAMIENTO = @fh_$2"
+    s "UPDATE FINANCIAMIENTOS SET ESTADO = 'LIQUIDADO' WHERE ID_FINANCIAMIENTO = @fh_$2"
+}
+hist_b2 "@cli_f" f
+hist_b2 "@cli_g" g
+
+# F: deuda viva 50000 (ACTIVO) con la categoria FAVORABLE: quedan 100000 hasta el techo 150000.
+s "SET @cli_guardado = @cli"
+s "SET @cli = @cli_f"
+deuda D_F 50000.00
+s "SET @cli = @cli_guardado"
+venta_b2 vf1 ZZTC-F1 "@cli_f" 1 20000.00
+s "SET @ok_f1 = JSON_ARRAY(JSON_OBJECT('numero', 1, 'vencimiento', DATE_ADD(CURDATE(), INTERVAL 1 MONTH), 'capital', 80000.00, 'interes', 1200.00))"
+try D_F_OK "CALL 45_SP_CREAR_FINANCIAMIENTO(@vf1, 20000.00, 1, 'MENSUAL', 18.000000, @ok_f1, NULL, @emp_v, 0)"
+rd D_F_CAP "SELECT CAPITAL FROM FINANCIAMIENTOS WHERE ID_VENTA = @vf1"
+rd D_F_SNAP1 "SELECT CONCAT(COUNT(*), '|', IFNULL(SUM(CAPITAL), 0)) FROM FINANCIAMIENTOS WHERE ID_CLIENTE = @cli_f"
+venta_b2 vf2 ZZTC-F2 "@cli_f" 1 20000.00
+try D_F_REJ "CALL 45_SP_CREAR_FINANCIAMIENTO(@vf2, 20000.00, 1, 'MENSUAL', 18.000000, JSON_ARRAY(), NULL, @emp_v, 0)"
+rd D_F_SNAP2 "SELECT CONCAT(COUNT(*), '|', IFNULL(SUM(CAPITAL), 0)) FROM FINANCIAMIENTOS WHERE ID_CLIENTE = @cli_f"
+rd D_F_SIN "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @vf2"
+
+# G: FAVORABLE sin deuda: cotiza y crea hasta 150000 y no mas.
+mk G_Q_OK
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(@L_TV250, @cli_g, 100000.00, 12, 'MENSUAL')"
+mk G_Q_MAS
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(@L_TV250, @cli_g, 99999.00, 12, 'MENSUAL')"
+venta_b2 vg2 ZZTC-G2 "@cli_g" 2 40000.00
+try G_CR_REJ "CALL 45_SP_CREAR_FINANCIAMIENTO(@vg2, 40000.00, 1, 'MENSUAL', 18.000000, JSON_ARRAY(), NULL, @emp_v, 0)"
+rd G_SIN "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @vg2"
+venta_b2 vg1 ZZTC-G1 "@cli_g" 2 50000.00
+s "SET @ok_g1 = JSON_ARRAY(JSON_OBJECT('numero', 1, 'vencimiento', DATE_ADD(CURDATE(), INTERVAL 1 MONTH), 'capital', 150000.00, 'interes', 2250.00))"
+try G_CR_OK "CALL 45_SP_CREAR_FINANCIAMIENTO(@vg1, 50000.00, 1, 'MENSUAL', 18.000000, @ok_g1, NULL, @emp_v, 0)"
+rd G_CAP "SELECT CAPITAL FROM FINANCIAMIENTOS WHERE ID_VENTA = @vg1"
+
+# E: ESTANDAR sin historial: el techo de categoria es 60000 aunque el limite general sea 150000.
+mk E_Q_OK
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(@L_TV, @cli_e, 40000.00, 12, 'MENSUAL')"
+mk E_Q_MAS
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(@L_TV, @cli_e, 39999.00, 12, 'MENSUAL')"
+venta_b2 ve1 ZZTC-E1 "@cli_e" 1 39999.00
+try E_CR_REJ "CALL 45_SP_CREAR_FINANCIAMIENTO(@ve1, 39999.00, 12, 'MENSUAL', 18.000000, JSON_ARRAY(), NULL, @emp_v, 0)"
+rd E_SIN "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA = @ve1"
+venta_b2 ve2 ZZTC-E2 "@cli_e" 1 40000.00
+s "SET @ok_e2 = JSON_ARRAY(JSON_OBJECT('numero', 1, 'vencimiento', DATE_ADD(CURDATE(), INTERVAL 1 MONTH), 'capital', 60000.00, 'interes', 900.00))"
+try E_CR_OK "CALL 45_SP_CREAR_FINANCIAMIENTO(@ve2, 40000.00, 1, 'MENSUAL', 18.000000, @ok_e2, NULL, @emp_v, 0)"
+rd E_CAP "SELECT CAPITAL FROM FINANCIAMIENTOS WHERE ID_VENTA = @ve2"
+
 # ========== FASE C: LIMITE_CLIENTE = 80000: el techo baja en todo ==========
 borrador C0 "20, 12, 80000.00, 60000.00, 60000.00, 30000.00, 5, 5.00, 0, 3"
 publicar C_PUB
@@ -286,6 +374,31 @@ esperar "S1 tope manual 85000 rechazado con el techo 80000" "$(err C_FIJ_85)" \
     "ERROR: EL TOPE MANUAL NO PUEDE SUPERAR EL LIMITE GENERAL DE CREDITO (RD\$80000.00)."
 esperar "S1 tope manual rechazado no cambia (140000.00)" "$(val C_TM)" "140000.00"
 esperar "S1 crear rechazado no deja contrato" "$(val C_CR_SIN_CONTRATO)" "0"
+
+# ---- FASE B2 (S1): LIMITE 150000 y TOPE_FAVORABLE 150000 ----
+esperar "S1 publicado: LIMITE_CLIENTE 150000 y TOPE_FAVORABLE 150000" "$(val BF_VIG)" "150000.00|150000.00"
+esperar "S1 FAVORABLE con deuda 50000: crear 80000 (total 130000 dentro de 150000) pasa" "$(err D_F_OK)" "NULL"
+esperar "S1 contrato de 80000 creado para el cliente con deuda" "$(val D_F_CAP)" "80000.00"
+esperar "S1 crear con total 210000 sobre 150000 rechazado: mensaje con DISPONIBLE 20000.00" "$(err D_F_REJ)" \
+    "ERROR: SUPERA EL LIMITE DE CREDITO DEL CLIENTE (DISPONIBLE: 20000.00)."
+esperar "S1 el rechazo no cambia los contratos del cliente" "$(val D_F_SNAP2)" "$(val D_F_SNAP1)"
+esperar "S1 el rechazo no deja contrato en la venta" "$(val D_F_SIN)" "0"
+esperar "S1 FAVORABLE sin deuda: cotizar 150000 de capital (techo 150000) OK" "$(fila G_Q_OK 1)" "OK"
+esperar "S1 FAVORABLE cotizar 150001 de capital (inicial 99999): mensaje con DISPONIBLE 150000.00" "$(fila G_Q_MAS 2)" \
+    "SUPERA EL LIMITE DE CREDITO DEL CLIENTE (DISPONIBLE: 150000.00)."
+esperar "S1 FAVORABLE crear 160000 sobre 150000: mensaje con DISPONIBLE 150000.00" "$(err G_CR_REJ)" \
+    "ERROR: SUPERA EL LIMITE DE CREDITO DEL CLIENTE (DISPONIBLE: 150000.00)."
+esperar "S1 FAVORABLE el rechazo no deja contrato" "$(val G_SIN)" "0"
+esperar "S1 FAVORABLE crear 150000 (cap exacto) OK" "$(err G_CR_OK)" "NULL"
+esperar "S1 FAVORABLE contrato de 150000" "$(val G_CAP)" "150000.00"
+esperar "S1 ESTANDAR con LIMITE 150000 sigue en 60000: cotizar 60000 OK" "$(fila E_Q_OK 1)" "OK"
+esperar "S1 ESTANDAR cotizar 60001: mensaje con DISPONIBLE 60000.00" "$(fila E_Q_MAS 2)" \
+    "SUPERA EL LIMITE DE CREDITO DEL CLIENTE (DISPONIBLE: 60000.00)."
+esperar "S1 ESTANDAR crear 60001: mensaje con DISPONIBLE 60000.00" "$(err E_CR_REJ)" \
+    "ERROR: SUPERA EL LIMITE DE CREDITO DEL CLIENTE (DISPONIBLE: 60000.00)."
+esperar "S1 ESTANDAR el rechazo no deja contrato" "$(val E_SIN)" "0"
+esperar "S1 ESTANDAR crear 60000 (cap exacto) OK" "$(err E_CR_OK)" "NULL"
+esperar "S1 ESTANDAR contrato de 60000" "$(val E_CAP)" "60000.00"
 
 if ! printf '%s\n' "$OUT" | grep -qE '^R\|FIN\|1$'; then
     falla "la corrida SQL no llego al final (rc=$rc)"
