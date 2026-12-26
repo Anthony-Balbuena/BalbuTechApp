@@ -43,6 +43,13 @@ M() {
         --default-character-set=utf8mb4 -N -B --database="$DB_NAME" "$@" 2>&1
 }
 
+# MH: igual que M pero con encabezados de columna (sin -N).
+MH() {
+    MYSQL_PWD="$DB_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp \
+        -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" --force \
+        --default-character-set=utf8mb4 -B --database="$DB_NAME" "$@" 2>&1
+}
+
 # ---------- Constructores del script SQL ----------
 SQL="DELIMITER //
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci//
@@ -334,6 +341,15 @@ s "UPDATE PROMOCIONES_CREDITO SET ESTADO = 'ACTIVA' WHERE ID_PROMOCION = @pv"
 mk LST
 s "CALL 45_SP_LISTAR_PROMOCIONES()"
 s "SELECT 'M|LST_FIN'"
+# S1 nombre del alcance: LEER de la promocion de categoria y de la de producto.
+s "SET @pdc = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR D')"
+s "SET @pcp = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR C')"
+mk LEER_CAT
+s "CALL 45_SP_LEER_PROMOCION(@pdc)"
+s "SELECT 'M|LEER_CAT_FIN'"
+mk LEER_PROD
+s "CALL 45_SP_LEER_PROMOCION(@pcp)"
+s "SELECT 'M|LEER_PROD_FIN'"
 try DES_PROD "CALL 45_SP_DESACTIVAR_PROMOCION(@pprod)"
 mk Q_CAT2
 s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00')), @cli, 3000.00, 6, 'MENSUAL')"
@@ -378,6 +394,12 @@ DELIMITER ;
 
 OUT=$(printf '%s' "$SQL" | M)
 rc=$?
+# Encabezados de columna (corrida sin -N, mismo guion y mismo ROLLBACK): el nombre de la columna es lo que lee la app.
+OUT_H=$(printf '%s' "$SQL" | MH)
+# cabecera <etiqueta>: linea de encabezados del primer resultado que sigue al marcador M|<etiqueta>.
+cabecera() {
+    printf '%s\n' "$OUT_H" | awk -v L="M|$1" '$0 == L { n++; if (n == 2) { getline; print; exit } }'
+}
 fallos=0
 
 ok() { echo "OK: $1"; }
@@ -525,6 +547,14 @@ esperar "S7 listado: FUTURA la A de 2031" "$(columna LST 'ZZPR A' 6)" "FUTURA"
 esperar "S7 listado: VENCIDA la activa con fin pasado" "$(columna LST 'ZZPR V' 6)" "VENCIDA"
 esperar "S7 listado: INACTIVA la desactivada" "$(columna LST 'ZZPR USADA' 6)" "INACTIVA"
 esperar "S7 listado: la usada lo marca" "$(columna LST 'ZZPR USADA' 13)" "1"
+esperar "S1 alcance: LISTAR agrega NOMBRE_ALCANCE al final (USADA antes)" "$(cabecera LST | awk -F'\t' '{print $(NF-1)"|"$NF}')" "USADA|NOMBRE_ALCANCE"
+esperar "S1 alcance: LEER agrega NOMBRE_ALCANCE al final (USADA antes)" "$(cabecera LEER_G1 | awk -F'\t' '{print $(NF-1)"|"$NF}')" "USADA|NOMBRE_ALCANCE"
+esperar "S1 alcance: listar general = General" "$(columna LST 'ZZPR G1 EDITADA' 14)" "General"
+esperar "S1 alcance: listar categoria = nombre de la categoria" "$(columna LST 'ZZPR D' 14)" "ZZPR CATEGORIA"
+esperar "S1 alcance: listar producto = nombre del producto" "$(columna LST 'ZZPR C' 14)" "ZZPR CELULAR"
+esperar "S1 alcance: leer general = General" "$(fila LEER_G1 15)" "General"
+esperar "S1 alcance: leer categoria = nombre de la categoria" "$(fila LEER_CAT 15)" "ZZPR CATEGORIA"
+esperar "S1 alcance: leer producto = nombre del producto" "$(fila LEER_PROD 15)" "ZZPR CELULAR"
 esperar "S7 listado: ACTIVA la de producto antes de apagarla" "$(columna LST 'ZZPR PROD HOY' 5)" "ACTIVA"
 
 # S5: VENDEDOR y ADMIN

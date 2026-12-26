@@ -288,6 +288,9 @@ paso 'Inicial minima (%, Enter = de la politica): ' '30'
 paso 'Plazo maximo (meses, Enter = de la politica): ' '6'
 espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "b) crear categoria" "no confirma la alta"
 R="$(id_de 'Promocion creada:')"
+CNOM="$(N "SELECT NOMBRE FROM CATEGORIAS WHERE ID_CATEGORIA = 3;")"
+espera F "Alcance: Categoria: $CNOM (#3)" && ok "b) crear categoria: confirma el nombre del alcance" \
+    || fallo "b) confirmacion categoria" "falta 'Alcance: Categoria: $CNOM (#3)'"
 igual "$(N "SELECT CONCAT(ID_CATEGORIA, '|', IFNULL(ID_PRODUCTO, 'N'), '|', INICIAL_MINIMA_PCT, '|', PLAZO_MAXIMO_MESES) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $R;")" \
       '3|N|30.00|6' "b) categoria 3: inicial 30 y plazo 6 propios"
 
@@ -321,6 +324,9 @@ paso 'Inicial minima (%, Enter = de la politica): ' ''
 paso 'Plazo maximo (meses, Enter = de la politica): ' ''
 espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "b) crear producto" "no confirma la alta"
 P="$(id_de 'Promocion creada:')"
+PNOM="$(N "SELECT NOMBRE FROM PRODUCTOS WHERE ID_PRODUCTO = 2;")"
+espera F "Alcance: Producto: $PNOM (#2)" && ok "b) crear producto: confirma el nombre del alcance" \
+    || fallo "b) confirmacion producto" "falta 'Alcance: Producto: $PNOM (#2)'"
 igual "$(N "SELECT CONCAT(IFNULL(ID_CATEGORIA, 'N'), '|', ID_PRODUCTO) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $P;")" \
       'N|2' "b) producto 2: alcance de producto"
 
@@ -342,6 +348,7 @@ paso 'Producto (ID, - = ninguno) [' ''
 paso 'Inicial minima (%, - = de la politica) [' '30'
 paso 'Plazo maximo (meses, - = de la politica) [' '6'
 espera F "Promocion editada: #$G." && ok "e) editar: confirma" || fallo "e) editar" "falta 'Promocion editada: #$G.'"
+espera F 'Alcance: General' && ok "e) editar: confirma el alcance General" || fallo "e) editar alcance" "falta 'Alcance: General'"
 igual "$(N "SELECT CONCAT(NOMBRE, '|', INICIAL_MINIMA_PCT, '|', PLAZO_MAXIMO_MESES) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $G;")" \
       'ZZ PROM APP GENERAL B|30.00|6' "e) editar: nombre, inicial 30 y plazo 6 guardados"
 
@@ -485,13 +492,24 @@ elegir 'Volver' || fatal "h)" "no vuelve (X)"
 # Listado: la general es FUTURA y activa; la categoria, FUTURA y activa; X, INACTIVA.
 elegir 'Listar promociones' || fatal "i)" "no aparece Listar promociones (2)"
 espera E "ZZ PROM APP GENERAL B.*FUTURA" && espera E 'ZZ PROM APP RAM.*FUTURA' && espera E 'ZZ PROM APP SOLAPE.*INACTIVA' \
-    && espera E 'ZZ PROM APP RAM.*Categoria #3.*inicial 30%, plazo 6 meses' \
+    && espera E 'ZZ PROM APP RAM.*Categoria: .*\(#3\).*inicial 30%, plazo 6 meses' \
     && ok "i) listar: estado FUTURA/INACTIVA, alcance y inicial/plazo" \
     || fallo "i) listar" "faltan estados o alcance en la lista"
-espera E 'ZZ PROM APP PRODUCTO.*Producto #2.*de la politica' && ok "i) listar: producto y de la politica" \
+espera E 'ZZ PROM APP PRODUCTO.*Producto: .*\(#2\).*de la politica' && ok "i) listar: producto y de la politica" \
     || fallo "i) listar producto" "falta la fila del producto"
 espera F 'Presione Enter para volver' || fallo "i) listar" "no vuelve con Enter"
+PNOM="$(N "SELECT NOMBRE FROM PRODUCTOS WHERE ID_PRODUCTO = 2;")"
+CNOM="$(N "SELECT NOMBRE FROM CATEGORIAS WHERE ID_CATEGORIA = 3;")"
+visto "Producto: $PNOM (#2)" && visto "Categoria: $CNOM (#3)" && ok "i) listar: muestra el nombre del producto y de la categoria" \
+    || fallo "i) listar nombres" "faltan 'Producto: $PNOM (#2)' o 'Categoria: $CNOM (#3)'"
 avanzar; escribir '\n'
+
+# i) ver la de producto: su alcance con el nombre.
+administrar "$P" || fatal "i) ver producto" "no abre la promocion de producto"
+elegir 'Ver datos y tabla de tasas' || fatal "i) ver producto" "no aparece Ver datos"
+espera F "Alcance: Producto: $PNOM (#2)" && ok "i) ver: alcance de producto con su nombre" \
+    || fallo "i) ver producto" "falta 'Alcance: Producto: $PNOM (#2)'"
+elegir 'Volver' || fatal "i) ver producto" "no vuelve (producto)"
 
 # (i) Desactivar, acortar (adelantar y extender), borrar. Desactivar dos veces: mensaje de la base.
 administrar "$G" || fatal "i)" "no abre la general (2)"

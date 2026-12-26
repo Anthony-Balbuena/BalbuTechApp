@@ -618,7 +618,7 @@ void editarBorradorUI()
 // ---------------------------------------------------------------------------
 
 struct Promocion {
-    string id, nombre, inicio, fin, estado, vigencia, alcance, idProducto, idCategoria;
+    string id, nombre, inicio, fin, estado, vigencia, alcance, idProducto, idCategoria, nombreAlcance;
     string inicialMin, plazoMax, idEmpCrea, fechaCreacion, idEmpEstado, fechaEstado;
     bool usada = false;
 };
@@ -678,10 +678,11 @@ Arg inicialGuardada(const string &texto)
     return formatearMonto(aCentesimas(texto));
 }
 
+// Producto o categoria con su nombre y su ID (la base lo devuelve en NOMBRE_ALCANCE).
 string alcanceHumano(const Promocion &p)
 {
-    if (!p.idProducto.empty()) return "Producto #" + p.idProducto;
-    if (!p.idCategoria.empty()) return "Categoria #" + p.idCategoria;
+    if (!p.idProducto.empty()) return "Producto: " + p.nombreAlcance + " (#" + p.idProducto + ")";
+    if (!p.idCategoria.empty()) return "Categoria: " + p.nombreAlcance + " (#" + p.idCategoria + ")";
     return "General";
 }
 
@@ -715,6 +716,7 @@ void leerPromocion(const string &id, Promocion &p, vector<Tasa> &tasas)
             p.idEmpEstado = columna(r.get(), "ID_EMPLEADO_ESTADO");
             p.fechaEstado = columna(r.get(), "FECHA_ESTADO");
             p.usada = columna(r.get(), "USADA") == "1";
+            p.nombreAlcance = columna(r.get(), "NOMBRE_ALCANCE");
             p.alcance = alcanceHumano(p);
         }
         r.reset();
@@ -742,6 +744,7 @@ vector<Promocion> leerPromociones()
             p.inicialMin = columna(r.get(), "INICIAL_MINIMA_PCT");
             p.plazoMax = columna(r.get(), "PLAZO_MAXIMO_MESES");
             p.usada = columna(r.get(), "USADA") == "1";
+            p.nombreAlcance = columna(r.get(), "NOMBRE_ALCANCE");
             p.alcance = alcanceHumano(p);
             lista.push_back(p);
         }
@@ -778,7 +781,7 @@ void listarPromocionesUI()
         cout << "No hay promociones." << endl;
         return;
     }
-    const size_t W_ID = 6, W_NOMBRE = 24, W_FECHA = 10, W_ALCANCE = 14, W_PLAZO = 32, W_ESTADO = 9, W_USO = 5;
+    const size_t W_ID = 6, W_NOMBRE = 24, W_FECHA = 10, W_ALCANCE = 48, W_PLAZO = 32, W_ESTADO = 9, W_USO = 5;
     const size_t ANCHO = W_ID + W_NOMBRE + 2 * W_FECHA + W_ALCANCE + W_PLAZO + W_ESTADO + W_USO + 7 * 3;
     cout << "\n"
          << tablaCelda("ID", W_ID) << " | " << tablaCelda("NOMBRE", W_NOMBRE) << " | "
@@ -793,6 +796,15 @@ void listarPromocionesUI()
              << tablaCelda(p.vigencia, W_ESTADO) << " | " << tablaCelda(p.usada ? "Si" : "No", W_USO) << "\n";
     }
     cout << tablaLinea(ANCHO) << endl;
+}
+
+// Lee la promocion de vuelta (LEER) y muestra su alcance con el nombre: un ID mal elegido se ve enseguida.
+void mostrarAlcanceUI(const string &id)
+{
+    Promocion p;
+    vector<Tasa> tasas;
+    leerPromocion(id, p, tasas);
+    cout << "Alcance: " << p.alcance << endl;
 }
 
 void crearPromocionUI()
@@ -814,6 +826,7 @@ void crearPromocionUI()
         return;
     }
     cout << VERDE << "Promocion creada: #" << fila[0] << " (inactiva)." << RESET << endl;
+    mostrarAlcanceUI(fila[0]);
 }
 
 // Enter deja el valor actual; "-" quita el dato opcional (NULL = de la politica, o ninguna categoria).
@@ -834,6 +847,7 @@ void editarPromocionUI(const Promocion &p)
            {p.id, nombre, inicio, fin, valorOpcional(cat), valorOpcional(prod), inicialGuardada(ini), valorOpcional(plz)},
            {"ID_PROMOCION"});
     cout << VERDE << "Promocion editada: #" << p.id << "." << RESET << endl;
+    mostrarAlcanceUI(p.id);
 }
 
 void validarPromocionUI(const string &id)
