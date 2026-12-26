@@ -36,7 +36,7 @@ using Arg = optional<string>; // nullopt = NULL
 struct Politica {
     bool existe = false;
     string id, estado, inicialMin, plazoMax, limite, topeFav, topeEst, topeEle;
-    string gracia, mora, incPuntos, incMeses, idEmpPub, fechaPub;
+    string gracia, mora, incPuntos, incMeses, capacidad, idEmpPub, fechaPub;
 };
 
 // Valores guardados: hasta vacio = sin limite.
@@ -219,6 +219,7 @@ void leerPolitica(const string &sentencia, Politica &pol, vector<Tasa> &tasas)
             pol.mora = columna(r.get(), "MORA_PCT");
             pol.incPuntos = columna(r.get(), "INCREMENTO_TASA_PUNTOS");
             pol.incMeses = columna(r.get(), "INCREMENTO_TASA_MESES");
+            pol.capacidad = columna(r.get(), "CAPACIDAD_PCT");
             pol.idEmpPub = columna(r.get(), "ID_EMPLEADO_PUBLICA");
             pol.fechaPub = columna(r.get(), "FECHA_PUBLICACION");
         }
@@ -290,6 +291,7 @@ void mostrarPolitica(const string &titulo, const Politica &p, const vector<Tasa>
     cout << "Dias de gracia: " << p.gracia << endl;
     cout << "Mora: " << formatoPct(aCentesimas(p.mora)) << "%" << endl;
     cout << "Aumento por plazo: " << formatoTasa(p.incPuntos) << " puntos cada " << p.incMeses << " meses" << endl;
+    cout << "Capacidad de pago (% del ingreso para cuotas): " << formatoPct(aCentesimas(p.capacidad)) << "%" << endl;
     if (p.estado != "BORRADOR") {
         if (p.fechaPub.empty()) cout << "Publicacion: sin registro desde la app" << endl;
         else cout << "Publicada: " << p.fechaPub << " (empleado #" << p.idEmpPub << ")" << endl;
@@ -370,6 +372,10 @@ void cambiarValoresUI(const Politica &b)
     agregarCampo(f, "Mora (%)", b.mora, formatoPct(aCentesimas(b.mora)), 2, false);
     agregarCampo(f, "Aumento por plazo (puntos)", b.incPuntos, formatoTasa(b.incPuntos), 6, false);
     agregarCampo(f, "Aumento por plazo cada (meses)", b.incMeses, b.incMeses, 0, true);
+    // Capacidad de pago (CAPACIDAD_PCT, 1 a 100): la base valida el rango; si cambia, se confirma.
+    const size_t posCapacidad = f.size();
+    agregarCampo(f, "Capacidad de pago (% del ingreso para cuotas)", b.capacidad,
+                 formatoPct(aCentesimas(b.capacidad)), 2, false);
     pedirTodos(f);
     const Centavos limiteAntes = aCentesimas(b.limite);
     const Centavos limiteDespues = aCentesimas(f[posLimite].valor);
@@ -381,9 +387,19 @@ void cambiarValoresUI(const Politica &b)
             return;
         }
     }
+    const Centavos capacidadAntes = aCentesimas(b.capacidad);
+    const Centavos capacidadDespues = aCentesimas(f[posCapacidad].valor);
+    if (capacidadAntes != capacidadDespues) {
+        cout << "Capacidad de pago (% del ingreso para cuotas): " << formatoPct(capacidadAntes) << "% -> "
+             << formatoPct(capacidadDespues) << "%" << endl;
+        if (!confirmar("Confirmar el cambio de la capacidad de pago? (s/n): ")) {
+            cout << "Cambio cancelado: el borrador sigue igual." << endl;
+            return;
+        }
+    }
     vector<Arg> args;
     for (const CampoFormulario &campo : f) args.push_back(campo.valor);
-    llamar("CALL 45_SP_EDITAR_BORRADOR_POLITICA(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", args, {"RESULTADO"});
+    llamar("CALL 45_SP_EDITAR_BORRADOR_POLITICA(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", args, {"RESULTADO"});
     cout << VERDE << "Politica del borrador actualizada." << RESET << endl;
 }
 

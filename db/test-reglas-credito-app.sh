@@ -19,6 +19,10 @@
 #   k) La lab queda como estaba: sin borrador, sin politica publicada por la prueba.
 #   l) (T2 techo-credito, S2) Cambiar el limite general (LIMITE_CLIENTE): muestra antes -> despues y
 #      pide confirmar; "n" deja el borrador igual; "s" lo guarda; sin cambio no hay confirmacion.
+#   m) (T2 capacidad-credito, S3/S4) Capacidad de pago (CAPACIDAD_PCT): la vista la muestra; "Cambiar
+#      valores" la pide con antes -> despues y confirmacion propia ("n" no llama a la base; "s" guarda);
+#      sin cambio no pregunta; 0 y 101 muestran el mensaje de la base tal cual y no guardan; limite y
+#      capacidad juntos piden una confirmacion cada uno; h) publicar lleva la capacidad del borrador.
 #
 # Solo laboratorio: 127.0.0.1:3310 / BALBU_TECH_TEST_LAB. Uso:
 #   set -a; . /home/balbuena/.local/share/balbutech-lab/credentials.env; set +a
@@ -145,6 +149,8 @@ ORIG_POL="$(N "SELECT ID_POLITICA FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")"
 BASE="$(N "SELECT CONCAT_WS('|', PLAZO_MAXIMO_MESES, INICIAL_MINIMA_PCT, LIMITE_CLIENTE, TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO, DIAS_GRACIA, MORA_PCT, INCREMENTO_TASA_PUNTOS, INCREMENTO_TASA_MESES) FROM POLITICAS_CREDITO WHERE ID_POLITICA = $ORIG_POL;")"
 [ "$BASE" = '12|20.00|100000.00|100000.00|60000.00|30000.00|5|5.00|1.000000|3' ] \
     || fatal "escenario" "la vigente de la lab no es la base esperada ($BASE)"
+[ "$(N "SELECT CAPACIDAD_PCT FROM POLITICAS_CREDITO WHERE ID_POLITICA = $ORIG_POL;")" = 30.00 ] \
+    || fatal "escenario" "la vigente de la lab no tiene capacidad de pago 30.00"
 [ "$(N "SELECT COUNT(*) FROM TASAS_CREDITO WHERE ID_POLITICA = $ORIG_POL;")" = 0 ] \
     || fatal "escenario" "la vigente de la lab ya tiene tasas: la base esperada no aplica"
 MAX_POL="$(N "SELECT MAX(ID_POLITICA) FROM POLITICAS_CREDITO;")"
@@ -268,6 +274,8 @@ espera F 'Limite general de credito (techo de deuda por cliente): RD$100000.00' 
     || fallo "b) ver limite" "falta 'Limite general de credito (techo de deuda por cliente): RD\$100000.00'"
 espera F 'Aumento por plazo: 1.00 puntos cada 3 meses' && ok "b) ver: aumento por plazo" \
     || fallo "b) ver aumento" "falta 'Aumento por plazo: 1.00 puntos cada 3 meses'"
+espera F 'Capacidad de pago (% del ingreso para cuotas): 30%' && ok "b) ver: capacidad de pago" \
+    || fallo "b) ver capacidad" "falta 'Capacidad de pago (% del ingreso para cuotas): 30%'"
 espera F 'Sin tasas cargadas.' && ok "b) ver: tabla de tasas vacia" || fallo "b) ver tabla" "falta 'Sin tasas cargadas.'"
 paso 'Presione Enter para volver' ''
 
@@ -291,6 +299,7 @@ paso 'Dias de gracia [5]: ' ''
 paso 'Mora (%) [5]: ' '7.5'
 paso 'Aumento por plazo (puntos) [0.00]: ' ''
 paso 'Aumento por plazo cada (meses) [3]: ' ''
+paso 'Capacidad de pago (% del ingreso para cuotas) [30]: ' ''
 espera F 'Politica del borrador actualizada.' && ok "d) la app confirma el cambio del borrador" \
     || fallo "d) confirmacion" "falta 'Politica del borrador actualizada.'"
 espera F 'Mora: 7.50%' && ok "d) el borrador muestra la mora nueva" || fallo "d) mora en el borrador" "falta 'Mora: 7.50%'"
@@ -299,61 +308,100 @@ igual "$(N "SELECT MORA_PCT FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")" "5.00" 
 # (l) Limite general: antes -> despues y confirmacion. "n" no cambia el borrador.
 LIM_PREG='Limite general de credito (techo de deuda por cliente, RD$)'
 LIM_VISTA='Limite general de credito (techo de deuda por cliente): RD$100000.00 -> RD$150000.00'
-elegir 'Cambiar valores de la politica' || fatal "l)" "no aparece Cambiar valores de la politica"
-paso 'Inicial minima (%) [20]: ' ''
-paso 'Plazo maximo (meses) [12]: ' ''
-paso "$LIM_PREG [100000.00]: " '150000'
-paso 'Tope favorable (RD$) [100000.00]: ' ''
-paso 'Tope estandar (RD$) [60000.00]: ' ''
-paso 'Tope elevado (RD$) [30000.00]: ' ''
-paso 'Dias de gracia [5]: ' ''
-paso 'Mora (%) [7.50]: ' ''
-paso 'Aumento por plazo (puntos) [0.00]: ' ''
-paso 'Aumento por plazo cada (meses) [3]: ' ''
+LIM_CONF='Confirmar el cambio del limite general? (s/n): '
+CAP_PREG='Capacidad de pago (% del ingreso para cuotas)'
+CAP_VISTA='Capacidad de pago (% del ingreso para cuotas): 30% -> 40%'
+CAP_CONF='Confirmar el cambio de la capacidad de pago? (s/n): '
+CANCELA='Cambio cancelado: el borrador sigue igual.'
+
+# Cambiar valores: Enter en todo salvo el limite y la capacidad. Args: limite actual, limite nuevo,
+# capacidad actual (%), capacidad nueva. Los campos llegan en el orden de la pantalla.
+cambiar_valores() {
+    elegir 'Cambiar valores de la politica' || return 1
+    paso 'Inicial minima (%) [20]: ' ''
+    paso 'Plazo maximo (meses) [12]: ' ''
+    paso "$LIM_PREG [$1]: " "$2"
+    paso 'Tope favorable (RD$) [100000.00]: ' ''
+    paso 'Tope estandar (RD$) [60000.00]: ' ''
+    paso 'Tope elevado (RD$) [30000.00]: ' ''
+    paso 'Dias de gracia [5]: ' ''
+    paso 'Mora (%) [7.50]: ' ''
+    paso 'Aumento por plazo (puntos) [0.00]: ' ''
+    paso 'Aumento por plazo cada (meses) [3]: ' ''
+    paso "$CAP_PREG [$3]: " "$4"
+}
+
+cambiar_valores 100000.00 150000 30 ''
 espera F "$LIM_VISTA" && ok "l) muestra antes -> despues del limite general" \
     || fallo "l) antes -> despues" "falta '$LIM_VISTA'"
-paso 'Confirmar el cambio del limite general? (s/n): ' n
-espera F 'Cambio cancelado: el borrador sigue igual.' && ok "l) 'n' cancela el cambio" \
-    || fallo "l) cancelar" "falta 'Cambio cancelado: el borrador sigue igual.'"
+paso "$LIM_CONF" n
+espera F "$CANCELA" && ok "l) 'n' cancela el cambio" \
+    || fallo "l) cancelar" "falta '$CANCELA'"
 igual "$(N "SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';")" "100000.00" "l) 'n' deja el borrador igual"
 
 # "s" guarda el limite nuevo.
-elegir 'Cambiar valores de la politica' || fatal "l)" "no aparece Cambiar valores de la politica (2)"
-paso 'Inicial minima (%) [20]: ' ''
-paso 'Plazo maximo (meses) [12]: ' ''
-paso "$LIM_PREG [100000.00]: " '150000'
-paso 'Tope favorable (RD$) [100000.00]: ' ''
-paso 'Tope estandar (RD$) [60000.00]: ' ''
-paso 'Tope elevado (RD$) [30000.00]: ' ''
-paso 'Dias de gracia [5]: ' ''
-paso 'Mora (%) [7.50]: ' ''
-paso 'Aumento por plazo (puntos) [0.00]: ' ''
-paso 'Aumento por plazo cada (meses) [3]: ' ''
-paso 'Confirmar el cambio del limite general? (s/n): ' s
+cambiar_valores 100000.00 150000 30 ''
+paso "$LIM_CONF" s
 espera F 'Politica del borrador actualizada.' && ok "l) 's' guarda el limite nuevo" \
     || fallo "l) guardar" "falta 'Politica del borrador actualizada.'"
 igual "$(N "SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';")" "150000.00" "l) 's' cambia el borrador a 150000.00"
 igual "$(N "SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")" "100000.00" "l) la vigente sigue con 100000.00"
 
-# Sin cambio en el limite: no hay confirmacion.
-elegir 'Cambiar valores de la politica' || fatal "l)" "no aparece Cambiar valores de la politica (3)"
+# Sin cambio en el limite ni en la capacidad: no hay confirmacion.
 desde_sin=$(desplazamiento "$OUT")
-paso 'Inicial minima (%) [20]: ' ''
-paso 'Plazo maximo (meses) [12]: ' ''
-paso "$LIM_PREG [150000.00]: " ''
-paso 'Tope favorable (RD$) [100000.00]: ' ''
-paso 'Tope estandar (RD$) [60000.00]: ' ''
-paso 'Tope elevado (RD$) [30000.00]: ' ''
-paso 'Dias de gracia [5]: ' ''
-paso 'Mora (%) [7.50]: ' ''
-paso 'Aumento por plazo (puntos) [0.00]: ' ''
-paso 'Aumento por plazo cada (meses) [3]: ' ''
+cambiar_valores 150000.00 '' 30 ''
 espera F 'Politica del borrador actualizada.' || fallo "l) sin cambio" "falta 'Politica del borrador actualizada.'"
-if tail -c +$(( desde_sin + 1 )) "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep -qF 'Confirmar el cambio del limite general'; then
-    fallo "l) sin cambio no pide confirmar" "salio la confirmacion sin cambiar el limite"
+if tail -c +$(( desde_sin + 1 )) "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep -qF 'Confirmar el cambio'; then
+    fallo "l) sin cambio no pide confirmar" "salio una confirmacion sin cambiar valores"
 else
     ok "l) sin cambio no pide confirmar"
 fi
+
+# (m) Capacidad de pago: antes -> despues y confirmacion propia. "n" no cambia el borrador.
+cambiar_valores 150000.00 '' 30 40
+espera F "$CAP_VISTA" && ok "m) muestra antes -> despues de la capacidad" \
+    || fallo "m) antes -> despues capacidad" "falta '$CAP_VISTA'"
+paso "$CAP_CONF" n
+espera F "$CANCELA" && ok "m) 'n' cancela el cambio de capacidad" \
+    || fallo "m) cancelar capacidad" "falta '$CANCELA'"
+igual "$(N "SELECT CAPACIDAD_PCT FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';")" "30.00" "m) 'n' deja la capacidad del borrador igual"
+
+# "s" guarda la capacidad nueva; la vigente sigue en 30.
+cambiar_valores 150000.00 '' 30 40
+paso "$CAP_CONF" s
+espera F 'Politica del borrador actualizada.' && ok "m) 's' guarda la capacidad nueva" \
+    || fallo "m) guardar capacidad" "falta 'Politica del borrador actualizada.'"
+igual "$(N "SELECT CAPACIDAD_PCT FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';")" "40.00" "m) 's' cambia la capacidad del borrador a 40.00"
+igual "$(N "SELECT CAPACIDAD_PCT FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")" "30.00" "m) la vigente sigue con 30.00"
+
+# Sin cambio en la capacidad: no hay confirmacion.
+desde_cap=$(desplazamiento "$OUT")
+cambiar_valores 150000.00 '' 40 ''
+espera F 'Politica del borrador actualizada.' || fallo "m) capacidad sin cambio" "falta 'Politica del borrador actualizada.'"
+if tail -c +$(( desde_cap + 1 )) "$OUT" | sed 's/\x1b\[[0-9;]*m//g' | grep -qF 'Confirmar el cambio de la capacidad'; then
+    fallo "m) capacidad sin cambio no pide confirmar" "salio la confirmacion sin cambiar la capacidad"
+else
+    ok "m) capacidad sin cambio no pide confirmar"
+fi
+
+# Fuera de rango: la base responde con su mensaje y no guarda (la confirmacion va antes, como el limite).
+for valor in 0 101; do
+    cambiar_valores 150000.00 '' 40 "$valor"
+    paso "$CAP_CONF" s
+    espera F 'ERROR: LA CAPACIDAD DE PAGO DEBE ESTAR ENTRE 1 Y 100 POR CIENTO.' \
+        && ok "m) capacidad $valor: mensaje exacto de la base" \
+        || fallo "m) capacidad $valor" "falta el mensaje exacto de la base"
+    igual "$(N "SELECT CAPACIDAD_PCT FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';")" "40.00" "m) capacidad $valor no se guarda"
+done
+
+# Limite y capacidad juntos: una confirmacion por cada cambio; ambos se guardan.
+cambiar_valores 150000.00 160000 40 35
+paso "$LIM_CONF" s
+paso "$CAP_CONF" s
+espera F 'Politica del borrador actualizada.' && ok "m) limite y capacidad juntos: los dos se guardan" \
+    || fallo "m) juntos" "falta 'Politica del borrador actualizada.'"
+igual "$(N "SELECT CONCAT(LIMITE_CLIENTE, '|', CAPACIDAD_PCT) FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR';")" \
+      "160000.00|35.00" "m) borrador con limite 160000.00 y capacidad 35.00"
 
 # (e) Agregar tasas: plazo 1-6 inicial 20-49.99 (rango humano inclusivo; la base guarda [1,7) y [20,50)).
 agregar_tasa 1 6 20 49.99 18 && espera F 'Tasa agregada' && ok "e) agregar tasa: rango 1 a 6 meses, 20% a 49.99%" \
@@ -415,12 +463,15 @@ igual "$(N "SELECT CONCAT(VIGENTE, '|', ESTADO, '|', MORA_PCT, '|', INCREMENTO_T
       "1|VIGENTE|7.50|0.000000" "h) la vigente nueva: mora 7.50 y aumento 0 (S4)"
 igual "$(N "SELECT COUNT(*) FROM TASAS_CREDITO WHERE ID_POLITICA = (SELECT ID_POLITICA FROM POLITICAS_CREDITO WHERE VIGENTE = 1);")" 3 \
       "h) la vigente nueva tiene las 3 tasas"
-igual "$(N "SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")" "150000.00" "h) la vigente nueva lleva el limite general cambiado (l)"
+igual "$(N "SELECT CONCAT(LIMITE_CLIENTE, '|', CAPACIDAD_PCT) FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")" "160000.00|35.00" \
+      "h) la vigente nueva lleva el limite (l, m) y la capacidad del borrador (m)"
 
 elegir 'Ver politica vigente' || fatal "h)" "no aparece Ver politica vigente tras publicar"
 espera F 'Mora: 7.50%' && ok "h) ver vigente: la mora publicada" || fallo "h) ver vigente mora" "falta 'Mora: 7.50%'"
 espera F 'Aumento por plazo: 0.00 puntos cada 3 meses' && ok "h) ver vigente: aumento 0 tras la primera publicacion" \
     || fallo "h) ver vigente aumento" "falta 'Aumento por plazo: 0.00 puntos cada 3 meses'"
+espera F 'Capacidad de pago (% del ingreso para cuotas): 35%' && ok "h) ver vigente: capacidad publicada" \
+    || fallo "h) ver vigente capacidad" "falta 'Capacidad de pago (% del ingreso para cuotas): 35%'"
 espera F '1 a 6 meses' && espera F '7 a 12 meses' && espera F '50% a sin limite' \
     && ok "h) ver vigente: rangos en forma humana" || fallo "h) ver rangos" "faltan rangos (1 a 6 meses / 7 a 12 meses / 50% a sin limite)"
 paso 'Presione Enter para volver' ''
