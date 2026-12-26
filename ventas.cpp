@@ -21,6 +21,7 @@
 #include "credito_pos.h"
 #include "credito_cobro.h"
 #include "credito_cartera.h"
+#include "credito_reglas.h"
 #include "ventas.h"
 #include "formulario.h"
 
@@ -46,7 +47,7 @@ enum class AccionVenta {
     ReporteRango, CierreCaja, Ganancias, CobrarVenta, ReportePeriodo,
     GananciasPeriodo, Garantias, Historial, ExportarWeb, CobrarCuota, ReimprimirRecibo,
     ReversarAbono, CarteraCredito, EstadoCuentaCredito, CotizarCredito, AsignarFactura,
-    FijarTopeCredito, Volver
+    FijarTopeCredito, ReglasCredito, Volver
 };
 
 struct OpcionVenta {
@@ -99,6 +100,8 @@ static const vector<OpcionVenta>& opcionesVentas() {
         {"Asignar factura de venta",     {"GESTIONAR_VENTAS"},  AccionVenta::AsignarFactura},
         // (T2, topes-credito S5) Tope manual del cliente: ADMIN y GERENTE (CREDITO_POLITICAS).
         {"Fijar tope de credito del cliente", {"CREDITO_POLITICAS"}, AccionVenta::FijarTopeCredito},
+        // (odd reglas-credito, T2 / S6) Politica y tabla de tasas: ADMIN y GERENTE (CREDITO_POLITICAS).
+        {"Reglas de credito",            {"CREDITO_POLITICAS"}, AccionVenta::ReglasCredito},
         {"Volver al Menu Principal",     {},                    AccionVenta::Volver}
     };
     return opciones;
@@ -2719,6 +2722,7 @@ void ejecutarSubmenuVentas() {
             case AccionVenta::CotizarCredito:   cotizarFinanciamientoUI(); break;
             case AccionVenta::AsignarFactura:   asignarFacturaVentaUI(); break;
             case AccionVenta::FijarTopeCredito: fijarTopeCreditoUI(); break;
+            case AccionVenta::ReglasCredito:    reglasCreditoUI(); break;
         case AccionVenta::Volver:           return;
         }
         pausar();

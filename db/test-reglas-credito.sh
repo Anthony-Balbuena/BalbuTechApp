@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
-# Reglas de credito desde la app (odd reglas-credito, T1: S2, S4, S5).
+# Reglas de credito desde la app (odd reglas-credito, T1: S2, S4, S5; T3: bordes y VENDEDOR por procedimiento).
+#   - T3 (L5): VENDEDOR rechazado por la guarda en CADA uno de los 10 procedimientos publicos, con
+#     el mensaje exacto y sin cambios (una comprobacion por llamada). GERENTE permitido: ya cubierto
+#     por las llamadas de GERENTE del bloque S2 (crear, editar, agregar, cambiar, borrar, validar,
+#     publicar, descartar y leer borrador/vigente).
+#   - T3 bordes: inicial hasta 100 deja el 100 % sin cubrir; sin tope (NULL) lo cubre; plazo = PLAZO_MAXIMO
+#     (12) sin cubrir es HUECO y cubierto (hasta 13 exclusivo) es VALIDO.
 #
 # Cubre, por la interfaz publica (45_SP_*_BORRADOR_*, 45_SP_LEER_*, 45_SP_MONTO_MAXIMO_FIAR):
 #   - S2: crear el borrador copia la vigente y sus tasas; uno solo; editar valores con
@@ -197,6 +203,35 @@ mk LB_SIN
 try LB_SIN_E "CALL 45_SP_LEER_BORRADOR_POLITICA()"
 s "SELECT 'M|LB_SIN_FIN'//"
 
+# ---------- Bordes (S2): plazo = PLAZO_MAXIMO y inicial de 100 % ----------
+# Politica del borrador: PLAZO_MAXIMO 12, INICIAL_MINIMA 20. Los rangos de la base son [min, max).
+try BD_CR "CALL 45_SP_CREAR_BORRADOR_POLITICA()"
+s "SET @draftB = (SELECT ID_POLITICA FROM POLITICAS_CREDITO WHERE ESTADO = 'BORRADOR')"
+s "DELETE FROM TASAS_CREDITO WHERE ID_POLITICA = @draftB"
+try BD_ED "CALL 45_SP_EDITAR_BORRADOR_POLITICA(20, 12, 100000.00, 100000.00, 60000.00, 30000.00, 5, 5.00, 0, 3)"
+# Plazo 1 a 11 (hasta 12 exclusivo): el mes 12 = PLAZO_MAXIMO queda sin cubrir.
+try BD_P1 "CALL 45_SP_AGREGAR_TASA_BORRADOR(1, 12, 20.00, NULL, 10.000000)"
+s "SET @tBD = (SELECT ID_TASA FROM TASAS_CREDITO WHERE ID_POLITICA = @draftB)"
+mk BD_PLAZO_SIN
+s "CALL 45_SP_VALIDAR_BORRADOR_POLITICA()"
+s "SELECT 'M|BD_PLAZO_SIN_FIN'//"
+# Plazo 1 a 12 (hasta 13 exclusivo): el mes 12 queda cubierto.
+try BD_P1_OK "CALL 45_SP_CAMBIAR_TASA_BORRADOR(@tBD, 1, 13, 20.00, NULL, 10.000000)"
+mk BD_PLAZO_CON
+s "CALL 45_SP_VALIDAR_BORRADOR_POLITICA()"
+s "SELECT 'M|BD_PLAZO_CON_FIN'//"
+# Inicial hasta 100 (exclusivo 100.00): el 100 % queda sin cubrir.
+try BD_I_100 "CALL 45_SP_CAMBIAR_TASA_BORRADOR(@tBD, 1, 13, 20.00, 100.00, 10.000000)"
+mk BD_INI_SIN
+s "CALL 45_SP_VALIDAR_BORRADOR_POLITICA()"
+s "SELECT 'M|BD_INI_SIN_FIN'//"
+# Sin tope (NULL): la fila cubre el 100 %.
+try BD_I_NULL "CALL 45_SP_CAMBIAR_TASA_BORRADOR(@tBD, 1, 13, 20.00, NULL, 10.000000)"
+mk BD_INI_CON
+s "CALL 45_SP_VALIDAR_BORRADOR_POLITICA()"
+s "SELECT 'M|BD_INI_CON_FIN'//"
+try BD_DESC "CALL 45_SP_DESCARTAR_BORRADOR_POLITICA()"
+
 # ---------- S5: lecturas y guardas ----------
 mk LV
 try LV_E "CALL 45_SP_LEER_POLITICA_VIGENTE()"
@@ -210,24 +245,26 @@ mk LB_CON
 try LB_CON_E "CALL 45_SP_LEER_BORRADOR_POLITICA()"
 s "SELECT 'M|LB_CON_FIN'//"
 
-# VENDEDOR: sin CREDITO_POLITICAS, nada se lee ni se cambia (se compara contra el estado previo a este bloque).
+# VENDEDOR: sin CREDITO_POLITICAS, nada se lee ni se cambia. Cada procedimiento publico se llama
+# aparte y despues se compara borrador, tasas y vigente con la foto de antes del VENDEDOR.
 s "SET @snap_vig_vend = ($(pol_sum 'VIGENTE = 1'))"
 s "CALL SP_LOGIN_AUTENTICAR('zzrc_ven', 'dk-zzrc')"
 s "SET @id_v = (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO = 'zzrc_ven')"
 s "SET @TOKEN_SESION = (SELECT TOKEN FROM SESIONES WHERE ID_USUARIO = @id_v AND EXPIRA > NOW() ORDER BY EXPIRA DESC LIMIT 1)"
 s "SET @ID_USUARIO_ACTUAL = @id_v"
 s "SET @ID_EMPLEADO_ACTUAL = @emp_v"
-try V_CREAR "CALL 45_SP_CREAR_BORRADOR_POLITICA()"
-try V_EDITAR "CALL 45_SP_EDITAR_BORRADOR_POLITICA(20, 12, 100000.00, 100000.00, 60000.00, 30000.00, 5, 5.00, 0, 3)"
-try V_AGREGAR "CALL 45_SP_AGREGAR_TASA_BORRADOR(1, 7, 20.00, NULL, 10.000000)"
-try V_CAMBIAR "CALL 45_SP_CAMBIAR_TASA_BORRADOR(@draft3, 7, 13, 20.00, NULL, 5.000000)"
-try V_BORRAR "CALL 45_SP_BORRAR_TASA_BORRADOR(@draft3)"
-try V_VALIDAR "CALL 45_SP_VALIDAR_BORRADOR_POLITICA()"
-try V_PUBLICAR "CALL 45_SP_PUBLICAR_BORRADOR_POLITICA()"
-try V_DESCARTAR "CALL 45_SP_DESCARTAR_BORRADOR_POLITICA()"
-try V_LEER_VIGENTE "CALL 45_SP_LEER_POLITICA_VIGENTE()"
-try V_LEER_BORRADOR "CALL 45_SP_LEER_BORRADOR_POLITICA()"
-rd VENDEDOR_SIN_CAMBIO "SELECT CONCAT(IF($(pol_sum "ESTADO = 'BORRADOR'") = @snap_draft3, 'SAME', 'DIFERENTE'), '|', IF($(tasas_sum '@draft3') = @snap_rates3, 'SAME', 'DIFERENTE'), '|', IF($(pol_sum 'VIGENTE = 1') = @snap_vig_vend, 'SAME', 'DIFERENTE'))"
+VEND_SNAP="SELECT CONCAT(IF($(pol_sum "ESTADO = 'BORRADOR'") = @snap_draft3, 'SAME', 'DIFERENTE'), '|', IF($(tasas_sum '@draft3') = @snap_rates3, 'SAME', 'DIFERENTE'), '|', IF($(pol_sum 'VIGENTE = 1') = @snap_vig_vend, 'SAME', 'DIFERENTE'))"
+vend() { try "$1" "$2"; rd "$1_SIN_CAMBIO" "$VEND_SNAP"; }
+vend V_CREAR "CALL 45_SP_CREAR_BORRADOR_POLITICA()"
+vend V_EDITAR "CALL 45_SP_EDITAR_BORRADOR_POLITICA(20, 12, 100000.00, 100000.00, 60000.00, 30000.00, 5, 5.00, 0, 3)"
+vend V_AGREGAR "CALL 45_SP_AGREGAR_TASA_BORRADOR(1, 7, 20.00, NULL, 10.000000)"
+vend V_CAMBIAR "CALL 45_SP_CAMBIAR_TASA_BORRADOR(@draft3, 7, 13, 20.00, NULL, 5.000000)"
+vend V_BORRAR "CALL 45_SP_BORRAR_TASA_BORRADOR(@draft3)"
+vend V_VALIDAR "CALL 45_SP_VALIDAR_BORRADOR_POLITICA()"
+vend V_PUBLICAR "CALL 45_SP_PUBLICAR_BORRADOR_POLITICA()"
+vend V_DESCARTAR "CALL 45_SP_DESCARTAR_BORRADOR_POLITICA()"
+vend V_LEER_VIGENTE "CALL 45_SP_LEER_POLITICA_VIGENTE()"
+vend V_LEER_BORRADOR "CALL 45_SP_LEER_BORRADOR_POLITICA()"
 
 # ADMIN: tambien tiene CREDITO_POLITICAS.
 s "CALL SP_LOGIN_AUTENTICAR('zzrc_adm', 'dk-zzrc')"
@@ -369,6 +406,24 @@ esperar "S2 descartar sin borrador: mensaje exacto" "$(err DESC_OTRA_VEZ)" \
 esperar "S5 leer borrador sin borrador: sin filas" "$(fila LB_SIN 1)" ""
 esperar "S5 leer borrador sin borrador: sin error" "$(err LB_SIN_E)" "NULL"
 
+# S2 bordes: plazo = PLAZO_MAXIMO (12) y inicial de 100 %
+esperar "S2 bordes: editar la politica del borrador de prueba (plazo 12, inicial 20): sin error" "$(err BD_ED)" "NULL"
+esperar "S2 bordes: agregar plazo 1 a 11 (hasta 12 sin incluir): sin error" "$(err BD_P1)" "NULL"
+esperar "S2 bordes: el plazo 12 (= PLAZO_MAXIMO) sin cubrir es HUECO" "$(fila BD_PLAZO_SIN 2,3,4)" "INVALIDO|1|0"
+esperar "S2 bordes: la lista marca el HUECO exacto del plazo 12 (inicial 20 a 100)" \
+    "$(huecos BD_PLAZO_SIN)" "HUECO|12|12|20.00|100.00"
+esperar "S2 bordes: plazo 1 a 12 cubierto: sin error al cambiar" "$(err BD_P1_OK)" "NULL"
+esperar "S2 bordes: plazo 12 cubierto (hasta 13 sin incluir): VALIDO" "$(fila BD_PLAZO_CON 2,3,4)" "VALIDO|0|0"
+esperar "S2 bordes: sin huecos con el plazo 12 cubierto" "$(huecos BD_PLAZO_CON)" "NONE"
+esperar "S2 bordes: sin error al poner inicial hasta 100" "$(err BD_I_100)" "NULL"
+esperar "S2 bordes: inicial hasta 100 deja el 100 % sin cubrir (HUECO 100.00 a 100.00)" \
+    "$(fila BD_INI_SIN 2,3,4)" "INVALIDO|1|0"
+esperar "S2 bordes: la lista marca el HUECO del 100 %" "$(huecos BD_INI_SIN)" "HUECO|1|12|100.00|100.00"
+esperar "S2 bordes: sin error al quitar el tope de inicial (NULL)" "$(err BD_I_NULL)" "NULL"
+esperar "S2 bordes: fila sin tope (NULL) cubre el 100 %: VALIDO" "$(fila BD_INI_CON 2,3,4)" "VALIDO|0|0"
+esperar "S2 bordes: sin huecos con el 100 % cubierto" "$(huecos BD_INI_CON)" "NONE"
+esperar "S2 bordes: sin error al descartar el borrador de prueba" "$(err BD_DESC)" "NULL"
+
 # S5: lecturas
 esperar "S5 leer vigente: la politica publicada" "$(fila LV 1,2)" "$(val DRAFT_ID)|VIGENTE"
 esperar "S5 leer vigente: sin error" "$(err LV_E)" "NULL"
@@ -396,8 +451,10 @@ esperar "S5 VENDEDOR: leer vigente rechazado por la guarda" "$(err V_LEER_VIGENT
     "ERROR: SIN PERMISO PARA ESTA OPERACION."
 esperar "S5 VENDEDOR: leer borrador rechazado por la guarda" "$(err V_LEER_BORRADOR)" \
     "ERROR: SIN PERMISO PARA ESTA OPERACION."
-esperar "S5 los rechazos del VENDEDOR no cambian borrador, tasas ni vigente" \
-    "$(val VENDEDOR_SIN_CAMBIO)" "SAME|SAME|SAME"
+# Cada procedimiento publico: el VENDEDOR no cambia borrador, tasas ni vigente (una prueba por llamada).
+for p in CREAR EDITAR AGREGAR CAMBIAR BORRAR VALIDAR PUBLICAR DESCARTAR LEER_VIGENTE LEER_BORRADOR; do
+    esperar "S5 VENDEDOR $p: no cambia borrador, tasas ni vigente" "$(val V_${p}_SIN_CAMBIO)" "SAME|SAME|SAME"
+done
 esperar "S5 ADMIN: lee la politica vigente (pantalla de administracion)" \
     "$(fila LV_ADMIN 1,2)" "$(val DRAFT_ID)|VIGENTE"
 esperar "S5 ADMIN: sin error" "$(err LV_ADMIN_E)" "NULL"

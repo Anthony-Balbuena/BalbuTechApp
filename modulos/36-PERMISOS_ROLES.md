@@ -402,7 +402,7 @@ visible**. Cada opción pide un permiso; `Volver` es siempre visible.
 La venta fiada se realiza en `Cotizar financiamiento` con `CREDITO_VENDER`; Venta rápida ya no ofrece la opción `f` y conserva el cierre de contado.
 
 El submenú conserva el orden histórico y agrega la cotización de crédito antes de
-`Volver` (21 opciones en total); **numera solo lo visible**. Cada opción pide un permiso; `Volver` es siempre visible.
+`Volver` (24 opciones en total con las de tope y reglas de crédito); **numera solo lo visible**. Cada opción pide un permiso; `Volver` es siempre visible.
 
 | # | Opción | Permiso |
 |---|---|---|
@@ -426,14 +426,21 @@ El submenú conserva el orden histórico y agrega la cotización de crédito ant
 | 18 | Cartera de credito | `CREDITO_VER` |
 | 19 | Estado de cuenta | `CREDITO_VER` |
 | 20 | Cotizar financiamiento | `CREDITO_VENDER` |
-| 21 | Volver al Menu Principal | *(siempre)* |
+| 21 | Asignar factura de venta | `GESTIONAR_VENTAS` |
+| 22 | Fijar tope de credito del cliente | `CREDITO_POLITICAS` (ADMIN y GERENTE) |
+| 23 | Reglas de credito | `CREDITO_POLITICAS` (ADMIN y GERENTE) |
+| 24 | Volver al Menu Principal | *(siempre)* |
+
+> **Reglas de credito** (odd reglas-credito, S5/S6) abre el submenú de la política vigente y del borrador
+> (ver `modulos/45-CREDITO.md`). `Fijar tope de credito del cliente` (topes-credito) usa el mismo permiso.
+> `VENDEDOR` no tiene `CREDITO_POLITICAS`: no ve ninguna de las dos; ADMIN y GERENTE sí.
 
 > **El corte ahora se ve desde la app**: `VENDEDOR` tiene `GESTIONAR_VENTAS`
 > pero ya no `CONSULTAR_REPORTES`, así que ve 15 opciones (las 7 de gestión,
 > `Cobrar cuota (credito)`, `Reimprimir recibo`, `Cartera de credito`, `Estado de cuenta`,
 > `Historial de venta`, `Garantías`, `Cotizar financiamiento` y `Volver`) y ninguna de reportes ni ganancias.
 > `ADMIN`, `GERENTE` y `SUBGERENTE` conservan `CONSULTAR_REPORTES` y siguen viendo
-> las opciones de reportes (`ADMIN` ve 21 en total). Queda fijado en `db/test-menus-por-rol.sh` con VENDEDOR
+> las opciones de reportes (`ADMIN` ve 24 en total). Queda fijado en `db/test-menus-por-rol.sh` con VENDEDOR
 > y con un rol sintético. `Exportar datos para la web` perdió el chequeo interno
 > que tenía dentro del `switch`: ahora la opción ni se muestra sin el permiso.
 

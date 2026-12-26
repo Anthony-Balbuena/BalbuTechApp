@@ -370,6 +370,32 @@ Aumento por plazo (S4): mientras ninguna política se haya publicado desde la ap
 
 Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los internos (`45_SP_EMPLEADO_SESION_POLITICA`, `45_SP_CALCULAR_HUECOS_BORRADOR`, `45_SP_VALIDAR_TASA_BORRADOR`, `45_SP_LEER_POLITICA`) lo tienen sin exigir. Migración y rollback: `db/migraciones/2026-12-31-reglas-credito.sql` y `...-rollback.sql`; prueba: `db/test-reglas-credito.sh`.
 
+### App: Reglas de credito (T2 reglas-credito, S6)
+
+- Ventas → "Reglas de credito" (solo `CREDITO_POLITICAS`: ADMIN y GERENTE; VENDEDOR no la ve).
+- **Ver politica vigente**: inicial mínima, plazo máximo, límite general, topes por categoría, días de gracia,
+  mora, aumento por plazo (puntos cada N meses) y la tabla de tasas. Sin tasas: "Sin tasas cargadas.".
+  Muestra quién y cuándo publicó (o "sin registro desde la app").
+- **Editar borrador**: crea el borrador (copia de la vigente y sus tasas) o lo retoma ("Borrador existente").
+  Con borrador abierto, el menú es: Cambiar valores de la politica; Agregar tasa; Cambiar tasa; Borrar tasa;
+  Validar; Publicar (pide confirmación); Descartar (pide confirmación); Volver (el borrador queda).
+- Rangos en la app, siempre inclusivos (como se muestran): "4 a 6 meses", "30% a 49.99%", "24 meses a sin límite",
+  "50% a sin límite". Al agregar/cambiar: plazo hasta y inicial hasta son inclusivos; vacío (o `-` al cambiar) =
+  sin límite; una inicial hasta 100 o más = sin límite. La base guarda el límite exclusivo (`hasta + 1` mes o
+  `+ 0.01` %), así que la app convierte y muestra lo mismo que guarda.
+- Aumento por plazo: se edita en la misma pantalla. El borrador de la primera publicación desde la app
+  arranca en 0 puntos (S4).
+- Validar lista cada hueco o solape con su rango (`HUECO: plazo 7 a 12 meses, inicial 20% a 49.99%`).
+  Publicar rechazado muestra el conteo de la base (`NO SE PUBLICA: ... n HUECO(S) Y m SOLAPE(S)...`) y después
+  la lista. Los errores de la base (solape, CHECK de rango) se muestran tal cual.
+- Procedimientos que llama la app (todos exigen `CREDITO_POLITICAS`, `EXIGIR = 1`, y tienen `EXECUTE` para
+  `balbu_app` en `db/grant-minimos.sql`): `45_SP_LEER_POLITICA_VIGENTE`, `45_SP_LEER_BORRADOR_POLITICA`,
+  `45_SP_CREAR_BORRADOR_POLITICA`, `45_SP_DESCARTAR_BORRADOR_POLITICA`, `45_SP_EDITAR_BORRADOR_POLITICA`,
+  `45_SP_AGREGAR_TASA_BORRADOR`, `45_SP_CAMBIAR_TASA_BORRADOR`, `45_SP_BORRAR_TASA_BORRADOR`,
+  `45_SP_VALIDAR_BORRADOR_POLITICA`, `45_SP_PUBLICAR_BORRADOR_POLITICA`.
+- Código: `credito_reglas.cpp/.h` (menú desde `ventas.cpp`).
+- Pase a producción: `db/pase-reglas-credito.sh` (guía `db/PASE-REGLAS-CREDITO.md`); tras el pase la base no tiene tasas hasta que el dueño publique desde la app. Ensayo en la copia del laboratorio: respaldo, re-ejecución sin cambios, plan B (esquema y grants idénticos al previo), rollback dos veces sobre copia post-pase y smoke de app.
+
 ## Permisos
 
 Los permisos se asignan a los roles solo cuando la corrida los crea. Así,
@@ -416,3 +442,11 @@ monto de "Se le puede fiar" sigue al tope manual, y el perfil muestra categoría
 `db/test-credito-pos.sh` maneja la app por FIFO y cubre cotización, cancelación, tasa y cierre:
 - venta fiada completa desde la caja (promo, inicial, efectivo entregado/vuelto, cuotas y contrato; rechaza un monto recibido menor que la inicial);
 - fallo después del cierre de líneas, pero antes del commit (todo revierte, incluido el stock).
+
+`db/test-reglas-credito-app.sh` (T2 reglas-credito) maneja la app por FIFO con fixtures `ZZ REGLAS` (GERENTE y
+VENDEDOR con el hash del admin) y cubre: VENDEDOR no ve la opción; GERENTE la ve; ver la vigente; crear el
+borrador con aumento 0; cambiar la mora solo en el borrador; agregar tasas, con el solape y el CHECK de la base
+tal cual; borrar y cambiar una tasa; validar con la lista exacta de huecos; publicar rechazado (conteo y lista);
+publicar completo (la vigente nueva, la anterior queda histórica); descartar. Al salir restaura la vigente
+original y borra la política de prueba (compara una foto de POLITICAS_CREDITO y TASAS_CREDITO). Solo
+`BALBU_TECH_TEST_LAB` (127.0.0.1:3310).
