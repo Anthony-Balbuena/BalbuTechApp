@@ -50,6 +50,7 @@ anterior queda con `VIGENTE = NULL`.
 | `DIAS_GRACIA` | `INT` | ≥ 0. |
 | `REQUIERE_APROBACION`, `BLOQUEAR_SI_VENCIDO` | `TINYINT(1)` | Banderas. |
 | `MONTO_APROBACION` | `DECIMAL(12,2)` | > 0. Campo legado conservado en la copia de condiciones; T6a2a no usa un umbral fijo para aprobar. |
+| `CAPACIDAD_PCT` | `DECIMAL(5,2)` | 1–100, `NOT NULL`, por defecto 30.00. % del ingreso neto para cuotas: capacidad = % del ingreso − la mayor obligación mensual. Lo usan el monto máximo, cotizar y el alta (la misma política que calcula las condiciones). Se edita en el borrador y se publica con la política; el borrador nuevo copia el valor de la vigente. Migración `db/migraciones/2027-01-02-capacidad-credito.sql`; vuelta atrás `...-rollback.sql`. |
 | `VIGENTE` | `TINYINT(1)` NULL | Solo `1` o `NULL`, con `UNIQUE`: **una sola política vigente**. |
 
 **Semilla:** `POLITICA BASE`, con inicial del 20 %, 12 meses, límite global de RD$100,000 y 5 días de gracia. Desde S40 (2026-12-25), menos de seis meses de empleo impide financiar sin excepción; la mora actual requiere excepción y la falta de capacidad se rechaza (S24). El umbral fijo `MONTO_APROBACION` no decide y el tope global no admite excepción. Se carga solo si la tabla está vacía.
@@ -157,7 +158,7 @@ antecedentes se usa `ESTANDAR`. Las bandas son inclusivas: `FAVORABLE` `[B−4, 
 
 S29 suma a la recomendada y a ambos límites `((plazo − 1) DIV INCREMENTO_TASA_MESES) × INCREMENTO_TASA_PUNTOS`. La política configura los valores (por defecto 3 meses y 1.000000 punto); con cero puntos no hay incremento. Con los valores iniciales los plazos 1–3, 4–6, 7–9 y 10–12 suman 0, 1, 2 y 3 puntos respectivamente. El plazo máximo no cambia. Cotización, evaluación y alta usan la misma resolución de condiciones.
 
-La capacidad mensual máxima es el 30 % del ingreso neto menos la mayor obligación mensual
+La capacidad mensual máxima es el `CAPACIDAD_PCT` de la política (30 % por defecto) del ingreso neto menos la mayor obligación mensual
 activa durante el plazo. Lo vencido sin pagar (capital, interés y mora pendiente)
 cuenta en el mes actual (T8b, S34); en el alta se suma al primer mes del contrato nuevo. La deuda activa más el capital nuevo no puede superar `LIMITE_CLIENTE` de la política vigente; ese
 tope global no admite excepción. Desde S40 (2026-12-25), menos de seis meses de antigüedad
@@ -358,12 +359,12 @@ Ninguna venta, cotización ni monto máximo lee un borrador: siguen leyendo solo
 |---|---|---|
 | `45_SP_CREAR_BORRADOR_POLITICA()` | Copia la vigente y todas sus tasas. Si ya hay borrador, lo devuelve (`CREADO` 0). | `NO HAY UNA POLITICA DE CREDITO VIGENTE.` |
 | `45_SP_DESCARTAR_BORRADOR_POLITICA()` | Borra el borrador y sus tasas. | `NO HAY BORRADOR DE POLITICA DE CREDITO PARA DESCARTAR.` |
-| `45_SP_EDITAR_BORRADOR_POLITICA(inicial, plazo, limite, topes x3, gracia, mora, aumento puntos, aumento meses)` | Cambia los valores del borrador; los límites son los CHECK de la tabla, con mensaje en español. | `LA INICIAL MINIMA DEBE ESTAR ENTRE 0 Y 100.` (y los demás de cada campo) |
+| `45_SP_EDITAR_BORRADOR_POLITICA(inicial, plazo, limite, topes x3, gracia, mora, aumento puntos, aumento meses, capacidad %)` | Cambia los valores del borrador; los límites son los CHECK de la tabla, con mensaje en español. La capacidad % es el último parámetro (11). | `LA INICIAL MINIMA DEBE ESTAR ENTRE 0 Y 100.` (y los demás de cada campo); `LA CAPACIDAD DE PAGO DEBE ESTAR ENTRE 1 Y 100 POR CIENTO.`; NULL: `FALTA UN VALOR DE LA POLITICA.` |
 | `45_SP_AGREGAR_TASA_BORRADOR(plazo desde, plazo hasta, inicial desde, inicial hasta, tasa)` | Nueva fila de tasa en el borrador. | Mensajes de rango; el solape lo da `TR_TASA_SIN_SOLAPE_INS`: `EL RANGO DE PLAZO E INICIAL SE SOLAPA CON OTRA FILA DE LA MISMA TABLA DE TASAS.` |
 | `45_SP_CAMBIAR_TASA_BORRADOR(id tasa, ...)` / `45_SP_BORRAR_TASA_BORRADOR(id tasa)` | Cambia o borra una fila, solo si es del borrador. | `LA TASA NO ESTA EN EL BORRADOR DE POLITICA.` |
 | `45_SP_VALIDAR_BORRADOR_POLITICA()` | No cambia nada. Resultado 1: `VALIDO`/`INVALIDO` con cantidad de huecos y solapes. Resultado 2: cada rango (plazo e inicial inclusivos, en %). | `NO HAY BORRADOR DE POLITICA DE CREDITO PARA VALIDAR.` |
 | `45_SP_PUBLICAR_BORRADOR_POLITICA()` | Valida; si hay huecos o solapes no cambia nada. Si está completo: la vigente pasa a `HISTORICA`, el borrador a `VIGENTE`, con quién y cuándo. | `NO SE PUBLICA: LA TABLA DE TASAS TIENE n HUECO(S) Y m SOLAPE(S). VEA LA VALIDACION.` |
-| `45_SP_LEER_POLITICA_VIGENTE()` / `45_SP_LEER_BORRADOR_POLITICA()` | Cabecera y tasas de la vigente / del borrador (sin borrador, sin filas). | — |
+| `45_SP_LEER_POLITICA_VIGENTE()` / `45_SP_LEER_BORRADOR_POLITICA()` | Cabecera y tasas de la vigente / del borrador (sin borrador, sin filas). La cabecera termina en `CAPACIDAD_PCT`. | — |
 
 Reglas de validación de huecos: el plazo cubre 1..`PLAZO_MAXIMO_MESES` y la inicial cubre `INICIAL_MINIMA_PCT`..100. Los rangos son `[min, max)`; el 100 % solo queda cubierto por una fila sin tope (`INICIAL_MAX` NULL). Un rango sin cubrir es `HUECO`; uno cubierto dos veces es `SOLAPE`.
 
