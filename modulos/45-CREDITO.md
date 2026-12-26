@@ -64,6 +64,9 @@ Ofertas con vigencia, por ejemplo "Navidad: 10 % de inicial".
   vez (`CK_PROMOCION_ALCANCE`).
 - `FECHA_FIN ≥ FECHA_INICIO` (`CK_PROMOCION_FECHAS`).
 - Tiene su propia matriz de tasas.
+- Auditoría: alta (`ID_EMPLEADO_CREA`, `FECHA_CREACION`); última activación o desactivación
+  (`ID_EMPLEADO_ESTADO`, `FECHA_ESTADO`); `FECHA_ULTIMO_CAMBIO` marca toda escritura de los
+  procedimientos de promociones.
 
 ### TASAS_CREDITO
 
@@ -413,6 +416,40 @@ Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los inter
 - Pase a producción: `db/pase-reglas-credito.sh` (guía `db/PASE-REGLAS-CREDITO.md`); tras el pase la base no tiene tasas hasta que el dueño publique desde la app. Ensayo en la copia del laboratorio: respaldo, re-ejecución sin cambios, plan B (esquema y grants idénticos al previo), rollback dos veces sobre copia post-pase y smoke de app.
 - Pase a producción del techo (techo-credito T3): `db/pase-techo-credito.sh` (guía `db/PASE-TECHO-CREDITO.md`). Migración `db/migraciones/2027-01-01-techo-credito.sql`: recrea `45_SP_TOPE_CREDITO_CLIENTE` y `45_SP_FIJAR_TOPE_CREDITO_CLIENTE` con `LIMITE_CLIENTE` de la política vigente; no agrega columnas ni permisos. Exige reglas y topes ya aplicados; el paso de grants debe dejar los EXECUTE de cada cuenta `balbu_app` y `PERMISO_POR_RUTINA` como estaban. Rollback `2027-01-01-techo-credito-rollback.sql` (se niega si el límite vigente no es 100000). Prueba offline: `db/test-pase-techo-credito-offline.py`.
 - Capacidad de pago editable (capacidad-credito T3): `db/pase-capacidad-credito.sh` (guía `db/PASE-CAPACIDAD-CREDITO.md`). Migración `db/migraciones/2027-01-02-capacidad-credito.sql`: `POLITICAS_CREDITO.CAPACIDAD_PCT` (1..100, 30 por defecto) y recrea seis rutinas (monto máximo, condiciones, alta, editar con 11 parámetros, leer y crear borrador); no agrega permisos ni procedimientos. Exige techo, reglas y topes ya aplicados; el paso de grants debe dejar los EXECUTE de cada cuenta `balbu_app` como estaban. Rollback `2027-01-02-capacidad-credito-rollback.sql` (se niega si cualquier política tiene un % distinto de 30). Prueba offline: `db/test-pase-capacidad-credito-offline.py`.
+
+## Promociones desde la app (T1 promociones-credito)
+
+Una promoción nace `INACTIVA`. Se administra con `CREDITO_POLITICAS` (GERENTE y ADMIN). Migración:
+`db/migraciones/2027-01-03-promociones-credito.sql`; vuelta atrás: `...-rollback.sql`, que se niega si alguna
+promoción tiene `FECHA_ULTIMO_CAMBIO` (la creó o cambió un procedimiento nuevo: quitar esa auditoría es decisión
+del propietario). Prueba: `db/test-promociones-credito.sh`.
+
+| Procedimiento | Qué hace | Errores principales (exactos) |
+|---|---|---|
+| `45_SP_CREAR_PROMOCION(nombre, inicio, fin, categoría, producto, inicial mínima, plazo máximo)` | Alta inactiva; devuelve `ID_PROMOCION`. Inicial o plazo en NULL = los de la política. | `EL NOMBRE DE LA PROMOCION ES OBLIGATORIO.`; `LA PROMOCION ES DE UN PRODUCTO O DE UNA CATEGORIA, NO DE LAS DOS.`; `EL PRODUCTO NO EXISTE.`; `LA FECHA DE FIN ES ANTERIOR A LA DE INICIO.` |
+| `45_SP_EDITAR_PROMOCION(id, mismos campos)` | Cambia los datos. Solo si está inactiva y sin uso. | `LA PROMOCION YA FUE USADA EN UN CREDITO; SOLO SE PUEDE DESACTIVAR O ACORTAR.`; `DESACTIVE LA PROMOCION ANTES DE CAMBIARLA.` |
+| `45_SP_AGREGAR_TASA_PROMOCION(id, plazo desde, plazo hasta, inicial desde, inicial hasta, tasa)` / `45_SP_CAMBIAR_TASA_PROMOCION(id tasa, ...)` / `45_SP_BORRAR_TASA_PROMOCION(id tasa)` | Tabla propia de la promoción; mismos límites y solape que la de la política. | `LA TASA NO ESTA EN UNA PROMOCION.`; el solape: `EL RANGO DE PLAZO E INICIAL SE SOLAPA...` |
+| `45_SP_VALIDAR_PROMOCION(id)` | No cambia nada. Resultado 1: `VALIDO`/`INVALIDO` con HUECOS, SOLAPES y PROMOCIONES_SOLAPADAS. Resultado 2: cada problema. | `LA PROMOCION NO EXISTE.` |
+| `45_SP_ACTIVAR_PROMOCION(id)` | Activa si cumple lo de abajo; guarda quién y cuándo. | `LA PROMOCION YA VENCIO; NO SE PUEDE ACTIVAR.`; `SE PISA CON LA PROMOCION <id> (<nombre>).`; `NO SE ACTIVA: LA TABLA DE TASAS TIENE n HUECO(S) Y m SOLAPE(S). VEA LA VALIDACION.` |
+| `45_SP_DESACTIVAR_PROMOCION(id)` | Pasa a inactiva, también si ya se usó. Guarda quién y cuándo. | `LA PROMOCION YA ESTA INACTIVA.` |
+| `45_SP_ACORTAR_PROMOCION(id, nueva fecha de fin)` | Adelanta el fin (entre el inicio y el fin actual, sin incluirlo). Permitido aunque esté usada o activa. | `ACORTAR SOLO PUEDE ADELANTAR LA FECHA DE FIN.`; `LA NUEVA FECHA DE FIN ES ANTERIOR AL INICIO.` |
+| `45_SP_BORRAR_PROMOCION(id)` | Borra una inactiva que nunca se usó, con sus tasas. | `LA PROMOCION YA FUE USADA EN UN CREDITO; NO SE PUEDE BORRAR.`; `DESACTIVE LA PROMOCION ANTES DE BORRARLA.` |
+| `45_SP_LISTAR_PROMOCIONES()` | Todas, con VIGENCIA `INACTIVA` / `FUTURA` / `VIGENTE` / `VENCIDA`, ALCANCE y USADA. | — |
+| `45_SP_LEER_PROMOCION(id)` | Cabecera (con auditoría y USADA) y tabla propia. | `LA PROMOCION NO EXISTE.` |
+
+Reglas:
+
+- **Usada**: alguna línea financiada (`FINANCIAMIENTO_LINEAS.ID_PROMOCION`) la referencia.
+- **Cambios**: datos, tabla y borrado exigen promoción inactiva y sin uso (una activa ya está en vigor).
+  Desactivar y acortar siempre son válidos.
+- **Activar** (`45_SP_ACTIVAR_PROMOCION`): no vencida; sin pisarse con otra `ACTIVA` del mismo nivel (mismo
+  producto, misma categoría o ambas generales; fechas inclusivas). Niveles distintos pueden solaparse: manda la
+  prioridad producto > categoría > general (`45_SP_CONDICIONES_CREDITO`, sin cambios). Con tabla propia, debe
+  cubrir sin huecos ni solapes plazo 1..plazo máximo efectivo e inicial mínima efectiva..100 (mismas reglas
+  semiabiertas que el borrador de política). Efectivo = el valor de la promoción o, si es NULL, el de la
+  política vigente. Sin tabla propia, es válida.
+- Auxiliares internos (sin permiso propio): `45_SP_CALCULAR_CHOQUES_PROMOCION`, `45_SP_VALIDAR_DATOS_PROMOCION`,
+  `45_SP_PUEDE_CAMBIAR_PROMOCION`. Reutiliza `45_SP_EMPLEADO_SESION_POLITICA` y `45_SP_VALIDAR_TASA_BORRADOR`.
 
 ## Permisos
 
