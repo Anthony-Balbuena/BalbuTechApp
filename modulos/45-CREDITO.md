@@ -386,6 +386,12 @@ Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los inter
   `+ 0.01` %), así que la app convierte y muestra lo mismo que guarda.
 - Aumento por plazo: se edita en la misma pantalla. El borrador de la primera publicación desde la app
   arranca en 0 puntos (S4).
+- Limite general (`LIMITE_CLIENTE`, techo de deuda total por cliente): "Ver politica vigente" y el formulario
+  de "Cambiar valores de la politica" lo muestran como "Limite general de credito (techo de deuda por cliente)".
+  Si el valor cambia, la pantalla muestra `Limite general de credito (techo de deuda por cliente): RD$<antes> ->
+  RD$<despues>` y pide `Confirmar el cambio del limite general? (s/n):`. "n" imprime `Cambio cancelado: el
+  borrador sigue igual.` y no llama a la base; "s" guarda con `45_SP_EDITAR_BORRADOR_POLITICA`. Sin cambio no hay
+  confirmación. Montos sin separador de miles, como el resto de la pantalla (`RD$100000.00`). Solo `CREDITO_POLITICAS`.
 - Validar lista cada hueco o solape con su rango (`HUECO: plazo 7 a 12 meses, inicial 20% a 49.99%`).
   Publicar rechazado muestra el conteo de la base (`NO SE PUBLICA: ... n HUECO(S) Y m SOLAPE(S)...`) y después
   la lista. Los errores de la base (solape, CHECK de rango) se muestran tal cual.
@@ -448,6 +454,7 @@ monto de "Se le puede fiar" sigue al tope manual, y el perfil muestra categoría
 VENDEDOR con el hash del admin) y cubre: VENDEDOR no ve la opción; GERENTE la ve; ver la vigente; crear el
 borrador con aumento 0; cambiar la mora solo en el borrador; agregar tasas, con el solape y el CHECK de la base
 tal cual; borrar y cambiar una tasa; validar con la lista exacta de huecos; publicar rechazado (conteo y lista);
-publicar completo (la vigente nueva, la anterior queda histórica); descartar. Al salir restaura la vigente
+publicar completo (la vigente nueva, la anterior queda histórica); descartar; cambiar el límite general con
+confirmación ("n" lo deja igual, "s" lo guarda, sin cambio no pregunta). Al salir restaura la vigente
 original y borra la política de prueba (compara una foto de POLITICAS_CREDITO y TASAS_CREDITO). Solo
 `BALBU_TECH_TEST_LAB` (127.0.0.1:3310).

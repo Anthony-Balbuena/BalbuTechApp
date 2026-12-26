@@ -282,7 +282,8 @@ void mostrarPolitica(const string &titulo, const Politica &p, const vector<Tasa>
     cout << "\n--- " << titulo << " ---" << endl;
     cout << "Inicial minima: " << formatoPct(aCentesimas(p.inicialMin)) << "%" << endl;
     cout << "Plazo maximo: " << p.plazoMax << " meses" << endl;
-    cout << "Limite general por cliente: RD$" << formatearMonto(aCentesimas(p.limite)) << endl;
+    cout << "Limite general de credito (techo de deuda por cliente): RD$" << formatearMonto(aCentesimas(p.limite))
+         << endl;
     cout << "Topes por categoria: favorable RD$" << formatearMonto(aCentesimas(p.topeFav))
          << " | estandar RD$" << formatearMonto(aCentesimas(p.topeEst))
          << " | elevado RD$" << formatearMonto(aCentesimas(p.topeEle)) << endl;
@@ -358,7 +359,10 @@ void cambiarValoresUI(const Politica &b)
     Formulario f;
     agregarCampo(f, "Inicial minima (%)", b.inicialMin, formatoPct(aCentesimas(b.inicialMin)), 2, false);
     agregarCampo(f, "Plazo maximo (meses)", b.plazoMax, b.plazoMax, 0, true);
-    agregarCampo(f, "Limite general por cliente (RD$)", b.limite, formatearMonto(aCentesimas(b.limite)), 2, false);
+    // El limite general es el techo de deuda por cliente (LIMITE_CLIENTE): si cambia, se confirma.
+    const size_t posLimite = f.size();
+    agregarCampo(f, "Limite general de credito (techo de deuda por cliente, RD$)", b.limite,
+                 formatearMonto(aCentesimas(b.limite)), 2, false);
     agregarCampo(f, "Tope favorable (RD$)", b.topeFav, formatearMonto(aCentesimas(b.topeFav)), 2, false);
     agregarCampo(f, "Tope estandar (RD$)", b.topeEst, formatearMonto(aCentesimas(b.topeEst)), 2, false);
     agregarCampo(f, "Tope elevado (RD$)", b.topeEle, formatearMonto(aCentesimas(b.topeEle)), 2, false);
@@ -367,6 +371,16 @@ void cambiarValoresUI(const Politica &b)
     agregarCampo(f, "Aumento por plazo (puntos)", b.incPuntos, formatoTasa(b.incPuntos), 6, false);
     agregarCampo(f, "Aumento por plazo cada (meses)", b.incMeses, b.incMeses, 0, true);
     pedirTodos(f);
+    const Centavos limiteAntes = aCentesimas(b.limite);
+    const Centavos limiteDespues = aCentesimas(f[posLimite].valor);
+    if (limiteAntes != limiteDespues) {
+        cout << "Limite general de credito (techo de deuda por cliente): RD$" << formatearMonto(limiteAntes)
+             << " -> RD$" << formatearMonto(limiteDespues) << endl;
+        if (!confirmar("Confirmar el cambio del limite general? (s/n): ")) {
+            cout << "Cambio cancelado: el borrador sigue igual." << endl;
+            return;
+        }
+    }
     vector<Arg> args;
     for (const CampoFormulario &campo : f) args.push_back(campo.valor);
     llamar("CALL 45_SP_EDITAR_BORRADOR_POLITICA(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", args, {"RESULTADO"});
