@@ -60,8 +60,14 @@ anterior queda con `VIGENTE = NULL`.
 Ofertas con vigencia, por ejemplo "Navidad: 10 % de inicial".
 
 - Sus campos en `NULL` heredan de la política.
-- Alcance: todo, una categoría o un producto, nunca categoría y producto a la
-  vez (`CK_PROMOCION_ALCANCE`).
+- Alcance: general, una categoría, una marca o un producto; como máximo uno
+  (`CK_PROMOCION_ALCANCE`). Prioridad: producto > marca > categoría > general.
+- `45_SP_CREAR_PROMOCION_V2` y `45_SP_EDITAR_PROMOCION_V2` agregan `ID_MARCA` al final;
+  las firmas anteriores se conservan y editar una promoción de marca exige V2.
+  `45_SP_LISTAR_MARCAS_PROMOCION()` devuelve marcas activas (ID y nombre). LISTAR y LEER
+  conservan sus columnas previas y agregan `ID_MARCA` al final de la cabecera.
+- Migración: `db/migraciones/2027-01-04-promociones-marca.sql`; su rollback se niega
+  si alguna promoción conserva una marca. El monto máximo sigue usando solo la política.
 - `FECHA_FIN ≥ FECHA_INICIO` (`CK_PROMOCION_FECHAS`).
 - Tiene su propia matriz de tasas.
 - Auditoría: alta (`ID_EMPLEADO_CREA`, `FECHA_CREACION`); última activación o desactivación
