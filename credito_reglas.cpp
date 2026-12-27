@@ -614,11 +614,11 @@ void editarBorradorUI()
 // ---------------------------------------------------------------------------
 // Promociones de credito (odd promociones-credito, T2 / S1-S4, S6). Toda regla la decide la base
 // (45_SP_*_PROMOCION); aqui solo se piden datos, se muestran rangos humanos y los mensajes de la
-// base tal cual. Alcance: 1 general, 2 categoria, 3 producto (la app muestra los IDs).
+// base tal cual. Alcance: 1 general, 2 categoria, 3 producto, 4 marca.
 // ---------------------------------------------------------------------------
 
 struct Promocion {
-    string id, nombre, inicio, fin, estado, vigencia, alcance, idProducto, idCategoria, nombreAlcance;
+    string id, nombre, inicio, fin, estado, vigencia, alcance, idProducto, idCategoria, idMarca, nombreAlcance;
     string inicialMin, plazoMax, idEmpCrea, fechaCreacion, idEmpEstado, fechaEstado;
     bool usada = false;
 };
@@ -655,18 +655,18 @@ string pedirFecha(const string &mensaje, const string &porDefecto, bool obligato
     }
 }
 
-// Alcance: 1 general, 2 categoria, 3 producto. Enter = el actual (al editar); sin actual es obligatorio.
+// Enter = el alcance actual (al editar); sin actual es obligatorio.
 string pedirAlcance(const string &actual)
 {
-    const string mensaje = actual.empty() ? "Alcance (1 = general, 2 = categoria, 3 = producto): "
-                                          : "Alcance (1 = general, 2 = categoria, 3 = producto) [" + actual + "]: ";
+    const string mensaje = actual.empty() ? "Alcance (1 = general, 2 = categoria, 3 = producto, 4 = marca): "
+                                          : "Alcance (1 = general, 2 = categoria, 3 = producto, 4 = marca) [" + actual + "]: ";
     for (;;) {
         const string texto = recortar(leerDatoSeguro(mensaje));
         if (!cin) throw CancelarOperacionException();
         if (texto.empty() && !actual.empty()) return actual;
-        if (texto == "1" || texto == "2" || texto == "3") return texto;
+        if (texto == "1" || texto == "2" || texto == "3" || texto == "4") return texto;
         if (texto.empty()) cout << ROJO << "Dato obligatorio." << RESET << endl;
-        else cout << ROJO << "Valor invalido: elija 1, 2 o 3." << RESET << endl;
+        else cout << ROJO << "Valor invalido: elija 1, 2, 3 o 4." << RESET << endl;
     }
 }
 
@@ -684,10 +684,11 @@ Arg inicialGuardada(const string &texto)
     return formatearMonto(aCentesimas(texto));
 }
 
-// Producto o categoria con su nombre y su ID (la base lo devuelve en NOMBRE_ALCANCE).
+// Producto, marca o categoria con su nombre y su ID (la base lo devuelve en NOMBRE_ALCANCE).
 string alcanceHumano(const Promocion &p)
 {
     if (!p.idProducto.empty()) return "Producto: " + p.nombreAlcance + " (#" + p.idProducto + ")";
+    if (!p.idMarca.empty()) return "Marca: " + p.nombreAlcance + " (#" + p.idMarca + ")";
     if (!p.idCategoria.empty()) return "Categoria: " + p.nombreAlcance + " (#" + p.idCategoria + ")";
     return "General";
 }
@@ -717,6 +718,7 @@ void leerPromocion(const string &id, Promocion &p, vector<Tasa> &tasas)
             p.idCategoria = columna(r.get(), "ID_CATEGORIA");
             p.inicialMin = columna(r.get(), "INICIAL_MINIMA_PCT");
             p.plazoMax = columna(r.get(), "PLAZO_MAXIMO_MESES");
+            p.idMarca = columna(r.get(), "ID_MARCA");
             p.idEmpCrea = columna(r.get(), "ID_EMPLEADO_CREA");
             p.fechaCreacion = columna(r.get(), "FECHA_CREACION");
             p.idEmpEstado = columna(r.get(), "ID_EMPLEADO_ESTADO");
@@ -749,6 +751,7 @@ vector<Promocion> leerPromociones()
             p.idCategoria = columna(r.get(), "ID_CATEGORIA");
             p.inicialMin = columna(r.get(), "INICIAL_MINIMA_PCT");
             p.plazoMax = columna(r.get(), "PLAZO_MAXIMO_MESES");
+            p.idMarca = columna(r.get(), "ID_MARCA");
             p.usada = columna(r.get(), "USADA") == "1";
             p.nombreAlcance = columna(r.get(), "NOMBRE_ALCANCE");
             p.alcance = alcanceHumano(p);
@@ -977,13 +980,48 @@ optional<CategoriaLista> elegirCategoria()
     }
 }
 
+// Lista numerada de marcas activas, filtrada por nombre.
+optional<CategoriaLista> elegirMarca()
+{
+    for (;;) {
+        const string texto = recortar(leerDatoSeguro("Marca a buscar (Enter = todas): "));
+        if (!cin) throw CancelarOperacionException();
+        vector<CategoriaLista> lista;
+        unique_ptr<sql::PreparedStatement> s(globalCon->prepareStatement("CALL 45_SP_LISTAR_MARCAS_PROMOCION()"));
+        {
+            unique_ptr<sql::ResultSet> r(s->executeQuery());
+            while (r->next()) {
+                CategoriaLista marca;
+                marca.id = columna(r.get(), "ID_MARCA");
+                marca.nombre = columna(r.get(), "NOMBRE");
+                if (texto.empty() || contieneTexto(marca.nombre, texto)) lista.push_back(marca);
+            }
+        }
+        drenarResultados(s.get());
+        if (lista.empty()) {
+            cout << ROJO << "Sin marcas para '" << texto << "'. Pruebe otra busqueda." << RESET << endl;
+            continue;
+        }
+        const size_t visibles = min(lista.size(), LIMITE_LISTA);
+        for (size_t i = 0; i < visibles; ++i)
+            cout << "  " << i + 1 << ". " << lista[i].nombre << " (#" << lista[i].id << ")" << endl;
+        avisoLimite(lista.size());
+        const long n = leerNumeroLista("Numero de la marca (Enter = cancelar): ", visibles);
+        if (n == 0) return nullopt;
+        if (n < 0) continue;
+        const CategoriaLista &elegida = lista[static_cast<size_t>(n) - 1];
+        cout << VERDE << "Marca: " << elegida.nombre << " (#" << elegida.id << ")" << RESET << endl;
+        return elegida;
+    }
+}
+
 void crearPromocionUI()
 {
     const string nombre = pedirTexto("Nombre de la promocion: ", "", true);
     const string inicio = pedirFecha("Desde (YYYY-MM-DD): ", "", true);
     const string fin = pedirFecha("Hasta (YYYY-MM-DD): ", "", true);
     const string alcance = pedirAlcance("");
-    Arg categoria, producto;
+    Arg categoria, producto, marca;
     if (alcance == "2") {
         const auto elegida = elegirCategoria();
         if (!elegida) {
@@ -1000,11 +1038,20 @@ void crearPromocionUI()
         }
         producto = elegido->id;
     }
+    if (alcance == "4") {
+        const auto elegida = elegirMarca();
+        if (!elegida) {
+            cout << "Operacion cancelada: no se creo la promocion." << endl;
+            return;
+        }
+        marca = elegida->id;
+    }
     const string inicial = pedirDato("Inicial minima (%, Enter = de la politica): ", "", false, false, 2, false);
     const string plazo = pedirDato("Plazo maximo (meses, Enter = de la politica): ", "", false, false, 0, true);
-    const auto fila = llamar("CALL 45_SP_CREAR_PROMOCION(?, ?, ?, ?, ?, ?, ?)",
-                             {nombre, inicio, fin, categoria, producto, inicialGuardada(inicial), valorOpcional(plazo)},
-                             {"ID_PROMOCION"});
+    vector<Arg> args{nombre, inicio, fin, categoria, producto, inicialGuardada(inicial), valorOpcional(plazo)};
+    if (marca) args.push_back(marca);
+    const auto fila = llamar(marca ? "CALL 45_SP_CREAR_PROMOCION_V2(?, ?, ?, ?, ?, ?, ?, ?)"
+                                   : "CALL 45_SP_CREAR_PROMOCION(?, ?, ?, ?, ?, ?, ?)", args, {"ID_PROMOCION"});
     if (fila.empty()) {
         cout << ROJO << "La base no devolvio la promocion creada." << RESET << endl;
         return;
@@ -1014,17 +1061,17 @@ void crearPromocionUI()
 }
 
 // Enter en nombre, fechas, alcance o inicial/plazo deja el valor actual. Alcance: Enter = el actual;
-// si el alcance no cambia, pregunta si cambia el producto o la categoria (Enter = no). "-" quita la
+// si el alcance no cambia, pregunta si cambia el producto, categoria o marca (Enter = no). "-" quita la
 // inicial o el plazo propios (de la politica).
 void editarPromocionUI(const Promocion &p)
 {
     const string nombre = pedirTexto("Nombre [" + p.nombre + "]: ", p.nombre, false);
     const string inicio = pedirFecha("Desde (YYYY-MM-DD) [" + p.inicio + "]: ", p.inicio, false);
     const string fin = pedirFecha("Hasta (YYYY-MM-DD) [" + p.fin + "]: ", p.fin, false);
-    const string alcanceActual = p.idProducto.empty() ? (p.idCategoria.empty() ? "1" : "2") : "3";
+    const string alcanceActual = !p.idProducto.empty() ? "3" : !p.idMarca.empty() ? "4" : !p.idCategoria.empty() ? "2" : "1";
     const string alcance = pedirAlcance(alcanceActual);
     const bool cambiaAlcance = alcance != alcanceActual;
-    Arg categoria, producto; // NULL = sin categoria o sin producto (general)
+    Arg categoria, producto, marca; // NULL = sin ese alcance
     if (alcance == "2") {
         if (!cambiaAlcance && !confirmar("Cambiar la categoria " + p.nombreAlcance + " (#" + p.idCategoria + ")? (s/n) [n]: ")) {
             categoria = p.idCategoria;
@@ -1048,13 +1095,27 @@ void editarPromocionUI(const Promocion &p)
             producto = elegido->id;
         }
     }
+    if (alcance == "4") {
+        if (!cambiaAlcance && !confirmar("Cambiar la marca " + p.nombreAlcance + " (#" + p.idMarca + ")? (s/n) [n]: ")) {
+            marca = p.idMarca;
+        } else {
+            const auto elegida = elegirMarca();
+            if (!elegida) {
+                cout << "Operacion cancelada: no se cambio nada." << endl;
+                return;
+            }
+            marca = elegida->id;
+        }
+    }
     const string iniActual = p.inicialMin.empty() ? "-" : formatoPct(aCentesimas(p.inicialMin));
     const string plzActual = p.plazoMax.empty() ? "-" : p.plazoMax;
     const string ini = pedirDato("Inicial minima (%, - = de la politica) [" + iniActual + "]: ", iniActual, false, true, 2, false);
     const string plz = pedirDato("Plazo maximo (meses, - = de la politica) [" + plzActual + "]: ", plzActual, false, true, 0, true);
-    llamar("CALL 45_SP_EDITAR_PROMOCION(?, ?, ?, ?, ?, ?, ?, ?)",
-           {p.id, nombre, inicio, fin, categoria, producto, inicialGuardada(ini), valorOpcional(plz)},
-           {"ID_PROMOCION"});
+    vector<Arg> args{p.id, nombre, inicio, fin, categoria, producto, inicialGuardada(ini), valorOpcional(plz)};
+    const bool usaV2 = !p.idMarca.empty() || marca.has_value();
+    if (usaV2) args.push_back(marca);
+    llamar(usaV2 ? "CALL 45_SP_EDITAR_PROMOCION_V2(?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                 : "CALL 45_SP_EDITAR_PROMOCION(?, ?, ?, ?, ?, ?, ?, ?)", args, {"ID_PROMOCION"});
     cout << VERDE << "Promocion editada: #" << p.id << "." << RESET << endl;
     mostrarAlcanceUI(p.id);
 }

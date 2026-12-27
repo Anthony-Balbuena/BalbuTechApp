@@ -462,12 +462,12 @@ Reglas:
 
 - Ventas → Reglas de credito → **Promociones** (solo `CREDITO_POLITICAS`: ADMIN y GERENTE; VENDEDOR no ve
   Reglas de credito). Menú: Listar promociones; Crear promocion; Ver o administrar una promocion (pide el ID).
-- **Listar**: ID, nombre, desde y hasta (YYYY-MM-DD), alcance (`General`, `Categoria #<id>`, `Producto #<id>`),
+- **Listar**: ID, nombre, desde y hasta (YYYY-MM-DD), alcance (general, categoría, producto o marca),
   inicial/plazo (`inicial 30%, plazo 6 meses` o `de la politica`), estado (`INACTIVA`, `FUTURA`, `VIGENTE`,
-  `VENCIDA`, de `VIGENCIA`) y si fue usada (`Si`/`No`). Sin filas: `No hay promociones.`. El alcance muestra el nombre del producto o categoría y su ID, devueltos por los procedimientos de lectura;
+  `VENCIDA`, de `VIGENCIA`) y si fue usada (`Si`/`No`). Sin filas: `No hay promociones.`. El alcance muestra el nombre del producto, categoría o marca y su ID, devueltos por los procedimientos de lectura;
   `balbu_app` no necesita SELECT directo sobre PRODUCTOS.
 - **Crear** (queda inactiva): nombre, desde y hasta (YYYY-MM-DD; formato mal = `Formato invalido: use
-  YYYY-MM-DD`), alcance 1 general / 2 categoría / 3 producto (se elige con los selectores de abajo; ya no se
+  YYYY-MM-DD`), alcance 1 general / 2 categoría / 3 producto / 4 marca (se elige con los selectores de abajo; ya no se
   escribe el ID), inicial mínima y plazo máximo (Enter = los de la política). Mensaje: `Promocion creada: #<id>
   (inactiva).` seguido de `Alcance: ...`.
 - **Selector de producto** (alcance 3; `SP_CONSULTAR_PRODUCTOS_FILTRADO`, modo `EXCLUIR` como la venta; solo
@@ -480,13 +480,16 @@ Reglas:
 - **Selector de categoría** (alcance 2; `SP_LISTAR_CATEGORIAS`, `CATEGORIAS_VER`; solo `ACTIVO`): `Categoria a
   buscar (Enter = todas)` filtra por nombre; lista `N. nombre (#<id>)`; `Numero de la categoria (Enter =
   cancelar)`; elegida: `Categoria: <nombre> (#<id>)`.
+- **Selector de marca** (alcance 4; `45_SP_LISTAR_MARCAS_PROMOCION`, `CREDITO_POLITICAS`; solo `ACTIVA`):
+  `Marca a buscar (Enter = todas)` filtra por nombre; lista `N. nombre (#<id>)`; `Numero de la marca (Enter =
+  cancelar)`; elegida: `Marca: <nombre> (#<id>)`. La promoción aplica a los productos de esa marca.
 - Listas largas: se muestran 20 filas (productos incluyen `Coincidencias: N`) y `Se muestran las primeras 20 de N. Refine la busqueda
   para ver las demas.`. Sin paginar: el usuario afina el texto.
-- Sin grants ni procedimientos nuevos: `balbu_app` ya tiene `EXECUTE` sobre `SP_CONSULTAR_PRODUCTOS_FILTRADO` y
-  `SP_LISTAR_CATEGORIAS` (`db/grant-minimos.sql`).
+- `balbu_app` usa `EXECUTE` sobre `SP_CONSULTAR_PRODUCTOS_FILTRADO`, `SP_LISTAR_CATEGORIAS` y el lector de marcas
+  (`db/grant-minimos.sql`).
 - **Ver o administrar** (por ID): submenú con Ver datos y tabla de tasas (con `Sin tabla propia: usa la tabla de la
   politica vigente.` si no tiene); Editar datos (Enter conserva nombre, fechas y alcance; el alcance usa los mismos
-  selectores: si no cambia, `Cambiar el producto <nombre> (#<id>)? (s/n) [n]` o la categoría; `-` devuelve inicial/plazo
+  selectores: si no cambia, `Cambiar el producto <nombre> (#<id>)? (s/n) [n]` o la categoría o marca; `-` devuelve inicial/plazo
   a la política); Agregar, Cambiar y Borrar tasa (mismos rangos inclusivos que la política); Validar; Activar;
   Desactivar; Acortar fecha de fin; Borrar; Volver.
 - **Validar**: `Promocion VALIDA: sin huecos, solapes ni promociones pisadas.` o `Promocion INVALIDA: h hueco(s), s
@@ -498,7 +501,9 @@ Reglas:
   pide desactivarla antes (mensaje de la base). Acortar solo adelanta. Los errores de la base se muestran tal cual.
 - Procedimientos que llama la app (`CREDITO_POLITICAS`, `EXECUTE` para `balbu_app` en `db/grant-minimos.sql`):
   los 12 públicos de la tabla de arriba (`LISTAR`, `LEER`, `CREAR`, `EDITAR`, tres de tasas, `VALIDAR`, `ACTIVAR`,
-  `DESACTIVAR`, `ACORTAR`, `BORRAR`). Código: `credito_reglas.cpp` (`promocionesUI`).
+  `DESACTIVAR`, `ACORTAR`, `BORRAR`); `CREAR_PROMOCION_V2` y `EDITAR_PROMOCION_V2` se usan para crear o editar
+  alcance de marca (incluido cambiar desde marca), con `ID_MARCA` al final. Los demás alcances conservan los
+  procedimientos anteriores. Código: `credito_reglas.cpp` (`promocionesUI`).
 - Prueba: `db/test-promociones-credito-app.sh` (FIFO; fixtures `ZZ PROM APP`, que borra al salir; compara una
   foto de las promociones ajenas). Solo `BALBU_TECH_TEST_LAB` (127.0.0.1:3310).
 
