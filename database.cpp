@@ -23,7 +23,7 @@ static string envOr(const char *name, const string &dflt) {
 
 void inicializarConexion() {
     try {
-        // En Docker: DB_HOST=db (ver .env). En Windows local: DB_HOST=127.0.0.1.
+        // Local: DB_HOST=127.0.0.1 (ver .env).
         string host = envOr("DB_HOST", "127.0.0.1");
         string port = envOr("DB_PORT", "3306");
         // (19/10/2026) Sin credenciales por defecto: viven solo en .env.

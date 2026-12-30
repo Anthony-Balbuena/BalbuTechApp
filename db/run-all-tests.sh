@@ -98,13 +98,9 @@ case "$DB_NAME" in
         ;;
 esac
 
-# 5. Host: dentro del contenedor se usa 'db'; fuera, 127.0.0.1.
+# 5. Host: si quien llama no fijo DB_HOST, se usa la base local.
 if [ -z "$CALLER_DB_HOST" ]; then
-    if [ -f /.dockerenv ]; then
-        DB_HOST="${DB_HOST:-db}"
-    else
-        DB_HOST="127.0.0.1"
-    fi
+    DB_HOST="127.0.0.1"
 fi
 DB_PORT="${DB_PORT:-3306}"
 export DB_NAME DB_HOST DB_PORT

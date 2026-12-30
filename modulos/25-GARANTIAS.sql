@@ -788,7 +788,7 @@ columnas y FKs de esta seccion viven dentro del CREATE TABLE de cada tabla (ver
 --       -> CREATE TABLE RECLAMOS_GARANTIAS, arriba en este archivo.
 --
 -- Consecuencia, dicha de frente: el import es para base FRESCA (ver
--- README-DOCKER.md). Una base vieja que no tenga esas columnas ya no se pone al
+-- README.md). Una base vieja que no tenga esas columnas ya no se pone al
 -- dia corriendo este modulo: hay que recrearla o migrarla a mano.
 
 -- ---------------------------------------------------------------------------

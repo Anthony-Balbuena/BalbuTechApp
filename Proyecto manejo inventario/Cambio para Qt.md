@@ -329,7 +329,7 @@ solo hay que preverlo en el contrato del repositorio desde el principio.
 
 ### Fase 2 — PoC de Qt
 
-- [ ] CMake + Qt 6.8 LTS en Windows (Docker queda solo para la base).
+- [ ] CMake + Qt 6.8 LTS en Windows.
 - [ ] Pantalla de login + módulo Clientes.
 - [ ] Reusar el mismo servicio de la Fase 1.
 - [ ] Medir el esfuerzo real de una pantalla.
@@ -358,7 +358,6 @@ Analogía: hoy el cocinero cocina en la mesa del cliente. Separar la cocina perm
 - **Reescritura big-bang:** 8.600 líneas de golpe es la forma más segura de perder el proyecto.
 - **Copiar la lógica a la pantalla Qt:** quedan dos versiones que se desincronizan.
 - **Dejar que el render fije el alcance:** muestra gráficos y dashboards que hoy no existen en los datos. La primera versión debe ser funcional, no bonita.
-- **Correr Qt dentro del contenedor:** la GUI necesita escritorio. Docker se queda para la base; Qt se compila en Windows.
 - **Empezar antes de cerrar la seguridad:** no mezclar una reescritura de UI con trabajo sin commitear.
 
 ## Decisiones pendientes
