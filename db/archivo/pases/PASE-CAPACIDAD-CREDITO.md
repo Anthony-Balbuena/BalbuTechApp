@@ -23,8 +23,8 @@ cd ~/Desktop/BalbuTechApp
 git pull
 ```
 
-Este pase va **después** de los pases de topes (`db/PASE-TOPES-CREDITO.md`), de reglas (`db/PASE-REGLAS-CREDITO.md`)
-y de techo (`db/PASE-TECHO-CREDITO.md`). Si falta uno, el script se detiene sin cambiar nada.
+Este pase va **después** de los pases de topes (`db/archivo/pases/PASE-TOPES-CREDITO.md`), de reglas (`db/archivo/pases/PASE-REGLAS-CREDITO.md`)
+y de techo (`db/archivo/pases/PASE-TECHO-CREDITO.md`). Si falta uno, el script se detiene sin cambiar nada.
 
 ## Correr el pase
 
@@ -37,7 +37,7 @@ read -s -P "Clave balbu_admin: " p
 ```
 
 ```
-env DB_ADMIN_PASSWORD=$p bash db/pase-capacidad-credito.sh
+env DB_ADMIN_PASSWORD=$p bash db/archivo/pases/pase-capacidad-credito.sh
 ```
 
 Al terminar, borra la variable de la sesión:
@@ -55,7 +55,7 @@ Si ves `PREFLIGHT OK`, empieza el cambio. Si ves `ERROR` antes de eso, **no se c
 
 Mensajes que te pueden salir antes del cambio (no se cambió nada):
 
-- `falta el pase de techo`: corre primero `db/pase-techo-credito.sh`.
+- `falta el pase de techo`: corre primero `db/archivo/pases/pase-techo-credito.sh`.
 - `falta o esta a medias el pase de topes` o `falta el lote de reglas de credito`: corre primero el pase que dice.
 - `la capacidad de pago YA ESTA APLICADA`: ya se corrió antes; no hace falta nada más.
 - `estado a medias de la capacidad de pago`: **no sigas**; avísame con el texto exacto.
@@ -119,7 +119,7 @@ columna borraría ese valor y volver al 30 fijo sería una decisión tuya, con r
 ## Pruebas del control del pase (sin base)
 
 ```
-python3 db/test-pase-capacidad-credito-offline.py
+python3 db/archivo/pases/test-pase-capacidad-credito-offline.py
 ```
 
 Ejecuta el script en una carpeta temporal con clientes SQL simulados. Comprueba que el pase se detenga antes de

@@ -24,7 +24,7 @@ cd ~/Desktop/BalbuTechApp
 git pull
 ```
 
-Este pase va **después** del pase de topes (`db/PASE-TOPES-CREDITO.md`) y del pase de reglas (`db/PASE-REGLAS-CREDITO.md`). Si falta uno, el script se detiene sin cambiar nada.
+Este pase va **después** del pase de topes (`db/archivo/pases/PASE-TOPES-CREDITO.md`) y del pase de reglas (`db/archivo/pases/PASE-REGLAS-CREDITO.md`). Si falta uno, el script se detiene sin cambiar nada.
 
 ## Correr el pase
 
@@ -37,7 +37,7 @@ read -s -P "Clave balbu_admin: " p
 ```
 
 ```
-env DB_ADMIN_PASSWORD=$p bash db/pase-techo-credito.sh
+env DB_ADMIN_PASSWORD=$p bash db/archivo/pases/pase-techo-credito.sh
 ```
 
 Al terminar, borra la variable de la sesión:
@@ -55,8 +55,8 @@ Si ves `PREFLIGHT OK`, empieza el cambio. Si ves `ERROR` antes de eso, **no se c
 
 Mensajes que te pueden salir antes del cambio (no se cambió nada):
 
-- `falta o esta a medias el pase de topes`: corre primero `db/pase-topes-credito.sh`.
-- `falta el lote de reglas de credito`: corre primero `db/pase-reglas-credito.sh`.
+- `falta o esta a medias el pase de topes`: corre primero `db/archivo/pases/pase-topes-credito.sh`.
+- `falta el lote de reglas de credito`: corre primero `db/archivo/pases/pase-reglas-credito.sh`.
 - `el techo de deuda YA ESTA APLICADO`: ya se corrió antes; no hace falta nada más.
 - `estado a medias del techo de deuda`: **no sigas**; avísame con el texto exacto.
 - `debe haber exactamente 1 politica vigente`: **no sigas**; avísame.
@@ -116,7 +116,7 @@ vigente no es 100000: volver al techo fijo sería una decisión tuya, con respal
 ## Pruebas del control del pase (sin base)
 
 ```
-python3 db/test-pase-techo-credito-offline.py
+python3 db/archivo/pases/test-pase-techo-credito-offline.py
 ```
 
 Ejecuta el script en una carpeta temporal con clientes SQL simulados. Comprueba que el pase se detenga antes de

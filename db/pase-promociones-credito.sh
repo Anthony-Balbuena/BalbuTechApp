@@ -62,7 +62,7 @@ RGL_APLICADO="4|1|1|1|14|14"
 TECHO_APLICADO="0|2"
 TECHO_PENDIENTE="2|0"
 TECHO_RUTINAS=(45_SP_TOPE_CREDITO_CLIENTE 45_SP_FIJAR_TOPE_CREDITO_CLIENTE)
-# Capacidad (pase db/pase-capacidad-credito.sh): [columna | CHECK | rutinas con 0.30 | parametros de EDITAR].
+# Capacidad (pase db/archivo/pases/pase-capacidad-credito.sh): [columna | CHECK | rutinas con 0.30 | parametros de EDITAR].
 CAP_PENDIENTE="0|0|3|10"
 CAP_APLICADO="1|1|0|11"
 CAP_CON_030=(45_SP_MONTO_MAXIMO_FIAR 45_SP_CONDICIONES_CREDITO 45_SP_CREAR_FINANCIAMIENTO)
@@ -359,28 +359,28 @@ preflight() {
       (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ('45_SP_TOPE_CREDITO_CLIENTE','45_SP_FIJAR_TOPE_CREDITO_CLIENTE')))") \
     || fallo "no se pudo leer el estado del pase de topes"
   [ "$est" = "$TOPES_ESTADO_APLICADO" ] \
-    || fallo "falta o esta a medias el pase de topes (estado $est; completo=$TOPES_ESTADO_APLICADO): correr antes db/pase-topes-credito.sh"
-  log "  pase de topes (db/pase-topes-credito.sh): aplicado"
+    || fallo "falta o esta a medias el pase de topes (estado $est; completo=$TOPES_ESTADO_APLICADO): correr antes db/archivo/pases/pase-topes-credito.sh"
+  log "  pase de topes (db/archivo/pases/pase-topes-credito.sh): aplicado"
 
   # 2) Pase de reglas aplicado.
   est=$(estado_reglas) || fallo "no se pudo leer el estado del lote de reglas"
   [ "$est" = "$RGL_APLICADO" ] \
-    || fallo "falta el lote de reglas de credito (estado $est; completo=$RGL_APLICADO): correr antes db/pase-reglas-credito.sh"
-  log "  pase de reglas (db/pase-reglas-credito.sh): aplicado"
+    || fallo "falta el lote de reglas de credito (estado $est; completo=$RGL_APLICADO): correr antes db/archivo/pases/pase-reglas-credito.sh"
+  log "  pase de reglas (db/archivo/pases/pase-reglas-credito.sh): aplicado"
 
   # 3) Pase de techo aplicado.
   est=$(estado_techo) || fallo "no se pudo leer el estado del techo de deuda"
   case "$est" in
-    "$TECHO_APLICADO") log "  pase de techo (db/pase-techo-credito.sh): aplicado" ;;
-    "$TECHO_PENDIENTE") fallo "falta el pase de techo (estado $est; completo=$TECHO_APLICADO): correr antes db/pase-techo-credito.sh" ;;
+    "$TECHO_APLICADO") log "  pase de techo (db/archivo/pases/pase-techo-credito.sh): aplicado" ;;
+    "$TECHO_PENDIENTE") fallo "falta el pase de techo (estado $est; completo=$TECHO_APLICADO): correr antes db/archivo/pases/pase-techo-credito.sh" ;;
     *) fallo "estado a medias del techo de deuda ($est; completo=$TECHO_APLICADO): revisar la base antes de seguir" ;;
   esac
 
   # 4) Pase de capacidad aplicado (las promociones usan la politica con capacidad).
   est=$(estado_capacidad) || fallo "no se pudo leer el estado de la capacidad de pago"
   case "$est" in
-    "$CAP_APLICADO") log "  pase de capacidad (db/pase-capacidad-credito.sh): aplicado" ;;
-    "$CAP_PENDIENTE") fallo "falta el pase de capacidad (estado $est; completo=$CAP_APLICADO): correr antes db/pase-capacidad-credito.sh" ;;
+    "$CAP_APLICADO") log "  pase de capacidad (db/archivo/pases/pase-capacidad-credito.sh): aplicado" ;;
+    "$CAP_PENDIENTE") fallo "falta el pase de capacidad (estado $est; completo=$CAP_APLICADO): correr antes db/archivo/pases/pase-capacidad-credito.sh" ;;
     *) fallo "estado a medias de la capacidad de pago ($est; pendiente=$CAP_PENDIENTE, aplicada=$CAP_APLICADO): revisar la base antes de seguir" ;;
   esac
 

@@ -33,7 +33,7 @@ read -s -P "Clave balbu_admin: " p
 ```
 
 ```
-env DB_ADMIN_PASSWORD=$p bash db/pase-retiro-sp.sh
+env DB_ADMIN_PASSWORD=$p bash db/archivo/pases/pase-retiro-sp.sh
 ```
 
 Al terminar, borra la variable de la sesión:

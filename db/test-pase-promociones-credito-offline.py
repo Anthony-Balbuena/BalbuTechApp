@@ -260,7 +260,7 @@ class DeploymentTest(unittest.TestCase):
     def test_missing_capacidad_prerequisite_stops_before_writes(self):
         root, result, events = self.run_case('capacidad_missing')
         self.assert_failure(result, 'falta el pase de capacidad (estado 0|0|3|10; completo=1|1|0|11): '
-                                    'correr antes db/pase-capacidad-credito.sh', events, root)
+                                    'correr antes db/archivo/pases/pase-capacidad-credito.sh', events, root)
         self.assertEqual(events, [])
         self.assert_no_plan_b(result)
 
@@ -274,14 +274,14 @@ class DeploymentTest(unittest.TestCase):
     def test_missing_techo_prerequisite_stops_before_writes(self):
         root, result, events = self.run_case('techo_missing')
         self.assert_failure(result, 'falta el pase de techo (estado 2|0; completo=0|2): '
-                                    'correr antes db/pase-techo-credito.sh', events, root)
+                                    'correr antes db/archivo/pases/pase-techo-credito.sh', events, root)
         self.assertEqual(events, [])
         self.assert_no_plan_b(result)
 
     def test_missing_topes_prerequisite_stops_before_writes(self):
         root, result, events = self.run_case('topes_missing')
         self.assert_failure(result, 'falta o esta a medias el pase de topes (estado 0|0|0|0|0|0; '
-                                    'completo=3|4|3|2|1|2): correr antes db/pase-topes-credito.sh', events, root)
+                                    'completo=3|4|3|2|1|2): correr antes db/archivo/pases/pase-topes-credito.sh', events, root)
         self.assertEqual(events, [])
 
     def test_two_active_policies_stop_before_writes(self):

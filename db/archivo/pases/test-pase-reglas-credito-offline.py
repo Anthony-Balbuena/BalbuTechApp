@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the public deployment script with fake clients; never connect to a DB.
 
-Run: python3 db/test-pase-reglas-credito-offline.py
+Run: python3 db/archivo/pases/test-pase-reglas-credito-offline.py
 The fixture copies only the runner, replaces all SQL clients/helpers, and fails on
 unknown SQL. It tests orchestration, not MariaDB SQL semantics or real recovery.
 """
@@ -101,7 +101,8 @@ class DeploymentTest(unittest.TestCase):
         db, bin_dir = root / 'db', root / 'bin'
         db.mkdir()
         bin_dir.mkdir()
-        shutil.copyfile(Path(__file__).with_name('pase-reglas-credito.sh'), db / 'pase-reglas-credito.sh')
+        (db / 'archivo' / 'pases').mkdir(parents=True)
+        shutil.copyfile(Path(__file__).with_name('pase-reglas-credito.sh'), db / 'archivo' / 'pases' / 'pase-reglas-credito.sh')
         (root / 'events').write_text('')
         (db / 'migraciones').mkdir()
         for suffix, text in (('.sql', '-- MIGRATION'), ('-rollback.sql', '-- ROLLBACK')):
@@ -133,7 +134,7 @@ class DeploymentTest(unittest.TestCase):
             'GRANTS_VIA': 'clave', 'PASE_ENSAYO': '1', 'PASE_APP_CERRADA': 'SI',
             'PASE_DIR': str(root / 'output'),
         }
-        result = subprocess.run(['bash', str(db / 'pase-reglas-credito.sh')],
+        result = subprocess.run(['bash', str(db / 'archivo' / 'pases' / 'pase-reglas-credito.sh')],
                                 env=env, cwd=root, stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.stderr, '', result.stderr)

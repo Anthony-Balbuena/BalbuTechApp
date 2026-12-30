@@ -8,7 +8,7 @@ Cambia la base real `BALBU_TECH` (solo esquema de crédito, sin tocar contratos,
   agregar, cambiar y borrar sus filas de tasas. Solo `ADMIN` y `GERENTE` (permiso `CREDITO_POLITICAS`).
 - La base real hoy **no tiene tasas**: después del pase, cargas tu tabla desde la app.
 
-Se corre **una sola vez**, después del pase de topes de crédito (`db/PASE-TOPES-CREDITO.md`).
+Se corre **una sola vez**, después del pase de topes de crédito (`db/archivo/pases/PASE-TOPES-CREDITO.md`).
 Con la app cerrada y la caja cerrada en todas las PC.
 
 ## Antes
@@ -36,7 +36,7 @@ read -s -P "Clave balbu_admin: " p
 ```
 
 ```
-env DB_ADMIN_PASSWORD=$p bash db/pase-reglas-credito.sh
+env DB_ADMIN_PASSWORD=$p bash db/archivo/pases/pase-reglas-credito.sh
 ```
 
 Al terminar, borra la variable de la sesión:
@@ -54,7 +54,7 @@ Si ves `PREFLIGHT OK`, empieza el cambio. Si ves `ERROR` antes de eso, **no se c
 
 Mensajes que te pueden salir antes del cambio (no se cambió nada):
 
-- `falta o esta a medias el pase de topes`: corre primero `db/pase-topes-credito.sh`.
+- `falta o esta a medias el pase de topes`: corre primero `db/archivo/pases/pase-topes-credito.sh`.
 - `el lote de reglas YA ESTA APLICADO`: ya se corrió antes; no hace falta nada más.
 - `estado a medias del lote de reglas`: **no sigas**; avísame con el texto exacto.
 - `ya existen permisos para rutinas del lote de reglas`: se detectó un mapeo previo, incluso si tiene otro permiso o valor de `EXIGIR`. **No sigas**; hay que revisar ese estado sin sobrescribirlo.
@@ -106,7 +106,7 @@ política fue publicada desde la app (es decisión tuya, con respaldo). Úsalo s
 ## Pruebas del control del pase (sin base)
 
 ```
-python3 db/test-pase-reglas-credito-offline.py
+python3 db/archivo/pases/test-pase-reglas-credito-offline.py
 ```
 
 Ejecuta el script completo en una carpeta temporal con clientes SQL simulados. Comprueba que un mapeo previo inesperado frene antes de escribir, que los errores de huella frenen el pase, y que se conserven los caminos de respaldo con `GRANT USAGE` y permisos de rutina para ambos hosts. También comprueba el rechazo de un lote ya aplicado. No se conecta a MariaDB ni prueba una restauración real.
