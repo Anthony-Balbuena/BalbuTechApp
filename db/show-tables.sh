@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# (19/10/2026) Muestra las tablas de BALBU_TECH (task "Docker: ver tablas").
-# Uso: docker compose exec app bash db/show-tables.sh
+# (19/10/2026) Muestra las tablas de BALBU_TECH .
+# Uso: bash db/show-tables.sh
 # Usa el usuario admin de mantenimiento (DB_ADMIN_USER/DB_ADMIN_PASSWORD del .env).
 set -u
 

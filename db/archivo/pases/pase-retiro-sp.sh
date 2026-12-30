@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
-# Pase chico a produccion de BALBU_TECH: topes de credito por categoria y por cliente
-# (odd topes-credito, T1/T3, S2-S4 y S6). Migracion 2026-12-30-topes-credito.sql
-# (columnas y CHECK de topes, SP de calculo y de fijar tope), guardas, grants de
-# balbu_app (EXECUTE de 45_SP_FIJAR_TOPE_CREDITO_CLIENTE) y permisos de rutina.
+# Pase chico a produccion de BALBU_TECH: retiro de 9 SP sin uso y permisos nuevos.
 #
 # Uso (desde la carpeta del repo, una sola linea):
-#   env DB_ADMIN_PASSWORD=$p bash db/pase-topes-credito.sh
-# Guia para el dueno: db/PASE-TOPES-CREDITO.md
+#   bash db/archivo/pases/pase-retiro-sp.sh
+# Guia para el dueno: db/archivo/pases/PASE-RETIRO-SP.md
 #
-# Requiere el pase grande (db/pase-produccion.sh), el de retiro (db/pase-retiro-sp.sh)
-# y el de alineacion (db/pase-alinear-compras.sh) ya aplicados. Si falta alguno, o si el
-# tope de LIMITE_CLIENTE es menor que 100000, se detiene antes de cambiar nada. Si el
-# lote ya se aplico, tambien se detiene. Si quedo a medias, se detiene y no toca nada.
+# Requiere el pase grande ya aplicado (db/archivo/pases/pase-produccion.sh). Si falta, se
+# detiene antes de cambiar nada. Si el lote ya se aplico, tambien se detiene.
 #
 # Parametros (variables de entorno; por defecto = produccion):
 #   DB_HOST=127.0.0.1  DB_PORT=3306  DB_NAME=BALBU_TECH
@@ -19,22 +14,24 @@
 #   GRANTS_VIA=sudo    root por socket con sudo (produccion). Otro valor: clave
 #                      (solo ensayo: root con contrasena, DB_ROOT_PASSWORD).
 #   DB_ADMIN_PASSWORD  contrasena de balbu_admin; si falta se pide sin mostrarla.
-#   PASE_DIR=...       carpeta del respaldo y del log (por defecto ~/pase-topes-credito-FECHA)
+#   PASE_DIR=...       carpeta del respaldo y del log (por defecto ~/pase-retiro-sp-FECHA)
 #
 # Solo ENSAYO en el laboratorio (nunca en produccion):
 #   PASE_ENSAYO=1 DB_HOST=127.0.0.1 DB_PORT=3310   (rechaza cualquier otro puerto)
 #   PASE_MIGRACIONES_DIR=...  carpeta alternativa de migraciones, para forzar un fallo
 #   PASE_APP_CERRADA=SI       sin terminal, confirma que la app esta cerrada
 #
-# Orden: preflight (sin cambios) -> 1 respaldo -> 2 migracion -> 3 guardas ->
-# 4 grants (cada cuenta balbu_app) -> 5 mapear-permisos (con control de cambios) ->
-# 6 verificar topes -> 7 orden de triggers -> 8 verificar-esquema (informativo).
+# Orden: preflight (sin cambios) -> 1 respaldo -> 2 migraciones (2) ->
+# 3 guardas -> 4 grants (cada cuenta balbu_app) -> 5 verificar retiro ->
+# 6 orden de triggers (obligatorio) -> 7 verificar-esquema (informativo).
+# mapear-permisos NO se corre: las cabeceras de estas migraciones piden solo
+# injectar-guardas y aplicar-grants (DROP PROCEDURE borra el EXECUTE de cada rutina).
 # Se detiene ante el primer error. Log: $PASE_DIR/pase.log.
 set -euo pipefail
 # El respaldo y el archivo de grants llevan hashes de contrasenas: solo el dueno los lee.
 umask 077
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO"
 
 DB_HOST="${DB_HOST:-127.0.0.1}"
@@ -46,29 +43,34 @@ GRANTS_VIA="${GRANTS_VIA:-sudo}"
 PASE_ENSAYO="${PASE_ENSAYO:-0}"
 MIG_OVERRIDE="${PASE_MIGRACIONES_DIR:-}"
 MIG_DIR="${MIG_OVERRIDE:-db/migraciones}"
-PASE_DIR="${PASE_DIR:-$HOME/pase-topes-credito-$(date +%Y%m%d-%H%M%S)}"
+PASE_DIR="${PASE_DIR:-$HOME/pase-retiro-sp-$(date +%Y%m%d-%H%M%S)}"
 # Marca que se pasa a "sudo env" como DB_ROOT_PASSWORD: root entra por socket
 # (auth unix_socket), que ignora la contrasena; solo hace falta que no este vacia.
 RAIZ_SOCKET_MARCA="socket-sudo"
 
-# Lote del pase: una migracion, con su rollback al lado.
+# Lote del pase chico, en orden de aplicacion. Cada archivo lleva su rollback al lado.
 MIGRACIONES=(
-  2026-12-30-topes-credito.sql
+  2026-12-27-retirar-sp-viejos.sql
+  2026-12-28-retirar-sp-listar-clientes-categorias-fecha.sql
 )
 
-LIMITE_MINIMO=100000.00
-# Estado del lote: [columnas POLITICAS, columnas PERFIL, CHECK POLITICAS, CHECK PERFIL,
-# FK, SP nuevos]. Pendiente = todo 0; aplicado = todo completo. Cualquier otra cosa = a medias.
-ESTADO_PENDIENTE="0|0|0|0|0|0"
-ESTADO_APLICADO="3|4|3|2|1|2"
-SP_TOPE=45_SP_TOPE_CREDITO_CLIENTE
-SP_FIJAR=45_SP_FIJAR_TOPE_CREDITO_CLIENTE
-CAPS_ESPERADOS="100000.00/60000.00/30000.00"
+# Rutinas que retira el lote (7 + 2). Ninguna la llama la app.
+RETIRADAS=(
+  SP_REPORTE_STOCK_CRITICO
+  SP_KARDEX_PRODUCTO
+  SP_KARDEX_TODOS
+  SP_COMPRAS_ULTIMAS
+  SP_REPORTE_VENTAS
+  SP_BUSCAR_MARCA
+  SP_LISTAR_MARCAS
+  SP_LISTAR_CLIENTES
+  1_SP_CATEGORIAS_POR_FECHA
+)
 
-# Pase de alineacion (prerrequisito): sus 2 CHECK nuevos y el cuerpo nuevo de 22.
-SP_COMPRA=22_SP_AGREGAR_DETALLE_COMPRA
-CK_NUEVOS=(CK_POLITICA_INCREMENTO_PUNTOS CK_POLITICA_INCREMENTO_MESES)
-CUERPO_NUEVO_SQL="LOCATE('INTO V_BLOQUEO', ROUTINE_DEFINITION) > 0 AND LOCATE('INTO V_BLOQUEO', ROUTINE_DEFINITION) < LOCATE('IF NOT EXISTS (SELECT 1 FROM COMPRAS', ROUTINE_DEFINITION)"
+# Lista SQL ('A','B',...) de las rutinas retiradas.
+RETIRADAS_SQL=""
+for r in "${RETIRADAS[@]}"; do RETIRADAS_SQL+="'$r',"; done
+RETIRADAS_SQL="${RETIRADAS_SQL%,}"
 
 mkdir -p "$PASE_DIR"
 LOG="$PASE_DIR/pase.log"
@@ -163,21 +165,18 @@ validar_parametros() {
   else
     [ -n "${DB_ROOT_PASSWORD:-}" ] || fallo "GRANTS_VIA=clave necesita DB_ROOT_PASSWORD"
   fi
-  for f in db/injectar-guardas.py db/aplicar-grants.sh db/grant-minimos.sql db/mapear-permisos.sql \
+  for f in db/injectar-guardas.py db/aplicar-grants.sh db/grant-minimos.sql \
            db/verificar-orden-triggers.sh db/verificar-esquema.sh; do
     [ -f "$f" ] || fallo "falta $f en el repo"
   done
-  # El EXECUTE de la puerta nueva tiene que venir en el archivo de grants del repo.
-  grep -q "45_SP_FIJAR_TOPE_CREDITO_CLIENTE" db/grant-minimos.sql \
-    || fallo "db/grant-minimos.sql no trae el EXECUTE de $SP_FIJAR (falta la app de esta rama)"
-  [ "${#MIGRACIONES[@]}" -eq 1 ] || fallo "la lista de migraciones no tiene 1 entrada"
+  [ "${#MIGRACIONES[@]}" -eq 2 ] || fallo "la lista de migraciones no tiene 2 entradas"
   for m in "${MIGRACIONES[@]}"; do
     [ -f "$MIG_DIR/$m" ] || fallo "falta la migracion $MIG_DIR/$m"
     [ -f "$MIG_DIR/${m%.sql}-rollback.sql" ] || fallo "falta el rollback de $m en $MIG_DIR"
   done
   # Ninguna migracion del lote puede quedar fuera de la lista (no se aplicaria).
   local f n en_lista
-  for f in "$MIG_DIR"/2026-12-30-*.sql; do
+  for f in "$MIG_DIR"/2026-12-2[78]-*.sql; do
     [ -f "$f" ] || continue
     n=$(basename "$f")
     [[ "$n" == *-rollback.sql ]] && continue
@@ -203,33 +202,9 @@ root_sql() { # <sql>
   fi
 }
 
-# Huella de los grants de cada cuenta balbu_app (SHOW GRANTS por host + procs_priv y
-# tables_priv de la base). Sirve para comparar antes, despues y tras el plan B.
-huella_grants() {
-  local hosts h tmp
-  tmp="$PASE_DIR/huella-$RANDOM.tmp"
-  hosts=$(root_sql "SELECT Host FROM mysql.user WHERE User='$DB_APP_USER' ORDER BY Host") || return 1
-  {
-    while IFS= read -r h; do
-      [ -n "$h" ] || continue
-      root_sql "SHOW GRANTS FOR '$DB_APP_USER'@'$h'" || return 1
-    done <<< "$hosts"
-    root_sql "SELECT CONCAT_WS('|', Host, Db, User, Routine_name, Routine_type, Grantor, Proc_priv) FROM mysql.procs_priv WHERE User='$DB_APP_USER' AND Db='$DB_NAME' ORDER BY Host, Routine_type, Routine_name" || return 1
-    root_sql "SELECT CONCAT_WS('|', Host, Db, User, Table_name, Table_priv, Column_priv) FROM mysql.tables_priv WHERE User='$DB_APP_USER' AND Db='$DB_NAME' ORDER BY Host, Table_name" || return 1
-  } > "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
-  md5sum < "$tmp" | cut -c1-16
-  rm -f "$tmp"
-}
-
-# Huella de PERMISO_POR_RUTINA sin las dos rutinas nuevas: el mapeo de las demas no debe cambiar.
-huella_permisos() {
-  sqla "SELECT CONCAT_WS('|', RUTINA, PERMISO, EXIGIR) FROM PERMISO_POR_RUTINA WHERE RUTINA NOT IN ('$SP_TOPE','$SP_FIJAR') ORDER BY RUTINA, PERMISO, EXIGIR" \
-    | md5sum | cut -c1-16
-}
-
 preflight() {
   log "PREFLIGHT (no cambia nada)"
-  local usuario existe grants est lote abiertos r rc n_rutinas n_permisos n_cuentas limite
+  local usuario existe grants est abiertos r rc n_rutinas n_permisos n_cuentas
 
   usuario=$(sqla "SELECT CURRENT_USER()" 2> "$PASE_DIR/pf-conexion.err") \
     || fallo "no conecta como $DB_ADMIN_USER a $DB_HOST:$DB_PORT: $(head -c 300 "$PASE_DIR/pf-conexion.err")"
@@ -246,7 +221,7 @@ preflight() {
   fi
   log "  privilegios de $DB_ADMIN_USER sobre $DB_NAME: OK"
 
-  # 1) Pase grande aplicado: sus 5 marcas y el parametro P_DIA_PAGO.
+  # 1) El pase grande debe estar aplicado: sus 4 marcas y el parametro P_DIA_PAGO.
   est=$(sqla "SELECT CONCAT(
       (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='$DB_NAME' AND TABLE_NAME='CLIENTES' AND COLUMN_NAME='CEDULA'), '|',
       (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$DB_NAME' AND TABLE_NAME='POLITICAS_CREDITO'), '|',
@@ -255,54 +230,24 @@ preflight() {
       (SELECT COUNT(*) FROM information_schema.PARAMETERS WHERE SPECIFIC_SCHEMA='$DB_NAME' AND SPECIFIC_NAME='45_SP_CREAR_FINANCIAMIENTO' AND PARAMETER_NAME='P_DIA_PAGO'))") \
     || fallo "no se pudieron leer las marcas del pase grande"
   case "$est" in
-    "1|1|1|1|1") log "  pase grande (db/pase-produccion.sh): aplicado (5 marcas)" ;;
-    "0|0|0|0|0") fallo "falta el pase grande: BALBU_TECH no tiene sus marcas. Correr antes db/pase-produccion.sh" ;;
+    "1|1|1|1|1") log "  pase grande (db/archivo/pases/pase-produccion.sh): aplicado (5 marcas)" ;;
+    "0|0|0|0|0") fallo "falta el pase grande: BALBU_TECH no tiene sus marcas. Correr antes db/archivo/pases/pase-produccion.sh" ;;
     *) fallo "pase grande incompleto (marcas $est): revisar la base antes de seguir" ;;
   esac
 
-  # 2) Pase de retiro aplicado: las 9 rutinas retiradas y sus filas de permiso ya no estan.
-  n_rutinas=$(sqla "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_NAME IN ('SP_REPORTE_STOCK_CRITICO','SP_KARDEX_PRODUCTO','SP_KARDEX_TODOS','SP_COMPRAS_ULTIMAS','SP_REPORTE_VENTAS','SP_BUSCAR_MARCA','SP_LISTAR_MARCAS','SP_LISTAR_CLIENTES','1_SP_CATEGORIAS_POR_FECHA')") \
-    || fallo "no se pudo contar las rutinas del pase de retiro"
-  n_permisos=$(sqla "SELECT COUNT(*) FROM PERMISO_POR_RUTINA WHERE RUTINA IN ('SP_REPORTE_STOCK_CRITICO','SP_KARDEX_PRODUCTO','SP_KARDEX_TODOS','SP_COMPRAS_ULTIMAS','SP_REPORTE_VENTAS','SP_BUSCAR_MARCA','SP_LISTAR_MARCAS','SP_LISTAR_CLIENTES','1_SP_CATEGORIAS_POR_FECHA')") \
-    || fallo "no se pudo contar PERMISO_POR_RUTINA del pase de retiro"
-  [ "$n_rutinas" = 0 ] && [ "$n_permisos" = 0 ] \
-    || fallo "falta el pase de retiro (db/pase-retiro-sp.sh): quedan $n_rutinas de 9 rutinas y $n_permisos filas de permiso"
-  log "  pase de retiro (db/pase-retiro-sp.sh): aplicado (0 de 9 rutinas, 0 filas de permiso)"
-
-  # 3) Pase de alineacion aplicado (prerrequisito de este): 2 CHECK nuevos y 22 con el cuerpo nuevo.
-  lote=$(sqla "SELECT CONCAT(
-      (SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='$DB_NAME' AND TABLE_NAME='POLITICAS_CREDITO' AND CONSTRAINT_NAME IN ('${CK_NUEVOS[0]}','${CK_NUEVOS[1]}')), '|',
-      (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_NAME='$SP_COMPRA' AND $CUERPO_NUEVO_SQL))") \
-    || fallo "no se pudo leer el estado del pase de alineacion"
-  case "$lote" in
-    "2|1") log "  pase de alineacion (db/pase-alinear-compras.sh): aplicado (2 CHECK y 22 nuevo)" ;;
-    "0|0") fallo "falta el pase de alineacion: correr antes db/pase-alinear-compras.sh (no se cambio nada)" ;;
-    *) fallo "estado a medias del pase de alineacion (CHECK|22 = $lote): revisar la base antes de seguir" ;;
-  esac
-
-  # 4) Estado del lote de topes: pendiente o completo; cualquier otra cosa = a medias.
-  est=$(sqla "SELECT CONCAT(
-      (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='$DB_NAME' AND TABLE_NAME='POLITICAS_CREDITO' AND COLUMN_NAME IN ('TOPE_FAVORABLE','TOPE_ESTANDAR','TOPE_ELEVADO')), '|',
-      (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='$DB_NAME' AND TABLE_NAME='PERFIL_CREDITO_CLIENTE' AND COLUMN_NAME IN ('TOPE_MANUAL','TOPE_MANUAL_MOTIVO','TOPE_MANUAL_EMPLEADO','TOPE_MANUAL_FECHA')), '|',
-      (SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='$DB_NAME' AND TABLE_NAME='POLITICAS_CREDITO' AND CONSTRAINT_NAME IN ('CK_POLITICA_TOPE_FAVORABLE','CK_POLITICA_TOPE_ESTANDAR','CK_POLITICA_TOPE_ELEVADO')), '|',
-      (SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='$DB_NAME' AND TABLE_NAME='PERFIL_CREDITO_CLIENTE' AND CONSTRAINT_NAME IN ('CK_PERFIL_TOPE_MANUAL','CK_PERFIL_TOPE_MOTIVO')), '|',
-      (SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='$DB_NAME' AND CONSTRAINT_NAME='FK_PERFIL_TOPE_EMPLEADO'), '|',
-      (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ('$SP_TOPE','$SP_FIJAR')))") \
-    || fallo "no se pudo leer el estado del lote de topes"
-  case "$est" in
-    "$ESTADO_PENDIENTE") log "  lote de topes: pendiente (ninguna columna, CHECK, FK ni SP nuevo)" ;;
-    "$ESTADO_APLICADO") fallo "el lote de topes YA ESTA APLICADO ($est): no se repite" ;;
-    *) fallo "estado a medias del lote de topes ($est; completo=$ESTADO_APLICADO): revisar la base antes de seguir" ;;
-  esac
-
-  # 5) LIMITE_CLIENTE: los topes de categoria (100000/60000/30000) tienen que caber en el CHECK.
-  limite=$(sqla "SELECT CONCAT(COUNT(*), '|', IFNULL(MAX(LIMITE_CLIENTE), 'NULL')) FROM POLITICAS_CREDITO WHERE VIGENTE = 1") \
-    || fallo "no se pudo leer LIMITE_CLIENTE de la politica vigente"
-  [ "${limite%%|*}" = 1 ] || fallo "debe haber exactamente 1 politica vigente (hay ${limite%%|*}); no se cambio nada"
-  limite=${limite#*|}
-  awk -v l="$limite" -v m="$LIMITE_MINIMO" 'BEGIN { exit !(l+0 >= m+0) }' \
-    || fallo "LIMITE_CLIENTE = $limite: menor que $LIMITE_MINIMO. Los topes 100000/60000/30000 no caben en el CHECK (CK_POLITICA_TOPE_*). Sube el techo general o cambia el plan antes de pasar esto. No se cambio nada."
-  log "  LIMITE_CLIENTE de la politica vigente: $limite (>= $LIMITE_MINIMO, caben los topes)"
+  # 2) Estado del lote. La migracion 2026-12-28 no deja marca propia: el lote se
+  #    reconoce por las 9 rutinas retiradas y sus filas de PERMISO_POR_RUTINA.
+  n_rutinas=$(sqla "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_NAME IN ($RETIRADAS_SQL)") \
+    || fallo "no se pudo contar las rutinas a retirar"
+  n_permisos=$(sqla "SELECT COUNT(*) FROM PERMISO_POR_RUTINA WHERE RUTINA IN ($RETIRADAS_SQL)") \
+    || fallo "no se pudo contar PERMISO_POR_RUTINA de las rutinas a retirar"
+  if [ "$n_rutinas" = "${#RETIRADAS[@]}" ]; then
+    log "  lote de retiro: pendiente (${n_rutinas}/${#RETIRADAS[@]} rutinas presentes, ${n_permisos} filas de permiso)"
+  elif [ "$n_rutinas" = 0 ] && [ "$n_permisos" = 0 ]; then
+    fallo "el lote de retiro YA ESTA APLICADO (0 de ${#RETIRADAS[@]} rutinas, 0 filas de permiso): no se repite"
+  else
+    fallo "estado parcial del lote (${n_rutinas}/${#RETIRADAS[@]} rutinas, ${n_permisos} filas de permiso): revisar la base antes de seguir"
+  fi
 
   abiertos=$(sqla "SELECT COUNT(*) FROM TURNO_CAJA WHERE ESTADO='ABIERTO'") || fallo "no se pudo leer TURNO_CAJA"
   if [ "$abiertos" != 0 ]; then
@@ -378,7 +323,7 @@ guardar_grants_app() { # <archivo>
   [ -n "$hosts" ] || { echo "no hay cuentas $DB_APP_USER en mysql.user" >&2; return 1; }
   n=$(root_sql "SELECT COUNT(*) FROM mysql.procs_priv WHERE User='$DB_APP_USER' AND Db='$DB_NAME'") || return 1
   {
-    echo "-- Grants de $DB_APP_USER ANTES del pase topes-credito ($(date '+%F %T')). Generado por pase-topes-credito.sh."
+    echo "-- Grants de $DB_APP_USER ANTES del pase retiro-sp ($(date '+%F %T')). Generado por pase-retiro-sp.sh."
     echo "-- procs_priv de $DB_APP_USER en $DB_NAME antes del pase: $n fila(s)."
     echo "-- Cuentas: $(printf '%s' "$hosts" | tr '\n' ' ')"
     echo "-- 1) Quita los grants sobre $DB_NAME que el pase pudo agregar (todas las cuentas)."
@@ -428,44 +373,14 @@ f_grants() {
   fi
 }
 
-# Permisos de rutina (db/mapear-permisos.sql). Control: las rutinas que ya tenian
-# permiso no pueden cambiar; solo se agregan las dos nuevas.
-f_mapear() {
-  local antes despues
-  antes=$(huella_permisos) || return 1
-  echo "huella PERMISO_POR_RUTINA sin rutinas nuevas, antes: $antes"
-  MYSQL_PWD="$DB_ADMIN_PASSWORD" mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" \
-    --default-character-set=utf8mb4 "$DB_NAME" < db/mapear-permisos.sql || return 1
-  despues=$(huella_permisos) || return 1
-  echo "huella PERMISO_POR_RUTINA sin rutinas nuevas, despues: $despues"
-  [ "$antes" = "$despues" ] || { echo "mapear-permisos CAMBIO permisos de rutinas que ya existian"; return 1; }
-}
-
-# Confirma el lote: columnas y CHECK de topes, FK, SP nuevos con guarda, EXIGIR de fijar,
-# caps de categoria exactos y EXECUTE de balbu_app sobre fijar en CADA cuenta (y ninguno
-# sobre el calculo interno).
-f_verificar_topes() {
-  local est n_cuentas n_exec_fijar n_exec_tope
-  est=$(sqla "SELECT CONCAT(
-      (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='$DB_NAME' AND TABLE_NAME='POLITICAS_CREDITO' AND COLUMN_NAME IN ('TOPE_FAVORABLE','TOPE_ESTANDAR','TOPE_ELEVADO')), '|',
-      (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='$DB_NAME' AND TABLE_NAME='PERFIL_CREDITO_CLIENTE' AND COLUMN_NAME IN ('TOPE_MANUAL','TOPE_MANUAL_MOTIVO','TOPE_MANUAL_EMPLEADO','TOPE_MANUAL_FECHA')), '|',
-      (SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='$DB_NAME' AND TABLE_NAME='POLITICAS_CREDITO' AND CONSTRAINT_NAME IN ('CK_POLITICA_TOPE_FAVORABLE','CK_POLITICA_TOPE_ESTANDAR','CK_POLITICA_TOPE_ELEVADO')), '|',
-      (SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='$DB_NAME' AND TABLE_NAME='PERFIL_CREDITO_CLIENTE' AND CONSTRAINT_NAME IN ('CK_PERFIL_TOPE_MANUAL','CK_PERFIL_TOPE_MOTIVO')), '|',
-      (SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='$DB_NAME' AND CONSTRAINT_NAME='FK_PERFIL_TOPE_EMPLEADO'), '|',
-      (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ('$SP_TOPE','$SP_FIJAR')), '|',
-      (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_NAME='$SP_TOPE' AND LOCATE(\"CALL SP_EXIGIR_PERMISO('$SP_TOPE')\", ROUTINE_DEFINITION) > 0), '|',
-      (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_NAME='$SP_FIJAR' AND LOCATE(\"CALL SP_EXIGIR_PERMISO('$SP_FIJAR')\", ROUTINE_DEFINITION) > 0), '|',
-      (SELECT COUNT(*) FROM PERMISO_POR_RUTINA WHERE RUTINA='$SP_FIJAR' AND PERMISO='CREDITO_POLITICAS' AND EXIGIR=1), '|',
-      (SELECT CONCAT(TOPE_FAVORABLE, '/', TOPE_ESTANDAR, '/', TOPE_ELEVADO) FROM POLITICAS_CREDITO WHERE VIGENTE = 1))") \
-    || return 1
-  n_cuentas=$(root_sql "SELECT COUNT(*) FROM mysql.user WHERE User='$DB_APP_USER'") || return 1
-  n_exec_fijar=$(root_sql "SELECT COUNT(*) FROM mysql.procs_priv WHERE Db='$DB_NAME' AND Routine_name='$SP_FIJAR' AND Routine_type='PROCEDURE' AND User='$DB_APP_USER' AND FIND_IN_SET('Execute', Proc_priv) > 0") || return 1
-  n_exec_tope=$(root_sql "SELECT COUNT(*) FROM mysql.procs_priv WHERE Db='$DB_NAME' AND Routine_name='$SP_TOPE' AND User='$DB_APP_USER'") || return 1
-  echo "cols_pol|cols_perf|ck_pol|ck_perf|fk|sp|guarda_tope|guarda_fijar|fijar_exigir_politicas|caps = $est"
-  echo "execute_fijar=$n_exec_fijar de cuentas=$n_cuentas; filas_procs_priv_tope=$n_exec_tope"
-  [ "$est" = "3|4|3|2|1|2|1|1|1|$CAPS_ESPERADOS" ] || return 1
-  [ "$n_exec_fijar" -ge 1 ] && [ "$n_exec_fijar" = "$n_cuentas" ] || return 1
-  [ "$n_exec_tope" = 0 ] || return 1
+# Confirma que el lote quedo: las 9 rutinas fuera, sin filas de permiso ni EXECUTE.
+f_verificar_retiro() {
+  local n_rutinas n_permisos n_exec
+  n_rutinas=$(sqla "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_NAME IN ($RETIRADAS_SQL)") || return 1
+  n_permisos=$(sqla "SELECT COUNT(*) FROM PERMISO_POR_RUTINA WHERE RUTINA IN ($RETIRADAS_SQL)") || return 1
+  n_exec=$(root_sql "SELECT COUNT(*) FROM mysql.procs_priv WHERE Db='$DB_NAME' AND Routine_name IN ($RETIRADAS_SQL)") || return 1
+  echo "rutinas_retiradas_presentes=$n_rutinas filas_permiso=$n_permisos exec_procs_priv=$n_exec"
+  [ "$n_rutinas" = 0 ] && [ "$n_permisos" = 0 ] && [ "$n_exec" = 0 ]
 }
 
 f_orden() { bash db/verificar-orden-triggers.sh; }
@@ -474,7 +389,7 @@ f_esquema() { bash db/verificar-esquema.sh; }
 
 main() {
   local m n s rc total
-  log "PASE TOPES-CREDITO de $DB_NAME en $DB_HOST:$DB_PORT (ensayo=$PASE_ENSAYO)"
+  log "PASE RETIRO-SP de $DB_NAME en $DB_HOST:$DB_PORT (ensayo=$PASE_ENSAYO)"
   log "Log: $LOG"
   validar_parametros
 
@@ -496,10 +411,9 @@ main() {
   RESPALDO_OK=1
   log "  respaldo: $RESPALDO ($(du -h "$RESPALDO" | cut -f1))"
   log "  grants de $DB_APP_USER antes del pase: $GRANTS_ANTES ($(grep -c '^GRANT ' "$GRANTS_ANTES") GRANT)"
-  log "  huella de grants de $DB_APP_USER antes: $(huella_grants)"
   plan_b referencia
 
-  # Paso 2: migracion del lote (columnas, CHECK, FK y SP de topes).
+  # Paso 2: migraciones del lote, en orden; se detiene en el primer error.
   for m in "${MIGRACIONES[@]}"; do
     correr "2 migracion $m" "$PASE_DIR/2-$m.log" f_migracion "$MIG_DIR/$m" \
       || fallo "la migracion $m fallo"
@@ -514,23 +428,19 @@ main() {
   fi
   correr "4 grants (cada $DB_APP_USER)" "$PASE_DIR/4-grants.log" f_grants \
     || fallo "aplicar-grants fallo"
-  log "  huella de grants de $DB_APP_USER despues: $(huella_grants)"
 
-  correr "5 mapear-permisos (sin cambiar rutinas que ya tenian permiso)" "$PASE_DIR/5-mapear.log" f_mapear \
-    || fallo "mapear-permisos fallo o cambio permisos existentes (ver $PASE_DIR/5-mapear.log)"
+  correr "5 verificar retiro (9 rutinas fuera)" "$PASE_DIR/5-retiro.log" f_verificar_retiro \
+    || fallo "el retiro no quedo completo (rutinas, permisos o EXECUTE de las 9)"
 
-  correr "6 verificar topes (columnas, CHECK, guardas, EXECUTE de cada cuenta, caps)" "$PASE_DIR/6-topes.log" f_verificar_topes \
-    || fallo "la verificacion de topes no quedo completa (ver $PASE_DIR/6-topes.log)"
-
-  correr "7 orden de triggers" "$PASE_DIR/7-orden.log" f_orden \
+  correr "6 orden de triggers" "$PASE_DIR/6-orden.log" f_orden \
     || fallo "el orden de triggers no es el esperado"
 
-  # Paso 8: INFORMATIVO. Su resultado no frena el pase.
-  if correr "8 verificar-esquema (informativo)" "$PASE_DIR/8-esquema.log" f_esquema; then
+  # Paso 7: INFORMATIVO. Su resultado no frena el pase.
+  if correr "7 verificar-esquema (informativo)" "$PASE_DIR/7-esquema.log" f_esquema; then
     log "  verificar-esquema: sin diferencias (informativo)"
   else
     log "  verificar-esquema: diferencias o no pudo correr. INFORMATIVO: NO frena el pase."
-    log "  Detalle en $PASE_DIR/8-esquema.log (CHECKS y RUTINAS deben salir sin diferencias)."
+    log "  Detalle en $PASE_DIR/7-esquema.log."
   fi
 
   total=$(( $(date +%s) - TS_INICIO ))
@@ -540,7 +450,7 @@ main() {
     log "  $n: ${s} s (rc=$rc)"
   done
   log "Total: ${total} s. Respaldo: $RESPALDO. Log: $LOG"
-  log "PASE TOPES-CREDITO TERMINADO. Los contratos existentes no cambian. Instala la app de esta rama para fijar topes a mano."
+  log "PASE RETIRO-SP TERMINADO. Ahora usa las pantallas nuevas (auditoria, empleados, roles, usuarios)."
 }
 
 main "$@"

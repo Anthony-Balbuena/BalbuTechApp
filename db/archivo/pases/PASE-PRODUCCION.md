@@ -22,7 +22,7 @@ git pull
 ## Correr el pase
 
 ```
-bash db/pase-produccion.sh
+bash db/archivo/pases/pase-produccion.sh
 ```
 
 Las 19 migraciones se aplican en el orden en que se escribieron (no por nombre de archivo): la lista está en el script. Si el script dice que hay una migración del rango 2026-12-16 a 2026-12-26 que no está en su lista, se detiene antes de cambiar nada.

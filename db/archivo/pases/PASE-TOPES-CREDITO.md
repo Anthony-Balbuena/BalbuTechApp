@@ -36,7 +36,7 @@ read -s -P "Clave balbu_admin: " p
 ```
 
 ```
-env DB_ADMIN_PASSWORD=$p bash db/pase-topes-credito.sh
+env DB_ADMIN_PASSWORD=$p bash db/archivo/pases/pase-topes-credito.sh
 ```
 
 Al terminar, borra la variable de la sesión:
@@ -54,7 +54,7 @@ Si ves `PREFLIGHT OK`, empieza el cambio. Si ves `ERROR` antes de eso, **no se c
 
 Mensajes que te pueden salir antes del cambio (no se cambió nada):
 
-- `falta el pase de retiro` o `falta el pase de alineacion`: corre primero `db/pase-retiro-sp.sh` o `db/pase-alinear-compras.sh` (y si falta el grande, `db/pase-produccion.sh`).
+- `falta el pase de retiro` o `falta el pase de alineacion`: corre primero `db/archivo/pases/pase-retiro-sp.sh` o `db/archivo/pases/pase-alinear-compras.sh` (y si falta el grande, `db/archivo/pases/pase-produccion.sh`).
 - `el lote de topes YA ESTA APLICADO`: ya se corrió antes; no hace falta nada más.
 - `estado a medias del lote de topes`: **no sigas**; avísame con el texto exacto.
 - `LIMITE_CLIENTE = ...: menor que 100000`: los topes 100000/60000/30000 no caben en el techo general. **No sigas**; avísame.

@@ -1,14 +1,12 @@
 #!/bin/bash
-# Importa modulos/*.sql en orden numerico a la DB del contenedor.
-# Uso dentro del contenedor app:  bash db/import.sh
-# Uso desde Windows (host):       docker compose exec app bash db/import.sh
+# Importa modulos/*.sql en orden numerico a la base configurada en DB_*.
+# Uso: bash db/import.sh
 # Variables: DB_HOST/DB_PORT/DB_ADMIN_USER/DB_ADMIN_PASSWORD/DB_NAME (ver .env),
 #            MODULOS_DIR (por defecto ./modulos; util para validar otro set de SQL).
 #
-# Por que no usar /docker-entrypoint-initdb.d:
-# - el orden de carga sale del numero de prefijo (1-CATEGORIAS.sql, 24-PAGOS.sql,
-#   45-CREDITO.sql, 10-USUARIOS.sql...), y docker-entrypoint-initdb.d lo ordena
-#   alfabeticamente (10 antes que 2), no por ese numero;
+# Orden de carga:
+# - sale del numero de prefijo (1-CATEGORIAS.sql, 24-PAGOS.sql, 45-CREDITO.sql,
+#   10-USUARIOS.sql...), no del orden alfabetico (que pondria 10 antes que 2);
 # - todo_modulos.sql y Mejoras_extras.sql son consolidados/experimentos y se excluyen.
 #
 # (08/11/2026) Que significa "funciono":

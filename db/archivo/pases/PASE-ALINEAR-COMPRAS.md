@@ -35,7 +35,7 @@ read -s -P "Clave balbu_admin: " p
 ```
 
 ```
-env DB_ADMIN_PASSWORD=$p bash db/pase-alinear-compras.sh
+env DB_ADMIN_PASSWORD=$p bash db/archivo/pases/pase-alinear-compras.sh
 ```
 
 Al terminar, borra la variable de la sesión:
@@ -51,7 +51,7 @@ El script te pide, en este orden:
 
 Si ves `PREFLIGHT OK`, empieza el cambio. Si ves `ERROR` antes de eso, **no se cambió nada**: corrige lo que dice y vuelve a correr.
 
-Si ves `falta el pase de retiro`, primero corre `db/pase-retiro-sp.sh` (y si falta el grande, `db/pase-produccion.sh`).
+Si ves `falta el pase de retiro`, primero corre `db/archivo/pases/pase-retiro-sp.sh` (y si falta el grande, `db/archivo/pases/pase-produccion.sh`).
 
 Si ves `el lote de alineacion YA ESTA APLICADO`, ya se corrió antes: no hace falta nada más.
 

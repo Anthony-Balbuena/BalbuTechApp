@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
-# Pase chico a produccion de BALBU_TECH: techo de deuda editable (odd techo-credito-editable,
-# T3 / S6). Migracion 2027-01-01-techo-credito.sql: 45_SP_TOPE_CREDITO_CLIENTE y
-# 45_SP_FIJAR_TOPE_CREDITO_CLIENTE toman el techo de LIMITE_CLIENTE de la politica vigente
-# (ya no LEAST(..., 100000) fijo). NO agrega columnas, permisos ni procedimientos.
+# Pase chico a produccion de BALBU_TECH: capacidad de pago editable (odd capacidad-credito-editable,
+# T3 / S6). Migracion 2027-01-02-capacidad-credito.sql: POLITICAS_CREDITO.CAPACIDAD_PCT (30 por
+# defecto, 1..100) y las seis rutinas que la usan (monto maximo, condiciones, alta, editar, leer,
+# crear borrador). Antes el 30 % era 0.30 fijo en las tres primeras.
 #
 # Uso (desde la carpeta del repo, una sola linea):
-#   env DB_ADMIN_PASSWORD=$p bash db/pase-techo-credito.sh
-# Guia para el dueno: db/PASE-TECHO-CREDITO.md
+#   env DB_ADMIN_PASSWORD=$p bash db/archivo/pases/pase-capacidad-credito.sh
+# Guia para el dueno: db/archivo/pases/PASE-CAPACIDAD-CREDITO.md
 #
-# Requiere el pase de topes (db/pase-topes-credito.sh) y el de reglas (db/pase-reglas-credito.sh)
-# ya aplicados. Si falta uno, o si el lote de techo esta a medias, o si ya se aplico, se detiene
-# antes de cambiar nada. Con turno de caja abierto, se detiene.
+# Requiere los pases de topes, reglas y techo ya aplicados. Si falta uno, o si el lote de capacidad
+# esta a medias, o si ya se aplico, se detiene antes de cambiar nada. Con turno de caja abierto, se detiene.
 #
 # Parametros (variables de entorno; por defecto = produccion):
 #   DB_HOST=127.0.0.1  DB_PORT=3306  DB_NAME=BALBU_TECH
@@ -18,7 +17,7 @@
 #   GRANTS_VIA=sudo    root por socket con sudo (produccion). Otro valor: clave
 #                      (solo ensayo: root con contrasena, DB_ROOT_PASSWORD).
 #   DB_ADMIN_PASSWORD  contrasena de balbu_admin; si falta se pide sin mostrarla.
-#   PASE_DIR=...       carpeta del respaldo y del log (por defecto ~/pase-techo-credito-FECHA)
+#   PASE_DIR=...       carpeta del respaldo y del log (por defecto ~/pase-capacidad-credito-FECHA)
 #
 # Solo ENSAYO en el laboratorio (nunca en produccion):
 #   PASE_ENSAYO=1 DB_HOST=127.0.0.1 DB_PORT=3310   (rechaza cualquier otro puerto)
@@ -26,15 +25,16 @@
 #   PASE_APP_CERRADA=SI       sin terminal, confirma que la app esta cerrada
 #
 # Orden: preflight (sin cambios) -> 1 respaldo + huellas -> 2 migracion -> 3 guardas ->
-# 4 grants (cada cuenta balbu_app; los EXECUTE no deben cambiar) -> 5 control (permisos de
-# rutina y politica vigente iguales) -> 6 verificar techo (estado, guardas, limite) ->
-# 7 check-app-sps (PASS) -> 8 orden de triggers -> 9 verificar-esquema (informativo).
-# Se detiene ante el primer error. Log: $PASE_DIR/pase.log.
+# 4 grants (cada cuenta balbu_app; los EXECUTE no deben cambiar) -> 5 control (permisos, politica
+# vigente y todas las politicas iguales) -> 6 verificar capacidad (columna, 30 en todas las filas,
+# 0.30 fuera, 11 parametros, guardas) -> 7 check-app-sps (PASS) -> 8 orden de triggers ->
+# 9 verificar-esquema (informativo).
+# Se detiene ante el primer error. Plan B solo si ya empezo a cambiar la base. Log: $PASE_DIR/pase.log.
 set -euo pipefail
 # El respaldo y el archivo de grants llevan hashes de contrasenas: solo el dueno los lee.
 umask 077
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO"
 
 DB_HOST="${DB_HOST:-127.0.0.1}"
@@ -46,28 +46,35 @@ GRANTS_VIA="${GRANTS_VIA:-sudo}"
 PASE_ENSAYO="${PASE_ENSAYO:-0}"
 MIG_OVERRIDE="${PASE_MIGRACIONES_DIR:-}"
 MIG_DIR="${MIG_OVERRIDE:-db/migraciones}"
-PASE_DIR="${PASE_DIR:-$HOME/pase-techo-credito-$(date +%Y%m%d-%H%M%S)}"
+PASE_DIR="${PASE_DIR:-$HOME/pase-capacidad-credito-$(date +%Y%m%d-%H%M%S)}"
 # Marca que se pasa a "sudo env" como DB_ROOT_PASSWORD: root entra por socket
 # (auth unix_socket), que ignora la contrasena; solo hace falta que no este vacia.
 RAIZ_SOCKET_MARCA="socket-sudo"
 
 # Lote del pase: una migracion, con su rollback al lado.
 MIGRACIONES=(
-  2027-01-01-techo-credito.sql
+  2027-01-02-capacidad-credito.sql
 )
 
 # Prerrequisitos (estados completos, iguales a los de sus pases).
 TOPES_ESTADO_APLICADO="3|4|3|2|1|2"
 RGL_APLICADO="4|1|1|1|14|14"
-# Estado del techo: [rutinas con 100000 en el cuerpo | rutinas con IFNULL(LIMITE_CLIENTE, 0.00)].
-# Pendiente = 2|0 (como en modulos/45 antes del techo); aplicado = 0|2. Otra cosa = a medias.
-TECHO_PENDIENTE="2|0"
 TECHO_APLICADO="0|2"
+TECHO_PENDIENTE="2|0"
 TECHO_RUTINAS=(45_SP_TOPE_CREDITO_CLIENTE 45_SP_FIJAR_TOPE_CREDITO_CLIENTE)
+# Estado de la capacidad: [columna CAPACIDAD_PCT | CHECK | rutinas con 0.30 | parametros de EDITAR].
+# Pendiente = 0|0|3|10 (como en modulos/45 antes de la capacidad); aplicada = 1|1|0|11.
+CAP_PENDIENTE="0|0|3|10"
+CAP_APLICADO="1|1|0|11"
+# Rutinas que antes tenian el 0.30 fijo (sus cuerpos con 0.30 cuentan en el estado pendiente).
+CAP_CON_030=(45_SP_MONTO_MAXIMO_FIAR 45_SP_CONDICIONES_CREDITO 45_SP_CREAR_FINANCIAMIENTO)
+# Rutinas que la migracion recrea: todas deben quedar con su guarda SP_EXIGIR_PERMISO.
+CAP_RUTINAS=(45_SP_MONTO_MAXIMO_FIAR 45_SP_CONDICIONES_CREDITO 45_SP_CREAR_FINANCIAMIENTO
+             45_SP_EDITAR_BORRADOR_POLITICA 45_SP_LEER_POLITICA 45_SP_CREAR_BORRADOR_POLITICA)
 MSG_CONTROL="el pase cambio grants, permisos o politica que no debia tocar"
 # Lista SQL de nombres ('a','b',...) para IN (...).
 en_lista() { local r="" n; for n in "$@"; do r+="${r:+,}'$n'"; done; printf '%s' "$r"; }
-LISTA_TECHO="$(en_lista "${TECHO_RUTINAS[@]}")"
+LISTA_CON_030="$(en_lista "${CAP_CON_030[@]}")"
 
 mkdir -p "$PASE_DIR"
 LOG="$PASE_DIR/pase.log"
@@ -76,9 +83,10 @@ RESPALDO=""
 GRANTS_ANTES=""
 RESPALDO_OK=0
 # 1 justo antes del primer paso que escribe en la base (la migracion). Solo entonces el
-# plan B (borrar y restaurar) tiene sentido.
+# plan B (borrar y restaurar) se muestra: antes no hay nada que restaurar.
 CAMBIOS_OK=0
 VIGENTE_ANTES=""
+POLITICAS_ANTES=""
 PERMISOS_ANTES=""
 GRANTS_HUELLA_ANTES=""
 PASOS=()
@@ -90,18 +98,11 @@ log() {
   printf '%s\n' "$linea" >> "$LOG"
 }
 
-plan_b() { # [referencia]
+plan_b() {
   # Lineas de comando SIN prefijo ni hora: el dueno las copia tal cual, en orden.
   # Una linea por comando, sin '<' (fish no lo usa): se pasa el archivo con cat.
-  # Con "referencia" (tras el respaldo, sin fallo) solo se dejan anotadas: borran
-  # la base, asi que no deben parecer una instruccion para correr ahora.
-  if [ "${1:-}" = referencia ]; then
-    log "PLAN B anotado SOLO por si algo falla. NO CORRAS ESTAS LINEAS AHORA: borran la base."
-    log "Si el pase falla, el script te lo dice y te muestra estas mismas lineas."
-  else
-    log "PLAN B - volver al respaldo (la app VIEJA debe seguir instalada; no instales la nueva)."
-    log "Copia cada linea tal como sale, en orden (1, 2, 3):"
-  fi
+  log "PLAN B - volver al respaldo (la app VIEJA debe seguir instalada; no instales la nueva)."
+  log "Copia cada linea tal como sale, en orden (1, 2, 3):"
   printf '%s\n' "sudo mariadb -e \"DROP DATABASE $DB_NAME; CREATE DATABASE $DB_NAME CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\"" | tee -a "$LOG"
   printf '%s\n' "cat $RESPALDO | sudo mariadb --default-character-set=utf8mb4 $DB_NAME" | tee -a "$LOG"
   printf '%s\n' "cat $GRANTS_ANTES | sudo mariadb" | tee -a "$LOG"
@@ -182,7 +183,7 @@ validar_parametros() {
   done
   # Ninguna migracion del lote puede quedar fuera de la lista (no se aplicaria).
   local f n en_lista_m
-  for f in "$MIG_DIR"/2027-01-01-*.sql; do
+  for f in "$MIG_DIR"/2027-01-02-*.sql; do
     [ -f "$f" ] || continue
     n=$(basename "$f")
     [[ "$n" == *-rollback.sql ]] && continue
@@ -226,14 +227,14 @@ huella_grants() {
   rm -f "$tmp"
 }
 
-# Huella de TODO PERMISO_POR_RUTINA: el techo no agrega ni cambia permisos.
+# Huella de TODO PERMISO_POR_RUTINA: la capacidad no agrega ni cambia permisos.
 huella_permisos() {
   local out
   out=$(sqla "SELECT CONCAT_WS('|', RUTINA, PERMISO, EXIGIR) FROM PERMISO_POR_RUTINA ORDER BY RUTINA, PERMISO, EXIGIR") || return 1
   printf '%s\n' "$out" | md5sum | cut -c1-16
 }
 
-# Huella de la politica VIGENTE y de su tabla de tasas: el pase no debe cambiar sus valores.
+# Huella de la politica VIGENTE y de su tabla de tasas (columnas que existian antes del pase).
 huella_vigente() {
   local out
   out=$(sqla "SET SESSION group_concat_max_len = 1000000; SELECT COALESCE((SELECT SHA2(CONCAT_WS('|', P.ID_POLITICA, P.NOMBRE,
@@ -244,6 +245,18 @@ huella_vigente() {
           T.INICIAL_MIN_PCT, IFNULL(T.INICIAL_MAX_PCT, 'N'), T.TASA_ANUAL) ORDER BY T.ID_TASA SEPARATOR ';'), '')
          FROM TASAS_CREDITO T WHERE T.ID_POLITICA = P.ID_POLITICA)), 256)
     FROM POLITICAS_CREDITO P WHERE P.VIGENTE = 1), 'SIN_VIGENTE')") || return 1
+  printf '%s\n' "$out" | tail -n 1
+}
+
+# Huella de TODAS las politicas (historicas, vigente y borrador), con las columnas que existian
+# antes del pase: ningun valor historico cambia ni se pierde (la columna nueva queda fuera a proposito).
+huella_politicas() {
+  local out
+  out=$(sqla "SET SESSION group_concat_max_len = 1000000; SELECT IFNULL(SHA2(GROUP_CONCAT(CONCAT_WS('|', ID_POLITICA,
+      NOMBRE, IFNULL(VIGENTE, 'N'), ESTADO, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE,
+      TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO, DIAS_GRACIA, MORA_PCT, INCREMENTO_TASA_PUNTOS,
+      INCREMENTO_TASA_MESES, REQUIERE_APROBACION, MONTO_APROBACION, BLOQUEAR_SI_VENCIDO)
+      ORDER BY ID_POLITICA SEPARATOR ';'), 256), 'SIN_POLITICAS') FROM POLITICAS_CREDITO") || return 1
   printf '%s\n' "$out" | tail -n 1
 }
 
@@ -260,9 +273,20 @@ estado_reglas() {
 
 # Estado del techo: rutinas con 100000 en el cuerpo | rutinas con el techo nuevo.
 estado_techo() {
+  local lista
+  lista="$(en_lista "${TECHO_RUTINAS[@]}")"
   sqla "SELECT CONCAT(
-      (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ($LISTA_TECHO) AND LOCATE('100000', ROUTINE_DEFINITION) > 0), '|',
-      (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ($LISTA_TECHO) AND LOCATE('IFNULL(LIMITE_CLIENTE, 0.00)', ROUTINE_DEFINITION) > 0))"
+      (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ($lista) AND LOCATE('100000', ROUTINE_DEFINITION) > 0), '|',
+      (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ($lista) AND LOCATE('IFNULL(LIMITE_CLIENTE, 0.00)', ROUTINE_DEFINITION) > 0))"
+}
+
+# Estado de la capacidad: columna | CHECK | rutinas con 0.30 | parametros de EDITAR (ver CAP_APLICADO).
+estado_capacidad() {
+  sqla "SELECT CONCAT(
+      (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='$DB_NAME' AND TABLE_NAME='POLITICAS_CREDITO' AND COLUMN_NAME='CAPACIDAD_PCT'), '|',
+      (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA='$DB_NAME' AND TABLE_NAME='POLITICAS_CREDITO' AND CONSTRAINT_NAME='CK_POLITICA_CAPACIDAD_PCT'), '|',
+      (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ($LISTA_CON_030) AND LOCATE('0.30', ROUTINE_DEFINITION) > 0), '|',
+      (SELECT COUNT(*) FROM information_schema.PARAMETERS WHERE SPECIFIC_SCHEMA='$DB_NAME' AND SPECIFIC_NAME='45_SP_EDITAR_BORRADOR_POLITICA' AND ORDINAL_POSITION > 0))"
 }
 
 preflight() {
@@ -284,7 +308,7 @@ preflight() {
   fi
   log "  privilegios de $DB_ADMIN_USER sobre $DB_NAME: OK"
 
-  # 1) Pase de topes aplicado (prerrequisito, igual que pase-reglas-credito.sh).
+  # 1) Pase de topes aplicado (prerrequisito, igual que los pases de reglas y techo).
   est=$(sqla "SELECT CONCAT(
       (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='$DB_NAME' AND TABLE_NAME='POLITICAS_CREDITO' AND COLUMN_NAME IN ('TOPE_FAVORABLE','TOPE_ESTANDAR','TOPE_ELEVADO')), '|',
       (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='$DB_NAME' AND TABLE_NAME='PERFIL_CREDITO_CLIENTE' AND COLUMN_NAME IN ('TOPE_MANUAL','TOPE_MANUAL_MOTIVO','TOPE_MANUAL_EMPLEADO','TOPE_MANUAL_FECHA')), '|',
@@ -294,24 +318,32 @@ preflight() {
       (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ('45_SP_TOPE_CREDITO_CLIENTE','45_SP_FIJAR_TOPE_CREDITO_CLIENTE')))") \
     || fallo "no se pudo leer el estado del pase de topes"
   [ "$est" = "$TOPES_ESTADO_APLICADO" ] \
-    || fallo "falta o esta a medias el pase de topes (estado $est; completo=$TOPES_ESTADO_APLICADO): correr antes db/pase-topes-credito.sh"
-  log "  pase de topes (db/pase-topes-credito.sh): aplicado"
+    || fallo "falta o esta a medias el pase de topes (estado $est; completo=$TOPES_ESTADO_APLICADO): correr antes db/archivo/pases/pase-topes-credito.sh"
+  log "  pase de topes (db/archivo/pases/pase-topes-credito.sh): aplicado"
 
-  # 2) Pase de reglas aplicado (prerrequisito: el techo vive en la politica con ESTADO).
+  # 2) Pase de reglas aplicado.
   est=$(estado_reglas) || fallo "no se pudo leer el estado del lote de reglas"
   [ "$est" = "$RGL_APLICADO" ] \
-    || fallo "falta el lote de reglas de credito (estado $est; completo=$RGL_APLICADO): correr antes db/pase-reglas-credito.sh"
-  log "  pase de reglas (db/pase-reglas-credito.sh): aplicado"
+    || fallo "falta el lote de reglas de credito (estado $est; completo=$RGL_APLICADO): correr antes db/archivo/pases/pase-reglas-credito.sh"
+  log "  pase de reglas (db/archivo/pases/pase-reglas-credito.sh): aplicado"
 
-  # 3) Estado del techo: pendiente o aplicado; cualquier otra cosa = a medias.
+  # 3) Pase de techo aplicado (la capacidad se monta sobre las rutinas del techo).
   est=$(estado_techo) || fallo "no se pudo leer el estado del techo de deuda"
   case "$est" in
-    "$TECHO_PENDIENTE") log "  techo de deuda: pendiente (las dos rutinas aun tienen 100000)" ;;
-    "$TECHO_APLICADO") fallo "el techo de deuda YA ESTA APLICADO ($est): no se repite" ;;
-    *) fallo "estado a medias del techo de deuda ($est; pendiente=$TECHO_PENDIENTE, aplicado=$TECHO_APLICADO): revisar la base antes de seguir" ;;
+    "$TECHO_APLICADO") log "  pase de techo (db/archivo/pases/pase-techo-credito.sh): aplicado" ;;
+    "$TECHO_PENDIENTE") fallo "falta el pase de techo (estado $est; completo=$TECHO_APLICADO): correr antes db/archivo/pases/pase-techo-credito.sh" ;;
+    *) fallo "estado a medias del techo de deuda ($est; completo=$TECHO_APLICADO): revisar la base antes de seguir" ;;
   esac
 
-  # 4) Exactamente una politica vigente (la que usan las ventas hoy).
+  # 4) Estado de la capacidad: pendiente; aplicada = ya se corrio; cualquier otra cosa = a medias.
+  est=$(estado_capacidad) || fallo "no se pudo leer el estado de la capacidad de pago"
+  case "$est" in
+    "$CAP_PENDIENTE") log "  capacidad de pago: pendiente (columna no existe, 0.30 fijo en 3 rutinas, EDITAR con 10 parametros)" ;;
+    "$CAP_APLICADO") fallo "la capacidad de pago YA ESTA APLICADA ($est): no se repite" ;;
+    *) fallo "estado a medias de la capacidad de pago ($est; pendiente=$CAP_PENDIENTE, aplicada=$CAP_APLICADO): revisar la base antes de seguir" ;;
+  esac
+
+  # 5) Exactamente una politica vigente (la que usan las ventas hoy).
   vigentes=$(sqla "SELECT COUNT(*) FROM POLITICAS_CREDITO WHERE VIGENTE = 1") || fallo "no se pudo leer la politica vigente"
   [ "$vigentes" = 1 ] || fallo "debe haber exactamente 1 politica vigente (hay $vigentes); no se cambio nada"
   log "  politica vigente: 1 (se conserva igual tras el pase)"
@@ -390,7 +422,7 @@ guardar_grants_app() { # <archivo>
   [ -n "$hosts" ] || { echo "no hay cuentas $DB_APP_USER en mysql.user" >&2; return 1; }
   n=$(root_sql "SELECT COUNT(*) FROM mysql.procs_priv WHERE User='$DB_APP_USER' AND Db='$DB_NAME'") || return 1
   {
-    echo "-- Grants de $DB_APP_USER ANTES del pase techo-credito ($(date '+%F %T')). Generado por pase-techo-credito.sh."
+    echo "-- Grants de $DB_APP_USER ANTES del pase capacidad-credito ($(date '+%F %T')). Generado por pase-capacidad-credito.sh."
     echo "-- procs_priv de $DB_APP_USER en $DB_NAME antes del pase: $n fila(s)."
     echo "-- Cuentas: $(printf '%s' "$hosts" | tr '\n' ' ')"
     echo "-- 1) Quita los grants sobre $DB_NAME que el pase pudo agregar (todas las cuentas)."
@@ -440,9 +472,10 @@ f_grants() {
   fi
 }
 
-# Control: el techo no agrega ni cambia permisos de rutina ni la politica vigente.
+# Control: la capacidad no agrega ni cambia permisos de rutina, la politica vigente ni
+# ninguna otra politica (historica o borrador).
 f_control() {
-  local permisos_despues vig_despues
+  local permisos_despues vig_despues pol_despues
   permisos_despues=$(huella_permisos) || return 1
   echo "huella PERMISO_POR_RUTINA, antes: $PERMISOS_ANTES"
   echo "huella PERMISO_POR_RUTINA, despues: $permisos_despues"
@@ -451,27 +484,34 @@ f_control() {
   echo "politica vigente, antes: $VIGENTE_ANTES"
   echo "politica vigente, despues: $vig_despues"
   [ "$VIGENTE_ANTES" = "$vig_despues" ] && [ "$vig_despues" != SIN_VIGENTE ] || { echo "politica vigente cambio"; return 1; }
+  pol_despues=$(huella_politicas) || return 1
+  echo "politicas (todas las filas), antes: $POLITICAS_ANTES"
+  echo "politicas (todas las filas), despues: $pol_despues"
+  [ "$POLITICAS_ANTES" = "$pol_despues" ] || { echo "las politicas cambiaron"; return 1; }
 }
 
-# Confirma el techo: las dos rutinas sin 100000 y con LIMITE_CLIENTE; guarda CALL
-# SP_EXIGIR_PERMISO en las dos (la migracion las recrea sin guarda y el paso 3 la reinyecta).
-f_verificar_techo() {
-  local est n_guardas guarda_sql="" n lim
-  est=$(estado_techo) || return 1
-  echo "estado techo (100000|LIMITE_CLIENTE) = $est (esperado $TECHO_APLICADO)"
-  [ "$est" = "$TECHO_APLICADO" ] || return 1
+# Confirma la capacidad: columna + CHECK, 1 solo 0.30 no queda, EDITAR con 11 parametros,
+# CAPACIDAD_PCT = 30 en todas las filas y en la vigente, y guarda SP_EXIGIR_PERMISO en las seis rutinas.
+f_verificar_capacidad() {
+  local est filas vig n_guardas guarda_sql="" n
+  est=$(estado_capacidad) || return 1
+  echo "estado capacidad (columna|CHECK|0.30|parametros EDITAR) = $est (esperado $CAP_APLICADO)"
+  [ "$est" = "$CAP_APLICADO" ] || return 1
 
-  for n in "${TECHO_RUTINAS[@]}"; do
+  filas=$(sqla "SELECT COUNT(*) FROM POLITICAS_CREDITO WHERE CAPACIDAD_PCT <> 30.00") || return 1
+  echo "filas de POLITICAS_CREDITO con CAPACIDAD_PCT distinto de 30: $filas (esperado 0)"
+  [ "$filas" = 0 ] || return 1
+  vig=$(sqla "SELECT CAPACIDAD_PCT FROM POLITICAS_CREDITO WHERE VIGENTE = 1") || return 1
+  echo "CAPACIDAD_PCT de la politica vigente: $vig (esperado 30.00)"
+  [ "$vig" = 30.00 ] || return 1
+
+  for n in "${CAP_RUTINAS[@]}"; do
     [ -n "$guarda_sql" ] && guarda_sql+=" OR "
     guarda_sql+="(ROUTINE_NAME='$n' AND LOCATE(\"CALL SP_EXIGIR_PERMISO('$n')\", ROUTINE_DEFINITION) > 0)"
   done
   n_guardas=$(sqla "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ($guarda_sql)") || return 1
-  echo "guardas SP_EXIGIR_PERMISO en las ${#TECHO_RUTINAS[@]} rutinas del techo: $n_guardas de ${#TECHO_RUTINAS[@]}"
-  [ "$n_guardas" = "${#TECHO_RUTINAS[@]}" ] || return 1
-
-  lim=$(sqla "SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE VIGENTE = 1") || return 1
-  echo "limite general (LIMITE_CLIENTE) de la politica vigente: $lim"
-  [ -n "$lim" ] || return 1
+  echo "guardas SP_EXIGIR_PERMISO en las ${#CAP_RUTINAS[@]} rutinas de la capacidad: $n_guardas de ${#CAP_RUTINAS[@]}"
+  [ "$n_guardas" = "${#CAP_RUTINAS[@]}" ] || return 1
 }
 
 # check-app-sps: cada rutina que llama la app existe y tiene el permiso del mapeo.
@@ -485,8 +525,8 @@ f_orden() { bash db/verificar-orden-triggers.sh; }
 f_esquema() { bash db/verificar-esquema.sh; }
 
 main() {
-  local m total n s rc p grants_huella lim
-  log "PASE TECHO-CREDITO de $DB_NAME en $DB_HOST:$DB_PORT (ensayo=$PASE_ENSAYO)"
+  local m total n s rc p grants_huella
+  log "PASE CAPACIDAD-CREDITO de $DB_NAME en $DB_HOST:$DB_PORT (ensayo=$PASE_ENSAYO)"
   log "Log: $LOG"
   validar_parametros
 
@@ -502,6 +542,7 @@ main() {
   preflight
 
   # Paso 1: respaldo + grants de cada cuenta balbu_app + huellas. Solo se acepta si el dump termina bien.
+  # Hasta el paso 2 no se cambia nada: el plan B no se muestra todavia.
   RESPALDO="$PASE_DIR/respaldo-$DB_NAME-$(date +%Y%m%d-%H%M%S).sql"
   GRANTS_ANTES="$PASE_DIR/grants-$DB_APP_USER-antes-$(date +%Y%m%d-%H%M%S).sql"
   correr "1 respaldo" "$PASE_DIR/1-respaldo.err" f_respaldo || fallo "el respaldo o los grants de $DB_APP_USER no se guardaron"
@@ -514,14 +555,12 @@ main() {
   log "  huella de PERMISO_POR_RUTINA antes: $PERMISOS_ANTES"
   VIGENTE_ANTES=$(huella_vigente) || fallo "no se pudo leer la politica vigente antes del pase"
   log "  huella de la politica vigente antes: $VIGENTE_ANTES"
-  lim=$(sqla "SELECT LIMITE_CLIENTE FROM POLITICAS_CREDITO WHERE VIGENTE = 1") \
-    || fallo "no se pudo leer LIMITE_CLIENTE de la politica vigente antes del pase"
-  log "  limite general (LIMITE_CLIENTE) de la politica vigente: $lim"
-  plan_b referencia
+  POLITICAS_ANTES=$(huella_politicas) || fallo "no se pudo leer las politicas antes del pase"
+  log "  huella de todas las politicas antes: $POLITICAS_ANTES"
 
   # Desde aca el pase escribe en la base: un fallo muestra el plan B.
   CAMBIOS_OK=1
-  # Paso 2: migracion del techo (dos procedimientos, DROP + CREATE).
+  # Paso 2: migracion de la capacidad (DROP + CREATE de seis rutinas, columna y CHECK).
   for m in "${MIGRACIONES[@]}"; do
     correr "2 migracion $m" "$PASE_DIR/2-$m.log" f_migracion "$MIG_DIR/$m" \
       || fallo "la migracion $m fallo"
@@ -543,12 +582,13 @@ main() {
     fallo "$MSG_CONTROL"
   fi
 
-  correr "5 control (permisos de rutina y politica vigente iguales)" "$PASE_DIR/5-control.log" f_control \
+  correr "5 control (permisos, politica vigente y politicas iguales)" "$PASE_DIR/5-control.log" f_control \
     || fallo "$MSG_CONTROL"
 
-  correr "6 verificar techo (dos rutinas sin 100000, guardas, limite vigente)" \
-    "$PASE_DIR/6-techo.log" f_verificar_techo \
-    || fallo "la verificacion del techo no quedo completa"
+  correr "6 verificar capacidad (columna, 30 en todas las filas, sin 0.30, 11 parametros, guardas)" \
+    "$PASE_DIR/6-capacidad.log" f_verificar_capacidad \
+    || fallo "la verificacion de la capacidad no quedo completa"
+  log "  CAPACIDAD_PCT = 30 en todas las filas (la vigente tambien): OK"
 
   correr "7 check-app-sps (la app encuentra cada rutina con su permiso)" "$PASE_DIR/7-check-app.log" f_check_app \
     || fallo "check-app-sps no pasa"
@@ -571,7 +611,7 @@ main() {
     log "  $n: ${s} s (rc=$rc)"
   done
   log "Total: ${total} s. Respaldo: $RESPALDO. Log: $LOG"
-  log "PASE TECHO-CREDITO TERMINADO. El limite general no cambia: sigue igual hasta que lo subas en Reglas de credito."
+  log "PASE CAPACIDAD-CREDITO TERMINADO. El 30 % sigue igual hasta que lo cambies en Reglas de credito."
 }
 
 main "$@"

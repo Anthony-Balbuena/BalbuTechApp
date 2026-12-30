@@ -1,8 +1,7 @@
-# Docker / entorno
+# Entorno (claves locales)
 .env
-mariadb-data/
 
-# Build Linux (contenedor) y Windows (msys64)
+# Build Linux y Windows (msys64)
 output/
 *.o
 *.obj
@@ -15,7 +14,7 @@ app
 database.cpp.c-api-bak
 database.h.c-api-bak
 
-# Conector Windows (solo local, ~200MB, no va al repo ni a Docker)
+# Conector Windows (solo local, ~200MB, no va al repo)
 mysql-connector-c++-26.7.0-winx64/
 
 # Ofimatica / notas locales

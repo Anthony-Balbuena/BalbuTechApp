@@ -47,16 +47,16 @@
 
 ### 4c. Crédito: reglas, tasas, topes y promociones
 
-Hecho (en producción): topes por categoría y tope manual por cliente (PR #16, pase 25/12, `db/pase-topes-credito.sh`); pantalla Ventas → «Reglas de crédito» con borrador → validar → publicar de la política y su tabla de tasas, solo ADMIN y GERENTE (PR #17 + #21, pase 25/12 20:19, `db/pase-reglas-credito.sh`).
+Hecho (en producción): topes por categoría y tope manual por cliente (PR #16, pase 25/12, `db/archivo/pases/pase-topes-credito.sh`); pantalla Ventas → «Reglas de crédito» con borrador → validar → publicar de la política y su tabla de tasas, solo ADMIN y GERENTE (PR #17 + #21, pase 25/12 20:19, `db/archivo/pases/pase-reglas-credito.sh`).
 
 - [ ] **Dueño:** cargar la tabla de tasas (plazo × % de inicial) desde Reglas de crédito, validar y publicar. Hasta entonces cotizar responde `NO HAY TASA`. Revisar también el plazo máximo (hoy 12 meses) y el aumento por plazo (hoy 0).
-- [x] ~~Techo de deuda editable~~ 25/12/2026: el techo por cliente es el límite general de la política, con confirmación antes → después (PR #22, pase `db/pase-techo-credito.sh`, respaldo `~/pase-techo-credito-*`). Para que un cliente pase de 100000 hay que subir el límite general **y** el tope de su categoría o su tope manual.
-- [x] ~~Capacidad de pago editable~~ 26/12/2026: un solo % del ingreso para cuotas (1 a 100, hoy 30) en la política, con confirmación antes → después (PR #23 + #24, pase `db/pase-capacidad-credito.sh`, respaldo `~/pase-capacidad-credito-*`). Los 6 meses de antigüedad mínima se mantienen.
+- [x] ~~Techo de deuda editable~~ 25/12/2026: el techo por cliente es el límite general de la política, con confirmación antes → después (PR #22, pase `db/archivo/pases/pase-techo-credito.sh`, respaldo `~/pase-techo-credito-*`). Para que un cliente pase de 100000 hay que subir el límite general **y** el tope de su categoría o su tope manual.
+- [x] ~~Capacidad de pago editable~~ 26/12/2026: un solo % del ingreso para cuotas (1 a 100, hoy 30) en la política, con confirmación antes → después (PR #23 + #24, pase `db/archivo/pases/pase-capacidad-credito.sh`, respaldo `~/pase-capacidad-credito-*`). Los 6 meses de antigüedad mínima se mantienen.
 - [ ] Promociones (fase 2b): pantalla Reglas de crédito → Promociones (crear, editar mientras no se use ni esté activa, tabla de tasas propia opcional y completa, validar, activar con control de solapes, desactivar, acortar, borrar si nunca se usó), rama `feat/promociones-credito`, pase `db/pase-promociones-credito.sh`. Falta PR, merge y pase; después del pase, F5.
 - [ ] Idea, sin decidir: «una venta fiada de más de X pide autorización gerencial». Hoy `MONTO_APROBACION` (70000) es un valor guardado que no decide nada; sería una regla nueva.
 - [ ] Avisos de revisión de la pantalla de reglas (no bloquean): la prueba `db/test-reglas-credito-app.sh` usa login de desarrollo con el hash del admin (solo laboratorio); «Cambiar valores» confirma el guardado sin mirar la respuesta del procedimiento.
 - [ ] Avisos del cliente MariaDB en los pases (`--ssl-verify-server-cert is disabled ... insecure passwordless login`) al pasar la clave por variable de entorno: inofensivos en local; resolverlos en el instalador.
-- [ ] `db/pase-reglas-credito.sh` (ya ejecutado): si una lectura de control falla después del respaldo y antes de cambiar nada, imprime el plan B destructivo. Corregido en `db/pase-techo-credito.sh` (`CAMBIOS_OK`); aplicar lo mismo a los otros pases antes de reutilizarlos en el instalador.
+- [ ] `db/archivo/pases/pase-reglas-credito.sh` (ya ejecutado): si una lectura de control falla después del respaldo y antes de cambiar nada, imprime el plan B destructivo. Corregido en `db/archivo/pases/pase-techo-credito.sh` (`CAMBIOS_OK`); aplicar lo mismo a los otros pases antes de reutilizarlos en el instalador.
 - [ ] Ensayo independiente (con MariaDB real, en copia descartable) del pase de reglas: el ensayo lo hizo el agente que lo implementó; falta corroborarlo por separado.
 - [x] ~~Limpieza de ramas de la cadena y del techo~~ 26/12/2026: borradas (locales y en GitHub) con sus carpetas de `.worktrees/`.
 - [ ] Limpieza pendiente: bases de prueba sobrantes del laboratorio (`BALBU_TECH_SMOKE`, `BALBU_TECH_REGLAS_RB`, `BALBU_TECH_TOPES_PRE`, `BALBU_TECH_TOPES_RB`; el borrado está bloqueado por una protección) y 4 carpetas viejas en `~/Desktop/BalbuTechApp-worktrees/` sin revisar.
@@ -70,7 +70,7 @@ Hecho (en producción): topes por categoría y tope manual por cliente (PR #16, 
 - [ ] Definir si hace falta listado, renombre o limpieza de `contratos/firmados/`; actualmente RRHH lo administra a mano.
 - [ ] P-6: decidir si se cablea o retira lo construido y no cableado. Resolverlo junto con el inventario del ítem 5 para mantener una sola lista de decisiones.
 - [x] ~~Limpiar el servidor real~~ 25/12/2026: de las bases viejas solo existía `BALBU_TECH_TEST` (se conserva: es la base de pruebas local que usan F5 "Linux, TEST" y `db/test-*.sh`). Se revocaron 106 permisos sueltos de `balbu_app` y `balbu_admin` sobre `BALBU_TECH_CONSOLIDACION`, `BALBU_TECH_CONSOLIDACION_PRE` y `scratch_grants`, que ya no existían.
-- [x] ~~Alinear `modulos/` con producción~~ 25/12/2026: PR #12 (orden de columnas de `PAGOS`/`PAGOS_COMPRA`), PR #13 (`SP_ACTUALIZAR_CONFIGURACION_EMPRESA` en `modulos/33`; migración `2026-12-29-alinear-compras-checks` que recrea `22_SP_AGREGAR_DETALLE_COMPRA` y renombra los CHECK a `CK_POLITICA_INCREMENTO_*`), aplicada con `db/pase-alinear-compras.sh` (respaldo `~/pase-alinear-compras-*`). En los pases, `verificar-esquema` sale con 1044 porque `balbu_admin` no puede crear su base temporal: es informativo.
+- [x] ~~Alinear `modulos/` con producción~~ 25/12/2026: PR #12 (orden de columnas de `PAGOS`/`PAGOS_COMPRA`), PR #13 (`SP_ACTUALIZAR_CONFIGURACION_EMPRESA` en `modulos/33`; migración `2026-12-29-alinear-compras-checks` que recrea `22_SP_AGREGAR_DETALLE_COMPRA` y renombra los CHECK a `CK_POLITICA_INCREMENTO_*`), aplicada con `db/archivo/pases/pase-alinear-compras.sh` (respaldo `~/pase-alinear-compras-*`). En los pases, `verificar-esquema` sale con 1044 porque `balbu_admin` no puede crear su base temporal: es informativo.
 - [ ] Sembrar el permiso `GESTIONAR_CONFIGURACION` en `modulos/36` para instalaciones desde cero (producción ya lo tiene; sin él, `mapear-permisos` no mapea `SP_ACTUALIZAR_CONFIGURACION_EMPRESA`). Aviso R3-001: ese SP recibe `VARCHAR(100)`, así que un texto más largo se corta antes de su validación de largo; hoy nadie lo llama.
 - [ ] Mejoras de los scripts de pase (avisos de revisión, no bloquean): detectar una base migrada a medias por algo más que las marcas, validar el archivo de grants antes del plan B y validar `DB_APP_USER` antes de usarlo en SQL.
 - [ ] Venta de prueba del 24/12/2026 (prueba de humo tras el pase) quedó en la base real, con su turno 1 ya cerrado. Decidir si se anula o devuelve desde la app.
@@ -78,9 +78,9 @@ Hecho (en producción): topes por categoría y tope manual por cliente (PR #16, 
 
 ### 6. Pase a producción (crédito, caja y formularios)
 
-- [x] ~~Merge a `main` y pase~~ 24/12/2026: PRs #2–#9 mergeados. Pase grande con `db/pase-produccion.sh` (guía `db/PASE-PRODUCCION.md`; migraciones en orden de autoría, no por nombre) y pase de retiro de SP con `db/pase-retiro-sp.sh` (guía `db/PASE-RETIRO-SP.md`), ambos sin errores. Respaldos en `~/pase-produccion-*` y `~/pase-retiro-sp-*`. Para vender hay que abrir la caja.
+- [x] ~~Merge a `main` y pase~~ 24/12/2026: PRs #2–#9 mergeados. Pase grande con `db/archivo/pases/pase-produccion.sh` (guía `db/archivo/pases/PASE-PRODUCCION.md`; migraciones en orden de autoría, no por nombre) y pase de retiro de SP con `db/archivo/pases/pase-retiro-sp.sh` (guía `db/archivo/pases/PASE-RETIRO-SP.md`), ambos sin errores. Respaldos en `~/pase-produccion-*` y `~/pase-retiro-sp-*`. Para vender hay que abrir la caja.
 - [x] ~~Tras el PR #8 (Asignar factura de venta): re-aplicar grants~~ 24/12/2026: hecho por el dueño con `db/aplicar-grants.sh` por `sudo`.
-- [x] ~~Pases de crédito~~ 25/12/2026: topes (`db/pase-topes-credito.sh`, respaldo `~/pase-topes-credito-*`) y reglas de crédito (`db/pase-reglas-credito.sh`, respaldo `~/pase-reglas-credito-*`), ambos sin errores; el paso informativo `verificar-esquema` sale con 1044 como siempre.
+- [x] ~~Pases de crédito~~ 25/12/2026: topes (`db/archivo/pases/pase-topes-credito.sh`, respaldo `~/pase-topes-credito-*`) y reglas de crédito (`db/archivo/pases/pase-reglas-credito.sh`, respaldo `~/pase-reglas-credito-*`), ambos sin errores; el paso informativo `verificar-esquema` sale con 1044 como siempre.
 
 ### 7. Pruebas
 
@@ -97,7 +97,7 @@ Decisión del dueño (25/12/2026): "Primero acabo de armar y probar todo aquí y
 2. Versión con interfaz gráfica en Qt (ver `Proyecto manejo inventario/Cambio para Qt.md`).
 3. Instalador para Windows, con dos caminos separados:
    - **Instalación nueva:** crear la base desde `modulos/`, las cuentas `balbu_app`/`balbu_admin` con grants mínimos (falta `db/crear-usuarios.sh`, ver P2-5), datos iniciales (admin, permisos, `GESTIONAR_CONFIGURACION`, datos de la empresa) y la conexión de la app sin un `.env` con contraseñas a la vista.
-   - **Actualización:** lo que hacen hoy `db/pase-produccion.sh`, `db/pase-retiro-sp.sh` y `db/pase-alinear-compras.sh` (respaldo, migraciones en orden de autoría, guardas, grants, verificación, plan B), ejecutado por el instalador y no a mano.
+   - **Actualización:** lo que hacen hoy `db/archivo/pases/pase-produccion.sh`, `db/archivo/pases/pase-retiro-sp.sh` y `db/archivo/pases/pase-alinear-compras.sh` (respaldo, migraciones en orden de autoría, guardas, grants, verificación, plan B), ejecutado por el instalador y no a mano.
 - [ ] **Topología de la base a planificar con cuidado:** el dueño quiere poder ofrecer base en la misma PC, un servidor en la tienda para varias PCs y quizás en la nube. Cada opción cambia instalación de MariaDB, red, cuentas (`balbu_app@'%'` vs `@'localhost'`), respaldos y seguridad.
 
 ## 🔵 P3 — Bloqueado, fuera de alcance o condicional

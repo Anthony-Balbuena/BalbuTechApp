@@ -28,8 +28,8 @@ cd ~/Desktop/BalbuTechApp
 git pull
 ```
 
-Este pase va **después** de los pases de topes (`db/PASE-TOPES-CREDITO.md`), de reglas (`db/PASE-REGLAS-CREDITO.md`),
-de techo (`db/PASE-TECHO-CREDITO.md`) y de capacidad de pago (`db/PASE-CAPACIDAD-CREDITO.md`). Si falta uno, el
+Este pase va **después** de los pases de topes (`db/archivo/pases/PASE-TOPES-CREDITO.md`), de reglas (`db/archivo/pases/PASE-REGLAS-CREDITO.md`),
+de techo (`db/archivo/pases/PASE-TECHO-CREDITO.md`) y de capacidad de pago (`db/archivo/pases/PASE-CAPACIDAD-CREDITO.md`). Si falta uno, el
 script se detiene sin cambiar nada.
 
 ## Correr el pase

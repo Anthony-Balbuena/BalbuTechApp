@@ -3,10 +3,10 @@
 # deadlock) y los 2 CHECK de POLITICAS_CREDITO con los nombres de modulos/.
 #
 # Uso (desde la carpeta del repo, una sola linea):
-#   bash db/pase-alinear-compras.sh
-# Guia para el dueno: db/PASE-ALINEAR-COMPRAS.md
+#   bash db/archivo/pases/pase-alinear-compras.sh
+# Guia para el dueno: db/archivo/pases/PASE-ALINEAR-COMPRAS.md
 #
-# Requiere el pase grande (db/pase-produccion.sh) y el de retiro (db/pase-retiro-sp.sh)
+# Requiere el pase grande (db/archivo/pases/pase-produccion.sh) y el de retiro (db/archivo/pases/pase-retiro-sp.sh)
 # ya aplicados. Si falta alguno, se detiene antes de cambiar nada. Si el lote ya se
 # aplico, tambien se detiene. Si quedo a medias, se detiene y no toca nada.
 #
@@ -31,7 +31,7 @@ set -euo pipefail
 # El respaldo y el archivo de grants llevan hashes de contrasenas: solo el dueno los lee.
 umask 077
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO"
 
 DB_HOST="${DB_HOST:-127.0.0.1}"
@@ -216,8 +216,8 @@ preflight() {
       (SELECT COUNT(*) FROM information_schema.PARAMETERS WHERE SPECIFIC_SCHEMA='$DB_NAME' AND SPECIFIC_NAME='45_SP_CREAR_FINANCIAMIENTO' AND PARAMETER_NAME='P_DIA_PAGO'))") \
     || fallo "no se pudieron leer las marcas del pase grande"
   case "$est" in
-    "1|1|1|1|1") log "  pase grande (db/pase-produccion.sh): aplicado (5 marcas)" ;;
-    "0|0|0|0|0") fallo "falta el pase grande: BALBU_TECH no tiene sus marcas. Correr antes db/pase-produccion.sh" ;;
+    "1|1|1|1|1") log "  pase grande (db/archivo/pases/pase-produccion.sh): aplicado (5 marcas)" ;;
+    "0|0|0|0|0") fallo "falta el pase grande: BALBU_TECH no tiene sus marcas. Correr antes db/archivo/pases/pase-produccion.sh" ;;
     *) fallo "pase grande incompleto (marcas $est): revisar la base antes de seguir" ;;
   esac
 
@@ -227,8 +227,8 @@ preflight() {
   n_permisos=$(sqla "SELECT COUNT(*) FROM PERMISO_POR_RUTINA WHERE RUTINA IN ('SP_REPORTE_STOCK_CRITICO','SP_KARDEX_PRODUCTO','SP_KARDEX_TODOS','SP_COMPRAS_ULTIMAS','SP_REPORTE_VENTAS','SP_BUSCAR_MARCA','SP_LISTAR_MARCAS','SP_LISTAR_CLIENTES','1_SP_CATEGORIAS_POR_FECHA')") \
     || fallo "no se pudo contar PERMISO_POR_RUTINA del pase de retiro"
   [ "$n_rutinas" = 0 ] && [ "$n_permisos" = 0 ] \
-    || fallo "falta el pase de retiro (db/pase-retiro-sp.sh): quedan $n_rutinas de 9 rutinas y $n_permisos filas de permiso"
-  log "  pase de retiro (db/pase-retiro-sp.sh): aplicado (0 de 9 rutinas, 0 filas de permiso)"
+    || fallo "falta el pase de retiro (db/archivo/pases/pase-retiro-sp.sh): quedan $n_rutinas de 9 rutinas y $n_permisos filas de permiso"
+  log "  pase de retiro (db/archivo/pases/pase-retiro-sp.sh): aplicado (0 de 9 rutinas, 0 filas de permiso)"
 
   # 3) Estado del lote de alineacion: 2 CHECK nuevos + cuerpo nuevo de 22 (bloqueo de
   #    PRODUCTOS e INVENTARIO antes de la primera validacion; el anterior los pone despues).

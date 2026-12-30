@@ -1,6 +1,5 @@
 #!/bin/bash
 # Verifica que existan todas las rutinas que la app C++ invoca directo.
-# Uso Docker:  docker compose exec app bash db/check-app-sps.sh
 # Uso local:   DB_HOST=127.0.0.1 bash db/check-app-sps.sh
 # Inventario:  bash db/check-app-sps.sh --inventario   (sin base ni credenciales)
 #

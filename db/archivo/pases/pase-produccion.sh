@@ -2,8 +2,8 @@
 # Pase a produccion de BALBU_TECH: credito, caja y formularios.
 #
 # Uso (desde la carpeta del repo, una sola linea):
-#   bash db/pase-produccion.sh
-# Guia para el dueno: db/PASE-PRODUCCION.md
+#   bash db/archivo/pases/pase-produccion.sh
+# Guia para el dueno: db/archivo/pases/PASE-PRODUCCION.md
 #
 # Parametros (variables de entorno; por defecto = produccion):
 #   DB_HOST=127.0.0.1  DB_PORT=3306  DB_NAME=BALBU_TECH
@@ -25,7 +25,7 @@ set -euo pipefail
 # El respaldo y el archivo de grants llevan hashes de contrasenas: solo el dueno los lee.
 umask 077
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$REPO"
 
 DB_HOST="${DB_HOST:-127.0.0.1}"

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Crea (o actualiza) el usuario admin para entrar a la app.
-# Uso: docker compose exec app bash db/seed-admin.sh [usuario] [clave] [rol]
+# Uso: bash db/seed-admin.sh [usuario] [clave] [rol]
 # La clave es OBLIGATORIA: no hay default. Pasa el segundo argumento o BALBU_PASS.
 #   bash db/seed-admin.sh admin 'una-clave-larga'
 #   BALBU_PASS='una-clave-larga' bash db/seed-admin.sh
@@ -32,7 +32,7 @@ Q() { mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" -p"$DB_PASSWORD" --datab
 # (pbkdf2$<iter>$<salt_b64>$<hash_b64>). Antes escribia SHA256 sin sal y el
 # login lo aceptaba como formato legacy; ahora la verificacion la hace
 # SP_LOGIN_AUTENTICAR, asi que el seed debe dejar el formato bueno de entrada.
-# python3 esta en la imagen del contenedor (hashlib trae pbkdf2_hmac).
+# Requiere python3 (hashlib trae pbkdf2_hmac).
 if ! command -v python3 >/dev/null 2>&1; then
   echo "ERROR: falta python3 para generar el hash PBKDF2." >&2
   exit 1

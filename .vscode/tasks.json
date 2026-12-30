@@ -27,7 +27,7 @@
         {
             "type": "shell",
             "label": "Env local: generar .vscode/.env.run",
-            "detail": "Copia .env para el depurador con DB_HOST=127.0.0.1 (el .env usa 'db', que solo existe dentro de Docker).",
+            "detail": "Copia .env para el depurador con DB_HOST=127.0.0.1 (por si el .env tiene otro host).",
             "command": "bash",
             "args": [
                 "-c",
@@ -56,64 +56,6 @@
                 "panel": "shared"
             },
             "problemMatcher": ["$gcc"]
-        },
-        {
-            "type": "shell",
-            "label": "Docker: levantar (app + MariaDB 10.11)",
-            "command": "docker",
-            "args": ["compose", "up", "--build", "-d"],
-            "options": {"cwd": "${workspaceFolder}"},
-            "presentation": {"reveal": "always", "panel": "shared"},
-            "problemMatcher": []
-        },
-        {
-            "type": "shell",
-            "label": "Docker: compilar con g++ (todos los .cpp)",
-            "command": "docker",
-            "args": ["compose", "exec", "app", "bash", "build.sh"],
-            "options": {"cwd": "${workspaceFolder}"},
-            "group": {
-                "kind": "build",
-                "isDefault": false
-            },
-            "presentation": {"reveal": "always", "panel": "shared"},
-            "problemMatcher": ["$gcc"]
-        },
-        {
-            "type": "shell",
-            "label": "Docker: importar modulos/*.sql en orden",
-            "command": "docker",
-            "args": ["compose", "exec", "app", "bash", "db/import.sh"],
-            "options": {"cwd": "${workspaceFolder}"},
-            "presentation": {"reveal": "always", "panel": "shared"},
-            "problemMatcher": []
-        },
-        {
-            "type": "shell",
-            "label": "Docker: crear admin + verificar SPs",
-            "command": "docker",
-            "args": ["compose", "exec", "app", "bash", "db/seed-admin.sh"],
-            "options": {"cwd": "${workspaceFolder}"},
-            "presentation": {"reveal": "always", "panel": "shared"},
-            "problemMatcher": []
-        },
-        {
-            "type": "shell",
-            "label": "Docker: ver tablas",
-            "command": "docker",
-            "args": ["compose", "exec", "app", "bash", "db/show-tables.sh"],
-            "options": {"cwd": "${workspaceFolder}"},
-            "presentation": {"reveal": "always", "panel": "shared"},
-            "problemMatcher": []
-        },
-        {
-            "type": "shell",
-            "label": "Docker: bajar",
-            "command": "docker",
-            "args": ["compose", "down"],
-            "options": {"cwd": "${workspaceFolder}"},
-            "presentation": {"reveal": "always", "panel": "shared"},
-            "problemMatcher": []
         },
         {
             "type": "cppbuild",

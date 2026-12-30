@@ -49,7 +49,7 @@ CREATE TABLE PRODUCTOS (
     CONSTRAINT FK_PRODUCTO_MARCA FOREIGN KEY (ID_MARCA) REFERENCES MARCAS (ID_MARCA),
     CONSTRAINT FK_PRODUCTO_CATEGORIA FOREIGN KEY (ID_CATEGORIA) REFERENCES CATEGORIAS (ID_CATEGORIA),
     -- (09/10/2026) FK que faltaba: la BD viva ya lo tiene (FK_PRODUCTO_PROVEEDOR);
-    -- se agrega aqui para que las BD nuevas (Docker) nazcan con el.
+    -- se agrega aqui para que las BD nuevas nazcan con el.
     CONSTRAINT FK_PRODUCTO_PROVEEDOR FOREIGN KEY (ID_PROVEEDOR) REFERENCES PROVEEDORES (ID_PROVEEDOR),
     -- Acelera los listados y filtros que cruzan productos con su marca, evitando recorrer
     -- toda la tabla cuando se arma un reporte.

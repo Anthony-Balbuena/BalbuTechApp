@@ -1,6 +1,6 @@
 #!/bin/bash
 # Carga el catalogo base demo (categorias, marcas, metodos de pago).
-# Uso: docker compose exec app bash db/seed-catalogo.sh
+# Uso: bash db/seed-catalogo.sh
 # Idempotente (INSERT IGNORE): se puede correr cuantas veces sea.
 # Los .sql importan las tablas vacias a proposito; estos datos son opt-in
 # para desarrollo/pruebas (la app los necesita para registrar productos).
