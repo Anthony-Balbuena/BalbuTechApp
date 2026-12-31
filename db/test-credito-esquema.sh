@@ -41,16 +41,31 @@ Q() {
         -N -B --database="$DB_NAME" -e "$1" 2>&1
 }
 
+# Capture IDs in the same connection as each successful INSERT.
+ID_POL=''
+ID_PROMO=''
+ID_POL_EXTRA=()
+ID_PROMO_EXTRA=()
+ID_TASAS_EXTRA=()
+IFS= read -r marcador < /proc/sys/kernel/random/uuid || exit 1
+marcador=${marcador//-/}
 limpiar() {
-    Q "DELETE T FROM TASAS_CREDITO T
-         JOIN PROMOCIONES_CREDITO P ON P.ID_PROMOCION = T.ID_PROMOCION
-        WHERE P.NOMBRE LIKE 'ZZCRE%';
-       DELETE FROM TASAS_CREDITO WHERE TASA_ANUAL = 77.123456;
-       DELETE FROM PROMOCIONES_CREDITO WHERE NOMBRE LIKE 'ZZCRE%';
-       DELETE FROM POLITICAS_CREDITO WHERE NOMBRE LIKE 'ZZCRE%';" >/dev/null
+    local id
+    for id in "${ID_TASAS_EXTRA[@]}"; do
+        Q "DELETE FROM TASAS_CREDITO WHERE ID_TASA = $id;" >/dev/null
+    done
+    for id in "$ID_PROMO" "${ID_PROMO_EXTRA[@]}"; do
+        [[ $id =~ ^[0-9]+$ ]] || continue
+        Q "DELETE FROM TASAS_CREDITO WHERE ID_PROMOCION = $id;" >/dev/null
+        Q "DELETE FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $id;" >/dev/null
+    done
+    for id in "$ID_POL" "${ID_POL_EXTRA[@]}"; do
+        [[ $id =~ ^[0-9]+$ ]] || continue
+        Q "DELETE FROM TASAS_CREDITO WHERE ID_POLITICA = $id;" >/dev/null
+        Q "DELETE FROM POLITICAS_CREDITO WHERE ID_POLITICA = $id;" >/dev/null
+    done
 }
 trap limpiar EXIT
-limpiar
 
 igual() { # obtenido esperado descripcion
     if [ "$1" = "$2" ]; then ok "$3"; else fallo "$3 (obtenido: $1; esperado: $2)"; fi
@@ -60,7 +75,15 @@ igual() { # obtenido esperado descripcion
 espera_error() {
     local antes salida despues
     antes=$(Q "$3")
-    salida=$(Q "$1")
+    # Record an unexpectedly successful negative INSERT for cleanup.
+    salida=$(Q "$1 SELECT LAST_INSERT_ID();")
+    if [[ $salida =~ ^[0-9]+$ ]] && [ "$salida" != 0 ]; then
+        case "$1" in
+            *"INSERT INTO POLITICAS_CREDITO"*) ID_POL_EXTRA+=("$salida") ;;
+            *"INSERT INTO PROMOCIONES_CREDITO"*) ID_PROMO_EXTRA+=("$salida") ;;
+            *"INSERT INTO TASAS_CREDITO"*) ID_TASAS_EXTRA+=("$salida") ;;
+        esac
+    fi
     despues=$(Q "$3")
     if printf '%s' "$salida" | grep -qF "$2" && [ "$antes" = "$despues" ]; then
         ok "$4"
@@ -82,7 +105,7 @@ base=$(Q "SELECT CONCAT_WS('|', INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_C
 igual "$base" "20.00|12|100000.00|5|1|70000.00|1|1" "S6/S18 politica base: 20%, 12 meses, RD\$100,000, 5 dias, aprobacion sobre 70,000"
 igual "$(Q "SELECT COUNT(*) FROM POLITICAS_CREDITO WHERE NOMBRE = 'POLITICA BASE';")" "1" \
     "S6 la politica base se siembra una sola vez"
-ID_POL=$(Q "SELECT ID_POLITICA FROM POLITICAS_CREDITO WHERE VIGENTE = 1;")
+# Rate fixtures use a historical policy, never the active business policy.
 
 # S29: los valores por defecto pertenecen al esquema, no a una politica editada.
 igual "$(Q "SELECT COUNT(*) FROM information_schema.COLUMNS
@@ -102,30 +125,36 @@ igual "$(Q "SELECT COUNT(*) FROM information_schema.ROUTINES
 
 CUENTA_POL="SELECT COUNT(*) FROM POLITICAS_CREDITO;"
 espera_error "INSERT INTO POLITICAS_CREDITO (NOMBRE, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO, VIGENTE, ESTADO)
-              VALUES ('ZZCRE DOBLE', 10, 6, 5000, 5000, 5000, 5000, 1, 'VIGENTE');" \
+              VALUES ('ZZCRE $marcador DOBLE', 10, 6, 5000, 5000, 5000, 5000, 1, 'VIGENTE');" \
     "UQ_POLITICA_VIGENTE" "$CUENTA_POL" "S17 no puede haber dos politicas vigentes"
 espera_error "INSERT INTO POLITICAS_CREDITO (NOMBRE, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO, VIGENTE)
-              VALUES ('ZZCRE PCT', 120, 6, 5000, 5000, 5000, 5000, NULL);" \
+              VALUES ('ZZCRE $marcador PCT', 120, 6, 5000, 5000, 5000, 5000, NULL);" \
     "CK_POLITICA_INICIAL" "$CUENTA_POL" "S17 la inicial minima no pasa de 100%"
-salida=$(Q "INSERT INTO POLITICAS_CREDITO (NOMBRE, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO, VIGENTE)
-            VALUES ('ZZCRE HISTORICA', 25, 6, 5000, 5000, 5000, 5000, NULL);")
-igual "$salida$(Q "SELECT COUNT(*) FROM POLITICAS_CREDITO WHERE NOMBRE = 'ZZCRE HISTORICA';")" "1" \
+ID_POL=$(Q "INSERT INTO POLITICAS_CREDITO (NOMBRE, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, LIMITE_CLIENTE, TOPE_FAVORABLE, TOPE_ESTANDAR, TOPE_ELEVADO, VIGENTE)
+            VALUES ('ZZCRE $marcador HISTORICA', 25, 6, 5000, 5000, 5000, 5000, NULL); SELECT LAST_INSERT_ID();")
+[[ $ID_POL =~ ^[0-9]+$ ]] && [ "$ID_POL" != 0 ] || { fallo "no se pudo crear la politica historica"; ID_POL=''; exit 1; }
+igual "$(Q "SELECT COUNT(*) FROM POLITICAS_CREDITO WHERE ID_POLITICA = $ID_POL;")" "1" \
     "S17 una version no vigente (VIGENTE NULL) convive con la vigente"
 
 # 2. Promociones.
 CUENTA_PROMO="SELECT COUNT(*) FROM PROMOCIONES_CREDITO;"
 espera_error "INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT)
-              VALUES ('ZZCRE AL REVES', '2026-12-31', '2026-12-01', 10);" \
+              VALUES ('ZZCRE $marcador AL REVES', '2026-12-31', '2026-12-01', 10);" \
     "CK_PROMOCION_FECHAS" "$CUENTA_PROMO" "S7 la promocion no puede terminar antes de empezar"
 cat_id=$(Q "SELECT MIN(ID_CATEGORIA) FROM CATEGORIAS;")
 prod_id=$(Q "SELECT MIN(ID_PRODUCTO) FROM PRODUCTOS;")
 espera_error "INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, ID_CATEGORIA, ID_PRODUCTO)
-              VALUES ('ZZCRE DOBLE ALCANCE', '2026-12-01', '2026-12-31', 10, 1, 1);" \
+              VALUES ('ZZCRE $marcador DOBLE ALCANCE', '2026-12-01', '2026-12-31', 10, 1, 1);" \
     "CK_PROMOCION_ALCANCE" "$CUENTA_PROMO" "S7 una promocion no apunta a categoria y producto a la vez"
-Q "INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT)
-   VALUES ('ZZCRE NAVIDAD', '2026-12-01', '2026-12-31', 10);" >/dev/null
-ID_PROMO=$(Q "SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZCRE NAVIDAD';")
-[ -n "$ID_PROMO" ] && ok "S7 promocion de Navidad con 10% de inicial" || fallo "no se pudo crear la promocion"
+ID_PROMO=$(Q "INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT)
+   VALUES ('ZZCRE $marcador NAVIDAD', '2026-12-01', '2026-12-31', 10); SELECT LAST_INSERT_ID();")
+if [[ $ID_PROMO =~ ^[0-9]+$ ]] && [ "$ID_PROMO" != 0 ]; then
+    ok "S7 promocion de Navidad con 10% de inicial"
+else
+    fallo "no se pudo crear la promocion"
+    ID_PROMO=''
+    exit 1
+fi
 : "${cat_id:=}" "${prod_id:=}"
 
 # 3. Tasas: rangos [min, max) y solapes.
@@ -221,8 +250,8 @@ igual "$(Q "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS
             WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'FK_PROMOCION_ESTADO_EMPLEADO'
               AND REFERENCED_TABLE_NAME = 'EMPLEADOS';")" "1" "S6 quien activo o desactivo es un empleado valido"
 igual "$(Q "SELECT COUNT(*) FROM PERMISO_POR_RUTINA
-            WHERE PERMISO = 'CREDITO_POLITICAS' AND EXIGIR = 1 AND RUTINA LIKE '45\\_SP\\_%PROMOCION%';")" "12" \
-    "S5 los 12 procedimientos publicos de promociones exigen CREDITO_POLITICAS"
+            WHERE PERMISO = 'CREDITO_POLITICAS' AND EXIGIR = 1 AND RUTINA LIKE '45\\_SP\\_%PROMOCION%';")" "15" \
+    "S5 los 15 procedimientos publicos de promociones exigen CREDITO_POLITICAS"
 igual "$(Q "SELECT COUNT(*) FROM PERMISO_POR_RUTINA
             WHERE PERMISO = 'CREDITO_POLITICAS' AND EXIGIR = 0 AND RUTINA IN ('45_SP_VALIDAR_DATOS_PROMOCION',
             '45_SP_PUEDE_CAMBIAR_PROMOCION', '45_SP_CALCULAR_CHOQUES_PROMOCION');")" "3" \

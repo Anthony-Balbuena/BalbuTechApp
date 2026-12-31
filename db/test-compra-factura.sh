@@ -89,12 +89,13 @@ PAGE_INPUT=''; [ "$COUNT" -le 10 ] || PAGE_INPUT='\n'
 if [ -n "${BASE_APP:-}" ]; then
     run_ui "\n14\n2\n${PAGE_INPUT}$ID\n" "$TMP/current-null.log" "${BALBU_USER:-admin}"
     run_ui "\n14\n2\n${PAGE_INPUT}$ID\n" "$TMP/base-null.log" "${BALBU_USER:-admin}" "$BASE_APP"
-    grep -vF 'Asignar factura del proveedor' "$TMP/current-null.log" >"$TMP/current-normalized.log"
-    cmp -s "$TMP/current-normalized.log" "$TMP/base-null.log" || fail 'existing purchase query output changed beyond the added menu action'
+    sed '/Asignar factura del proveedor/d; s/^13\. Volver al Menu Principal/12. Volver al Menu Principal/' "$TMP/current-null.log" >"$TMP/current-normalized.log"
+    sed '/Asignar factura del proveedor/d; s/^13\. Volver al Menu Principal/12. Volver al Menu Principal/' "$TMP/base-null.log" >"$TMP/base-normalized.log"
+    cmp -s "$TMP/current-normalized.log" "$TMP/base-normalized.log" || fail 'existing purchase query output changed beyond the added menu action'
 fi
-# Registrar-only: no COMPRAS_VER dependency. Keep the existing return option 4.
+# Registrar-only: no COMPRAS_VER dependency. Invoice is 4; Volver is 5.
 BEFORE="$(snapshot)"
-run_ui "\n1\n5\n$ID\n FACT-001 \n" "$TMP/save.log"
+run_ui "\n1\n4\n$ID\n FACT-001 \n" "$TMP/save.log"
 grep -Fq "EXITO: FACTURA FACT-001 ASIGNADA A LA COMPRA #$ID." "$TMP/save.log" || fail 'missing save message'
 [ "$(snapshot)" = "${BEFORE/NULL/FACT-001}" ] || fail 'invoice was not saved independently of state/total'
 
@@ -103,14 +104,14 @@ run_ui "\n14\n2\n${PAGE_INPUT}$ID\n" "$TMP/view.log" "${BALBU_USER:-admin}"
 grep -Fq 'Factura del proveedor: FACT-001' "$TMP/view.log" || fail 'saved invoice is not visible'
 
 BEFORE="$(snapshot)"
-run_ui "\n1\n5\n$ID\n\n" "$TMP/blank.log"
+run_ui "\n1\n4\n$ID\n\n" "$TMP/blank.log"
 grep -Fq 'LA FACTURA NO PUEDE ESTAR VACIA' "$TMP/blank.log" || fail 'blank invoice not rejected'
 [ "$(snapshot)" = "$BEFORE" ] || fail 'blank invoice changed purchase'
-run_ui "\n1\n5\n$ID\n1234567890123456789012345678901\n" "$TMP/long.log"
+run_ui "\n1\n4\n$ID\n1234567890123456789012345678901\n" "$TMP/long.log"
 grep -Fq 'maximo 30 caracteres' "$TMP/long.log" || fail 'oversized invoice not rejected'
 [ "$(snapshot)" = "$BEFORE" ] || fail 'oversized invoice changed purchase'
 
-run_ui '\n1\n5\n999999999\nMISSING\n' "$TMP/missing.log"
+run_ui '\n1\n4\n999999999\nMISSING\n' "$TMP/missing.log"
 grep -Fq 'LA COMPRA NO EXISTE' "$TMP/missing.log" || fail 'missing purchase not rejected'
 [ "$(snapshot)" = "$BEFORE" ] || fail 'missing purchase changed the original'
 
@@ -119,7 +120,7 @@ Q "INSERT INTO COMPRAS (ID_PROVEEDOR,ID_EMPLEADO)
  SELECT ID_PROVEEDOR,ID_EMPLEADO FROM COMPRAS WHERE ID_COMPRA=$ID;" >/dev/null
 OTHER="$(Q 'SELECT MAX(ID_COMPRA) FROM COMPRAS;')"
 OTHER_BEFORE="$(Q "SELECT CONCAT(IFNULL(FACTURA,'NULL'),'|',ESTADO,'|',TOTAL) FROM COMPRAS WHERE ID_COMPRA=$OTHER;")"
-run_ui "\n1\n5\n$OTHER\nFACT-001\n" "$TMP/duplicate.log"
+run_ui "\n1\n4\n$OTHER\nFACT-001\n" "$TMP/duplicate.log"
 grep -Fq 'ESA FACTURA YA EXISTE PARA ESTE PROVEEDOR' "$TMP/duplicate.log" || fail 'duplicate supplier invoice accepted'
 [ "$(Q "SELECT CONCAT(IFNULL(FACTURA,'NULL'),'|',ESTADO,'|',TOTAL) FROM COMPRAS WHERE ID_COMPRA=$OTHER;")" = "$OTHER_BEFORE" ] || fail 'duplicate invoice changed purchase'
 Q "INSERT INTO PROVEEDORES (NOMBRE,TELEFONO,EMAIL,DIRECCION)
@@ -128,26 +129,26 @@ INSERT INTO COMPRAS (ID_PROVEEDOR,ID_EMPLEADO)
  SELECT P.ID_PROVEEDOR,C.ID_EMPLEADO FROM PROVEEDORES P,COMPRAS C
  WHERE P.EMAIL='fact-other@example.test' AND C.ID_COMPRA=$ID;" >/dev/null
 DIFFERENT="$(Q 'SELECT MAX(ID_COMPRA) FROM COMPRAS;')"
-run_ui "\n1\n5\n$DIFFERENT\nFACT-001\n" "$TMP/different.log"
+run_ui "\n1\n4\n$DIFFERENT\nFACT-001\n" "$TMP/different.log"
 grep -Fq "EXITO: FACTURA FACT-001 ASIGNADA A LA COMPRA #$DIFFERENT." "$TMP/different.log" || fail 'different suppliers cannot reuse invoice'
 Q "INSERT INTO COMPRAS (ID_PROVEEDOR,ID_EMPLEADO,ESTADO)
  SELECT ID_PROVEEDOR,ID_EMPLEADO,'CANCELADA' FROM COMPRAS WHERE ID_COMPRA=$ID;" >/dev/null
 CANCELLED="$(Q 'SELECT MAX(ID_COMPRA) FROM COMPRAS;')"
-run_ui "\n1\n5\n$CANCELLED\nCANCELLED-INVOICE\n" "$TMP/cancelled.log"
+run_ui "\n1\n4\n$CANCELLED\nCANCELLED-INVOICE\n" "$TMP/cancelled.log"
 grep -Fq 'LA COMPRA ESTA CANCELADA O DEVUELTA' "$TMP/cancelled.log" || fail 'cancelled purchase accepted invoice'
 [ "$(Q "SELECT CONCAT(IFNULL(FACTURA,'NULL'),'|',ESTADO,'|',TOTAL) FROM COMPRAS WHERE ID_COMPRA=$CANCELLED;")" = 'NULL|CANCELADA|0.00' ] || fail 'cancelled purchase changed'
 
 # Pin the independent verifier's UTF-8 boundary, cancellation and session probes.
 LONG_UTF8="$(python3 -c "print('é'*31)")"
-run_ui "\n1\n5\n$ID\n$LONG_UTF8\n" "$TMP/long-utf8.log"
+run_ui "\n1\n4\n$ID\n$LONG_UTF8\n" "$TMP/long-utf8.log"
 grep -Fq 'maximo 30 caracteres' "$TMP/long-utf8.log" || fail 'oversized multibyte invoice not rejected'
 [ "$(snapshot)" = "$BEFORE" ] || fail 'oversized multibyte invoice changed purchase'
 VALID_UTF8="$(python3 -c "print('é'*30)")"
-run_ui "\n1\n5\n$ID\n$VALID_UTF8\n" "$TMP/valid-utf8.log"
+run_ui "\n1\n4\n$ID\n$VALID_UTF8\n" "$TMP/valid-utf8.log"
 [ "$(snapshot)" = "${BEFORE/FACT-001/$VALID_UTF8}" ] || fail '30-character multibyte invoice not saved'
-run_ui "\n1\n5\n$ID\nFACT-001\n" "$TMP/restore.log"
+run_ui "\n1\n4\n$ID\nFACT-001\n" "$TMP/restore.log"
 [ "$(snapshot)" = "$BEFORE" ] || fail 'invoice replacement did not preserve state/total'
-run_ui "\n1\n5\n$ID\nxxx\n" "$TMP/cancel-input.log"
+run_ui "\n1\n4\n$ID\nxxx\n" "$TMP/cancel-input.log"
 grep -Fq 'Operación cancelada.' "$TMP/cancel-input.log" || fail 'input cancellation not acknowledged'
 [ "$(snapshot)" = "$BEFORE" ] || fail 'input cancellation changed purchase'
 if r="$(A "CALL SP_ASIGNAR_FACTURA_COMPRA($ID,'NO-SESSION');")"; then

@@ -1773,8 +1773,8 @@ fallos_previos=$fallos
 salida_com_rp="$TMP/out-compras-reg-pag.txt"
 # Entrada: Enter del "Presione Enter", 1 = Compras (con este rol es la primera
 # opcion visible: el menu queda Compras y Cerrar sesion),
-# 7 = Volver; asignar factura se agrega como opcion 8.
-printf '\n1\n7\n' | BALBU_USER="$USR_COM_RP" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+# 7 = asignar factura; 8 = Volver.
+printf '\n1\n8\n' | BALBU_USER="$USR_COM_RP" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_com_rp" 2>&1
 rc_com_rp=$?
 
@@ -1827,8 +1827,8 @@ fallos_previos=$fallos
 salida_com_alm="$TMP/out-compras-almacen.txt"
 # Entrada: Enter del "Presione Enter", 8 = Compras (su menu queda Asistencia,
 # Mis permisos, Mis vacaciones, Proveedores, Categorias, Marcas, Productos,
-# Compras, Inventario y Cerrar sesion), 12 = Volver.
-printf '\n8\n12\n' | BALBU_USER="prueba_r7_alm" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
+# Compras, Inventario y Cerrar sesion), 13 = Volver.
+printf '\n8\n13\n' | BALBU_USER="prueba_r7_alm" BALBU_PASS="$BALBU_PASS" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida_com_alm" 2>&1
 rc_com_alm=$?
 
