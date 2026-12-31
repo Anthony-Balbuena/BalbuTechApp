@@ -523,10 +523,14 @@ Reglas:
   promoción que nombra, vencida, ya activa) se muestra tal cual. Editar, cambiar tablas o borrar una activa
   pide desactivarla antes (mensaje de la base). Acortar solo adelanta. Los errores de la base se muestran tal cual.
 - Procedimientos que llama la app (`CREDITO_POLITICAS`, `EXECUTE` para `balbu_app` en `db/grant-minimos.sql`):
-  los 12 públicos de la tabla de arriba (`LISTAR`, `LEER`, `CREAR`, `EDITAR`, tres de tasas, `VALIDAR`, `ACTIVAR`,
-  `DESACTIVAR`, `ACORTAR`, `BORRAR`); `CREAR_PROMOCION_V2` y `EDITAR_PROMOCION_V2` se usan para crear o editar
-  alcance de marca (incluido cambiar desde marca), con `ID_MARCA` al final. Los demás alcances conservan los
-  procedimientos anteriores. Código: `credito_reglas.cpp` (`promocionesUI`).
+  `LISTAR`, `LEER`, tres de tasas, `VALIDAR`, `ACTIVAR`, `DESACTIVAR`, `ACORTAR`, `BORRAR`, y para crear y
+  editar (cualquier alcance) `CREAR_PROMOCION_V3` y `EDITAR_PROMOCION_V3` (promociones-venta T2). Las
+  versiones anteriores (sin V, V2) siguen en la base pero la app ya no las llama ni tiene `EXECUTE`.
+  Después del plazo la pantalla pide `Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por
+  unidad) [<actual>]:` (Enter = el actual; al crear, sin descuento) y, con 2 o 3, `Porcentaje de descuento (%)`
+  o `Monto de descuento por unidad (RD$)` (Enter conserva el valor si no cambia el tipo). La ficha muestra
+  `Descuento: ...` y la lista agrega la columna `DESCUENTO`. El rango lo valida la base y su mensaje se
+  muestra tal cual. Código: `credito_reglas.cpp` (`promocionesUI`).
 - Prueba: `db/test-promociones-credito-app.sh` (FIFO; fixtures `ZZ PROM APP`, que borra al salir; compara una
   foto de las promociones ajenas). Solo `BALBU_TECH_TEST_LAB` (127.0.0.1:3310).
 

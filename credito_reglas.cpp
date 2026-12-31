@@ -620,6 +620,8 @@ void editarBorradorUI()
 struct Promocion {
     string id, nombre, inicio, fin, estado, vigencia, alcance, idProducto, idCategoria, idMarca, nombreAlcance;
     string inicialMin, plazoMax, idEmpCrea, fechaCreacion, idEmpEstado, fechaEstado;
+    // (promociones-venta T2) NINGUNO (solo credito), PORCENTAJE o MONTO (por unidad) y su valor.
+    string tipoDescuento, valorDescuento;
     bool usada = false;
 };
 
@@ -693,6 +695,39 @@ string alcanceHumano(const Promocion &p)
     return "General";
 }
 
+// (promociones-venta T2) Descuento de venta de la promocion en palabras.
+string descuentoHumano(const Promocion &p)
+{
+    if (p.tipoDescuento == "PORCENTAJE") return formatoPct(aCentesimas(p.valorDescuento)) + "% de descuento";
+    if (p.tipoDescuento == "MONTO") return "RD$" + formatearMonto(aCentesimas(p.valorDescuento)) + " por unidad";
+    return "Sin descuento (solo credito)";
+}
+
+// Tipo de descuento (1 sin descuento, 2 porcentaje, 3 monto por unidad) y su valor. Enter = el actual.
+// Devuelve el tipo de la base y el valor (NULL sin descuento); el rango lo valida la base.
+pair<string, Arg> pedirDescuento(const Promocion &actual)
+{
+    const string tipoActual = actual.tipoDescuento == "PORCENTAJE" ? "2" : actual.tipoDescuento == "MONTO" ? "3" : "1";
+    string opcion;
+    for (;;) {
+        opcion = recortar(leerDatoSeguro("Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) ["
+                                         + tipoActual + "]: "));
+        if (!cin) throw CancelarOperacionException();
+        if (opcion.empty()) opcion = tipoActual;
+        if (opcion == "1" || opcion == "2" || opcion == "3") break;
+        cout << ROJO << "Valor invalido: elija 1, 2 o 3." << RESET << endl;
+    }
+    if (opcion == "1") return {"NINGUNO", nullopt};
+    const bool mismoTipo = opcion == tipoActual && !actual.valorDescuento.empty();
+    const string valorActual = !mismoTipo ? ""
+                               : opcion == "2" ? formatoPct(aCentesimas(actual.valorDescuento))
+                                               : formatearMonto(aCentesimas(actual.valorDescuento));
+    const string aviso = opcion == "2" ? "Porcentaje de descuento (%)" : "Monto de descuento por unidad (RD$)";
+    const string valor = pedirDato(aviso + (mismoTipo ? " [" + valorActual + "]: " : ": "), valorActual,
+                                   !mismoTipo, false, 2, false);
+    return {opcion == "2" ? "PORCENTAJE" : "MONTO", formatearMonto(aCentesimas(valor))};
+}
+
 string inicialPlazoHumano(const Promocion &p)
 {
     if (p.inicialMin.empty() && p.plazoMax.empty()) return "de la politica";
@@ -725,6 +760,8 @@ void leerPromocion(const string &id, Promocion &p, vector<Tasa> &tasas)
             p.fechaEstado = columna(r.get(), "FECHA_ESTADO");
             p.usada = columna(r.get(), "USADA") == "1";
             p.nombreAlcance = columna(r.get(), "NOMBRE_ALCANCE");
+            p.tipoDescuento = columna(r.get(), "TIPO_DESCUENTO");
+            p.valorDescuento = columna(r.get(), "VALOR_DESCUENTO");
             p.alcance = alcanceHumano(p);
         }
         r.reset();
@@ -754,6 +791,8 @@ vector<Promocion> leerPromociones()
             p.idMarca = columna(r.get(), "ID_MARCA");
             p.usada = columna(r.get(), "USADA") == "1";
             p.nombreAlcance = columna(r.get(), "NOMBRE_ALCANCE");
+            p.tipoDescuento = columna(r.get(), "TIPO_DESCUENTO");
+            p.valorDescuento = columna(r.get(), "VALOR_DESCUENTO");
             p.alcance = alcanceHumano(p);
             lista.push_back(p);
         }
@@ -775,6 +814,7 @@ void mostrarPromocion(const Promocion &p, const vector<Tasa> &tasas)
          << endl;
     cout << "Plazo maximo: "
          << (p.plazoMax.empty() ? string("de la politica") : p.plazoMax + " meses (propio)") << endl;
+    cout << "Descuento: " << descuentoHumano(p) << endl;
     cout << "Usada en creditos: " << (p.usada ? "Si" : "No") << endl;
     cout << "Creada por empleado #" << p.idEmpCrea << " el " << p.fechaCreacion << endl;
     if (p.idEmpEstado.empty()) cout << "Ultimo cambio de estado: sin registro" << endl;
@@ -790,18 +830,19 @@ void listarPromocionesUI()
         cout << "No hay promociones." << endl;
         return;
     }
-    const size_t W_ID = 6, W_NOMBRE = 24, W_FECHA = 10, W_ALCANCE = 48, W_PLAZO = 32, W_ESTADO = 9, W_USO = 5;
-    const size_t ANCHO = W_ID + W_NOMBRE + 2 * W_FECHA + W_ALCANCE + W_PLAZO + W_ESTADO + W_USO + 7 * 3;
+    const size_t W_ID = 6, W_NOMBRE = 24, W_FECHA = 10, W_ALCANCE = 48, W_PLAZO = 32, W_DESC = 28, W_ESTADO = 9, W_USO = 5;
+    const size_t ANCHO = W_ID + W_NOMBRE + 2 * W_FECHA + W_ALCANCE + W_PLAZO + W_DESC + W_ESTADO + W_USO + 8 * 3;
     cout << "\n"
          << tablaCelda("ID", W_ID) << " | " << tablaCelda("NOMBRE", W_NOMBRE) << " | "
          << tablaCelda("DESDE", W_FECHA) << " | " << tablaCelda("HASTA", W_FECHA) << " | "
          << tablaCelda("ALCANCE", W_ALCANCE) << " | " << tablaCelda("INICIAL / PLAZO", W_PLAZO) << " | "
-         << tablaCelda("ESTADO", W_ESTADO) << " | " << tablaCelda("USADA", W_USO) << "\n"
+         << tablaCelda("DESCUENTO", W_DESC) << " | " << tablaCelda("ESTADO", W_ESTADO) << " | " << tablaCelda("USADA", W_USO) << "\n"
          << tablaLinea(ANCHO) << "\n";
     for (const Promocion &p : lista) {
         cout << tablaCelda(p.id, W_ID) << " | " << tablaCelda(p.nombre, W_NOMBRE) << " | "
              << tablaCelda(p.inicio, W_FECHA) << " | " << tablaCelda(p.fin, W_FECHA) << " | "
              << tablaCelda(p.alcance, W_ALCANCE) << " | " << tablaCelda(inicialPlazoHumano(p), W_PLAZO) << " | "
+             << tablaCelda(descuentoHumano(p), W_DESC) << " | "
              << tablaCelda(p.vigencia, W_ESTADO) << " | " << tablaCelda(p.usada ? "Si" : "No", W_USO) << "\n";
     }
     cout << tablaLinea(ANCHO) << endl;
@@ -1048,10 +1089,10 @@ void crearPromocionUI()
     }
     const string inicial = pedirDato("Inicial minima (%, Enter = de la politica): ", "", false, false, 2, false);
     const string plazo = pedirDato("Plazo maximo (meses, Enter = de la politica): ", "", false, false, 0, true);
-    vector<Arg> args{nombre, inicio, fin, categoria, producto, inicialGuardada(inicial), valorOpcional(plazo)};
-    if (marca) args.push_back(marca);
-    const auto fila = llamar(marca ? "CALL 45_SP_CREAR_PROMOCION_V2(?, ?, ?, ?, ?, ?, ?, ?)"
-                                   : "CALL 45_SP_CREAR_PROMOCION(?, ?, ?, ?, ?, ?, ?)", args, {"ID_PROMOCION"});
+    const auto descuento = pedirDescuento(Promocion{});
+    const vector<Arg> args{nombre, inicio, fin, categoria, producto, inicialGuardada(inicial), valorOpcional(plazo),
+                           marca, descuento.first, descuento.second};
+    const auto fila = llamar("CALL 45_SP_CREAR_PROMOCION_V3(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", args, {"ID_PROMOCION"});
     if (fila.empty()) {
         cout << ROJO << "La base no devolvio la promocion creada." << RESET << endl;
         return;
@@ -1111,11 +1152,10 @@ void editarPromocionUI(const Promocion &p)
     const string plzActual = p.plazoMax.empty() ? "-" : p.plazoMax;
     const string ini = pedirDato("Inicial minima (%, - = de la politica) [" + iniActual + "]: ", iniActual, false, true, 2, false);
     const string plz = pedirDato("Plazo maximo (meses, - = de la politica) [" + plzActual + "]: ", plzActual, false, true, 0, true);
-    vector<Arg> args{p.id, nombre, inicio, fin, categoria, producto, inicialGuardada(ini), valorOpcional(plz)};
-    const bool usaV2 = !p.idMarca.empty() || marca.has_value();
-    if (usaV2) args.push_back(marca);
-    llamar(usaV2 ? "CALL 45_SP_EDITAR_PROMOCION_V2(?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                 : "CALL 45_SP_EDITAR_PROMOCION(?, ?, ?, ?, ?, ?, ?, ?)", args, {"ID_PROMOCION"});
+    const auto descuento = pedirDescuento(p);
+    const vector<Arg> args{p.id, nombre, inicio, fin, categoria, producto, inicialGuardada(ini), valorOpcional(plz),
+                           marca, descuento.first, descuento.second};
+    llamar("CALL 45_SP_EDITAR_PROMOCION_V3(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", args, {"ID_PROMOCION"});
     cout << VERDE << "Promocion editada: #" << p.id << "." << RESET << endl;
     mostrarAlcanceUI(p.id);
 }

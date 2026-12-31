@@ -114,7 +114,7 @@ SNAP_SQL="SELECT tipo, id, huella FROM (
 limpiar_db() {
     local promo_ids="" id product_ids="${ID_PRODUCTOS:-}" brand_ids="${ID_MARCAS:-}"
     local employee_ids="${ID_EMPLEADOS:-}" user_ids="${ID_USUARIOS:-}"
-    for id in "${G:-}" "${B:-}" "${R:-}" "${P:-}" "${EDI:-}" "${X:-}"; do
+    for id in "${G:-}" "${B:-}" "${R:-}" "${P:-}" "${EDI:-}" "${X:-}" "${DS:-}"; do
         [[ "$id" =~ ^[0-9]+$ ]] || continue
         case ",$promo_ids," in *",$id,"*) ;; *) promo_ids="${promo_ids:+$promo_ids,}$id" ;; esac
     done
@@ -369,6 +369,7 @@ paso 'Hasta (YYYY-MM-DD): ' "$D60"
 paso_alcance '1'
 paso 'Inicial minima (%, Enter = de la politica): ' ''
 paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' && ok "b) crear general: confirma inactiva" \
     || fallo "b) crear general" "falta 'Promocion creada: #<id> (inactiva).'"
 G="$(id_de 'Promocion creada:')"
@@ -391,6 +392,7 @@ paso 'Numero de la marca (Enter = cancelar): ' "$n_marca" || fatal "l) marca" "n
 espera E "Marca: ZZ MARCA APP ACTIVA.*\\(#$MID\\)" || fatal "l) marca" "no confirma nombre e ID"
 paso 'Inicial minima (%, Enter = de la politica): ' ''
 paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fatal "l) crear" "no confirma la promocion"
 B="$(id_de 'Promocion creada:')"
 [[ "$B" =~ ^[0-9]+$ ]] || fatal "l) crear" "no se obtuvo ID"
@@ -420,12 +422,78 @@ paso_alcance '' || fatal "l) editar" "no pide alcance"
 paso "Cambiar la marca ZZ MARCA APP ACTIVA (#$MID)? (s/n) [n]: " 'n' || fatal "l) editar" "no muestra marca e ID"
 paso 'Inicial minima (%, - = de la politica) [' ''
 paso 'Plazo maximo (meses, - = de la politica) [' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera F "Promocion editada: #$B." || fatal "l) editar" "no confirma la edicion"
 espera E "Alcance: Marca: ZZ MARCA APP ACTIVA.*\\(#$MID\\)" && ok "l) editar: marca y ID" \
     || fallo "l) editar" "no muestra marca e ID"
 igual "$(N "SELECT CONCAT(IFNULL(ID_PRODUCTO, 'N'), '|', IFNULL(ID_CATEGORIA, 'N'), '|', IFNULL(ID_MARCA, 'N')) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $B;")" \
     "N|N|$MID" "l) editar: conserva alcance de marca"
 elegir 'Volver' || fatal "l) editar" "no vuelve al menu"
+
+# m) Descuento de venta (promociones-venta T2): crear con monto por unidad, verlo en la lista y la
+#    ficha, editar a porcentaje, Enter conserva y un porcentaje fuera de rango no cambia nada.
+elegir 'Crear promocion' || fatal "m) crear" "no aparece Crear promocion"
+paso 'Nombre de la promocion: ' 'ZZ PROM APP DESCUENTO'
+paso 'Desde (YYYY-MM-DD): ' "$D30"
+paso 'Hasta (YYYY-MM-DD): ' "$D40"
+paso_alcance '1'
+paso 'Inicial minima (%, Enter = de la politica): ' ''
+paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [1]: ' '3' \
+    && ok "m) crear: pide el tipo de descuento (Enter = sin descuento)" || fatal "m) crear" "no pide el descuento"
+paso 'Monto de descuento por unidad (RD$): ' '500'
+espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fatal "m) crear" "no confirma la promocion"
+DS="$(id_de 'Promocion creada:')"
+igual "$(N "SELECT CONCAT(TIPO_DESCUENTO, '|', VALOR_DESCUENTO) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $DS;")" \
+    'MONTO|500.00' "m) crear: guarda monto por unidad"
+elegir 'Listar promociones' || fatal "m) listar" "no aparece Listar promociones"
+espera E "ZZ PROM APP DESCUENTO.*\| RD\\\$500\.00 por unidad" && ok "m) listar: columna de descuento" \
+    || fallo "m) listar" "no muestra 'RD$500.00 por unidad'"
+paso 'Presione Enter para volver' ''
+elegir 'Ver o administrar una promocion' || fatal "m) ver" "no aparece administrar"
+paso 'ID de la promocion: ' "$DS"
+espera F "=== PROMOCION #$DS ===" || fatal "m) ver" "no abre la promocion"
+elegir 'Ver datos y tabla de tasas' || fatal "m) ver" "no aparece Ver datos"
+espera F 'Descuento: RD$500.00 por unidad' && ok "m) ver: muestra el descuento" || fallo "m) ver" "falta 'Descuento: RD$500.00 por unidad'"
+elegir 'Editar datos' || fatal "m) editar" "no aparece Editar datos"
+paso 'Nombre [ZZ PROM APP DESCUENTO]: ' ''
+paso 'Desde (YYYY-MM-DD) [' ''
+paso 'Hasta (YYYY-MM-DD) [' ''
+paso_alcance '' || fatal "m) editar" "no pide alcance"
+paso 'Inicial minima (%, - = de la politica) [' ''
+paso 'Plazo maximo (meses, - = de la politica) [' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [3]: ' '2' \
+    && ok "m) editar: el tipo actual es el default" || fatal "m) editar" "no muestra el tipo actual"
+paso 'Porcentaje de descuento (%): ' '12.5'
+espera F "Promocion editada: #$DS." || fatal "m) editar" "no confirma la edicion"
+igual "$(N "SELECT CONCAT(TIPO_DESCUENTO, '|', VALOR_DESCUENTO) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $DS;")" \
+    'PORCENTAJE|12.50' "m) editar: cambia a porcentaje"
+elegir 'Editar datos' || fatal "m) editar" "no aparece Editar datos (2)"
+paso 'Nombre [ZZ PROM APP DESCUENTO]: ' ''
+paso 'Desde (YYYY-MM-DD) [' ''
+paso 'Hasta (YYYY-MM-DD) [' ''
+paso_alcance '' || fatal "m) editar" "no pide alcance (2)"
+paso 'Inicial minima (%, - = de la politica) [' ''
+paso 'Plazo maximo (meses, - = de la politica) [' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [2]: ' ''
+paso 'Porcentaje de descuento (%) [12.50]: ' '' && ok "m) editar: muestra el valor actual" || fatal "m) editar" "no muestra el valor actual"
+espera F "Promocion editada: #$DS." || fatal "m) editar" "no confirma la edicion (2)"
+igual "$(N "SELECT CONCAT(TIPO_DESCUENTO, '|', VALOR_DESCUENTO) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $DS;")" \
+    'PORCENTAJE|12.50' "m) editar: Enter conserva el descuento"
+elegir 'Editar datos' || fatal "m) editar" "no aparece Editar datos (3)"
+paso 'Nombre [ZZ PROM APP DESCUENTO]: ' ''
+paso 'Desde (YYYY-MM-DD) [' ''
+paso 'Hasta (YYYY-MM-DD) [' ''
+paso_alcance '' || fatal "m) editar" "no pide alcance (3)"
+paso 'Inicial minima (%, - = de la politica) [' ''
+paso 'Plazo maximo (meses, - = de la politica) [' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [2]: ' ''
+paso 'Porcentaje de descuento (%) [12.50]: ' '150'
+espera F 'ERROR: EL PORCENTAJE DE DESCUENTO DEBE ESTAR ENTRE 0.01 Y 100.' && ok "m) editar: mensaje de la base" \
+    || fallo "m) editar" "no muestra el mensaje de porcentaje fuera de rango"
+igual "$(N "SELECT CONCAT(TIPO_DESCUENTO, '|', VALOR_DESCUENTO) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $DS;")" \
+    'PORCENTAJE|12.50' "m) editar: el rechazo no cambia el descuento"
+elegir 'Volver' || fatal "m) editar" "no vuelve al menu"
 
 elegir 'Crear promocion' || fatal "b)" "no aparece Crear promocion (2)"
 paso 'Nombre de la promocion: ' 'ZZ PROM APP RAM'
@@ -441,6 +509,7 @@ paso 'Numero de la categoria (Enter = cancelar): ' "$n_cat"
 espera F 'Categoria: RAM (#3)' && ok "k) categoria: confirma la eleccion" || fallo "k) categoria: confirma" "falta 'Categoria: RAM (#3)'"
 paso 'Inicial minima (%, Enter = de la politica): ' '30'
 paso 'Plazo maximo (meses, Enter = de la politica): ' '6'
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "b) crear categoria" "no confirma la alta"
 R="$(id_de 'Promocion creada:')"
 CNOM="$(N "SELECT NOMBRE FROM CATEGORIAS WHERE ID_CATEGORIA = 3;")"
@@ -456,6 +525,7 @@ paso 'Hasta (YYYY-MM-DD): ' "$D30"
 paso_alcance '1'
 paso 'Inicial minima (%, Enter = de la politica): ' ''
 paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera F 'ERROR: LA FECHA DE FIN ES ANTERIOR A LA DE INICIO.' && ok "b) fin anterior al inicio: mensaje exacto de la base" \
     || fallo "b) fin anterior" "falta el mensaje exacto de la base"
 
@@ -492,6 +562,7 @@ espera F "Producto: $PNOM (#2)" && ok "k) producto: confirma 'Producto: <nombre>
     || fallo "k) producto: confirma" "falta 'Producto: $PNOM (#2)'"
 paso 'Inicial minima (%, Enter = de la politica): ' ''
 paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "b) crear producto" "no confirma la alta"
 P="$(id_de 'Promocion creada:')"
 espera F "Alcance: Producto: $PNOM (#2)" && ok "b) crear producto: confirma el nombre del alcance" \
@@ -514,6 +585,7 @@ espera F 'Producto: LAB QA Laptop 30K (#1)' && ok "k) codigo exacto: un resultad
     || fallo "k) codigo" "falta 'Producto: LAB QA Laptop 30K (#1)'"
 paso 'Inicial minima (%, Enter = de la politica): ' ''
 paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "k) crear EDITA" "no confirma la alta"
 EDI="$(id_de 'Promocion creada:')"
 
@@ -557,6 +629,7 @@ paso 'Hasta (YYYY-MM-DD) [' ''
 paso_alcance '' '1'
 paso 'Inicial minima (%, - = de la politica) [' '30'
 paso 'Plazo maximo (meses, - = de la politica) [' '6'
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera F "Promocion editada: #$G." && ok "e) editar: confirma" || fallo "e) editar" "falta 'Promocion editada: #$G.'"
 espera F 'Alcance: General' && ok "e) editar: confirma el alcance General" || fallo "e) editar alcance" "falta 'Alcance: General'"
 igual "$(N "SELECT CONCAT(NOMBRE, '|', INICIAL_MINIMA_PCT, '|', PLAZO_MAXIMO_MESES) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $G;")" \
@@ -582,6 +655,7 @@ espera F 'Producto: LAB QA Graphics Card 85K (#2)' && ok "k) editar: elige produ
     || fallo "k) editar producto" "falta 'Producto: LAB QA Graphics Card 85K (#2)'"
 paso 'Inicial minima (%, - = de la politica) [' ''
 paso 'Plazo maximo (meses, - = de la politica) [' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera F "Promocion editada: #$EDI." && igual "$(N "SELECT CONCAT(IFNULL(ID_CATEGORIA, 'N'), '|', ID_PRODUCTO) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $EDI;")" 'N|2' "k) editar: producto 2 guardado" \
     || fallo "k) editar producto" "no guarda el producto elegido"
 elegir 'Editar datos' || fatal "k) editar" "no aparece Editar datos (EDITA 2)"
@@ -595,6 +669,7 @@ n_ed2="$(numero_de 'TARJETA DE VIDEO \(#2\)')"
 paso 'Numero de la categoria (Enter = cancelar): ' "$n_ed2"
 paso 'Inicial minima (%, - = de la politica) [' ''
 paso 'Plazo maximo (meses, - = de la politica) [' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera F "Promocion editada: #$EDI." && igual "$(N "SELECT CONCAT(IFNULL(ID_CATEGORIA, 'N'), '|', IFNULL(ID_PRODUCTO, 'N')) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $EDI;")" '2|N' "k) editar: cambia de producto a categoria con el selector" \
     || fallo "k) editar a categoria" "no guarda la categoria elegida"
 espera F 'Alcance: Categoria: TARJETA DE VIDEO (#2)' && ok "k) editar: confirma el alcance elegido" \
@@ -610,6 +685,7 @@ paso_alcance '' '2'
 paso 'Cambiar la categoria RAM (#3)? (s/n) [n]: ' 'n'
 paso 'Inicial minima (%, - = de la politica) [30]: ' ''
 paso 'Plazo maximo (meses, - = de la politica) [6]: ' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera F "Promocion editada: #$R." && igual "$(N "SELECT ID_CATEGORIA FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = $R;")" 3 "k) editar: Enter mantiene el alcance y 'n' no cambia la categoria" \
     || fallo "k) editar R" "cambio la categoria sin pedirlo"
 elegir 'Volver' || fatal "k) editar" "no vuelve de R"
@@ -695,6 +771,7 @@ paso 'Hasta (YYYY-MM-DD) [' ''
 paso_alcance '' '1'
 paso 'Inicial minima (%, - = de la politica) [' ''
 paso 'Plazo maximo (meses, - = de la politica) [' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera F 'ERROR: DESACTIVE LA PROMOCION ANTES DE CAMBIARLA.' && ok "h) activa: editar rechazado con el mensaje de la base" \
     || fallo "h) editar activa" "falta 'ERROR: DESACTIVE LA PROMOCION ANTES DE CAMBIARLA.'"
 elegir 'Volver' || fatal "h)" "no vuelve (general)"
@@ -736,6 +813,7 @@ paso 'Hasta (YYYY-MM-DD): ' "$D90"
 paso_alcance '1'
 paso 'Inicial minima (%, Enter = de la politica): ' ''
 paso 'Plazo maximo (meses, Enter = de la politica): ' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera E 'Promocion creada: #[0-9]+ \(inactiva\)\.' || fallo "h) crear X" "no confirma"
 X="$(id_de 'Promocion creada:')"
 administrar "$X" || fatal "h)" "no abre X"
@@ -785,6 +863,7 @@ paso 'Hasta (YYYY-MM-DD) [' ''
 paso_alcance '' '1'
 paso 'Inicial minima (%, - = de la politica) [' ''
 paso 'Plazo maximo (meses, - = de la politica) [' ''
+paso 'Descuento (1 = sin descuento, 2 = porcentaje, 3 = monto fijo por unidad) [' ''
 espera F 'ERROR: DESACTIVE LA PROMOCION ANTES DE CAMBIARLA.' || fallo "i) editar activa 2" "no rechaza"
 elegir 'Acortar fecha de fin' || fatal "i)" "no aparece Acortar (2)"
 paso 'Nueva fecha de fin (YYYY-MM-DD): ' "$D40"

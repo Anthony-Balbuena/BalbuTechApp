@@ -90,10 +90,10 @@ GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_PUBLICAR_BORRADOR_POLITICA` TO 'balbu
 -- (T2 promociones-credito, S1-S4, S6) Promociones desde Ventas -> Reglas de credito -> Promociones (CREDITO_POLITICAS).
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_LISTAR_PROMOCIONES` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_LEER_PROMOCION` TO 'balbu_app'@'__HOST__';
-GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_CREAR_PROMOCION` TO 'balbu_app'@'__HOST__';
-GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_EDITAR_PROMOCION` TO 'balbu_app'@'__HOST__';
-GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_CREAR_PROMOCION_V2` TO 'balbu_app'@'__HOST__';
-GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_EDITAR_PROMOCION_V2` TO 'balbu_app'@'__HOST__';
+-- (promociones-venta T2) La pantalla crea y edita solo con V3 (tipo y valor de descuento); las
+-- versiones anteriores quedan en la base para otros llamadores, sin EXECUTE para la app.
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_CREAR_PROMOCION_V3` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_EDITAR_PROMOCION_V3` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_LISTAR_MARCAS_PROMOCION` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_AGREGAR_TASA_PROMOCION` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_CAMBIAR_TASA_PROMOCION` TO 'balbu_app'@'__HOST__';
