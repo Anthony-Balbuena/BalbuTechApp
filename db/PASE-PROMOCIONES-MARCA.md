@@ -1,18 +1,17 @@
-# Pase de promociones de crédito por marca — preparación pendiente
+# Pase de promociones de crédito por marca — estado y límites
 
-**Todavía no hay un pase de marca listo para usar.** El pase anterior,
-`db/pase-promociones-credito.sh`, aplica la migración del 3 de enero, no la de marca del
-4 de enero. No lo uses como sustituto ni ejecutes la migración de marca por tu cuenta
-siguiendo esta nota.
+**Estado reportado por el dueño (2026-12-31):** aplicó en `BALBU_TECH` las migraciones
+`2027-01-04-promociones-marca.sql`, `2027-01-05-cotizacion-promocion-por-linea.sql`,
+`2027-01-06-condiciones-previas-credito.sql` y `2027-01-07-tasa-promo-usada.sql`, junto
+con los grants separados autorizados para las rutinas nuevas de detalle y vista previa.
+Las verificaciones de rutina/permisos dieron 1; la migración T6 de tasas verificó rutina
+1 y alta sin el guardia 1. También probó manualmente la app: promoción por marca,
+condiciones previas y alta de tasa #2 (18 %) en promoción activa/usada.
 
-La migración de marca requiere que el pase anterior esté completo. Antes de cualquier
-pase real hay que cerrar la caja y la app en todas las PC, comprobar los prerrequisitos,
-respaldar la base y conservar los permisos de cada cuenta de la app. El dueño hace el
-pase real. El dueño indicó que `BALBU_TECH` en `127.0.0.1:3306` es la única base de
-trabajo y que sus datos son de prueba. No se deben usar otras bases. La consulta que
-hizo el dueño no encontró la columna `ID_MARCA` ni las tres rutinas de marca buscadas;
-todavía hay que comprobar los prerrequisitos y la visibilidad de los objetos. El pase
-de marca y sus pruebas siguen pendientes: no ejecutar migraciones con esta nota.
+Esto registra lo que informó y mostró el dueño; no prueba una restauración del respaldo,
+no sustituye pruebas automatizadas aisladas y no autoriza conectar otras bases. El pase
+`db/pase-promociones-credito.sh` no sustituye las migraciones de marca; esta guía tampoco
+es un comando para volver a aplicarlas.
 
 ## Preparación de socket local (no validada)
 
@@ -27,8 +26,9 @@ se acepta solo si todas sus líneas son filas `GRANT` no vacías; no se guarda n
 texto. `/proc` debe conservar el tiempo de inicio
 del proceso. Cualquier evidencia ausente, contradictoria o ambigua detiene el pase.
 Es evidencia operativa puntual, no un bloqueo: puede haber cambios entre la comprobación
-y la conexión (TOCTOU), o tras reinicio. La ruta no se ha probado con MariaDB ni sudo
-reales y no acredita el respaldo. La migración sigue incondicionalmente bloqueada.
+y la conexión (TOCTOU), o tras reinicio. El modo automatizado del script de pase no se usó para aplicar las migraciones; el dueño
+aplicó los archivos SQL directamente desde su terminal. Eso no acredita el respaldo ni
+una restauración, y no verifica el comportamiento de esta ruta automatizada.
 
 ## Rutinas y permisos
 
@@ -97,17 +97,21 @@ La migración cambia las rutinas existentes a `CREATE OR REPLACE PROCEDURE`; Mar
 documenta que esa forma conserva los privilegios actuales de la rutina, a diferencia
 de `DROP` + `CREATE`. Esto no se ha verificado en vivo en el servidor del dueño.
 
-El archivo `db/migraciones/2027-01-04-promociones-marca-grants.sql` contiene seis
-concesiones `EXECUTE` solamente para las tres rutinas nuevas y las dos cuentas
-`balbu_app` autorizadas. No lo ejecutes ahora: solo se puede aplicar después de que el
-dueño ejecute la migración, se verifique el estado resultante y se coordine el pase. No
-usa el helper general `db/aplicar-grants.sh`, que tiene alcance más amplio y consultas
-fuera de la autorización actual. La prueba estructural no verifica permisos efectivos
-en MariaDB.
+El dueño confirmó que aplicó los seis `GRANT EXECUTE` de
+`2027-01-04-promociones-marca-grants.sql` y los grants separados de las rutinas nuevas
+de detalle y vista previa. La migración `2027-01-07-tasa-promo-usada.sql` usa
+`CREATE OR REPLACE`, sin grants nuevos; la consulta del dueño verificó la rutina, no la
+retención efectiva de permisos. No se usó `db/aplicar-grants.sh`, que tiene alcance más
+amplio. No repetir grants ni migraciones a ciegas.
 
 ## Pendiente antes de entregar
 
-Faltan completar el pase de marca y sus pruebas, verificarlo sobre la única base
-autorizada y decidir cómo recuperar fallos parciales. La prueba previa en laboratorio
-de otras partes no sustituye esa verificación. Esta guía no acredita que se haya
-completado ninguno de esos pasos.
+El dueño confirmó el pase y las pruebas manuales de la app. La restauración del respaldo
+no se ensayó; la suite automatizada de base de datos no se ejecutó contra `BALBU_TECH` y
+debe permanecer limitada a bases de prueba. Si una futura migración falla parcialmente,
+no repetirla ni ejecutar rollback a ciegas: detenerse y revisar el estado antes de acordar
+una reparación.
+
+## Ajuste T6: agregar tasa a promoción activa/usada
+
+Después de completar el pase base, el dueño puede aplicar `db/migraciones/2027-01-07-tasa-promo-usada.sql` para permitir únicamente agregar una tasa nueva no solapada a una promoción activa o usada. El rango afecta futuras cotizaciones; contratos existentes conservan los valores guardados. No se habilitan editar o borrar tasas existentes ni editar/borrar datos de una promoción usada. El rollback correspondiente restaura la rutina anterior y vuelve a bloquear esas altas. Esta migración no se ha ejecutado ni verificado en MariaDB; no conectes a BALBU_TECH para pruebas automatizadas.

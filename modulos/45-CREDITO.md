@@ -69,7 +69,8 @@ Ofertas con vigencia, por ejemplo "Navidad: 10 % de inicial".
 - Migración: `db/migraciones/2027-01-04-promociones-marca.sql`; su rollback se niega
   si alguna promoción conserva una marca. El monto máximo sigue usando solo la política.
 - `FECHA_FIN ≥ FECHA_INICIO` (`CK_PROMOCION_FECHAS`).
-- Tiene su propia matriz de tasas.
+- Tiene su propia matriz de tasas. `45_SP_AGREGAR_TASA_PROMOCION` permite agregar un nuevo rango no solapado aunque la promoción esté activa o ya haya sido usada; el rango rige cotizaciones futuras. No modifica las tasas existentes ni los valores copiados a contratos emitidos. `45_SP_CAMBIAR_TASA_PROMOCION`, `45_SP_BORRAR_TASA_PROMOCION` y la edición/borrado de datos de una promoción usada siguen bloqueados.
+- Migración incremental: `db/migraciones/2027-01-07-tasa-promo-usada.sql`; rollback restaura el bloqueo previo con `2027-01-07-tasa-promo-usada-rollback.sql`.
 - Auditoría: alta (`ID_EMPLEADO_CREA`, `FECHA_CREACION`); última activación o desactivación
   (`ID_EMPLEADO_ESTADO`, `FECHA_ESTADO`); `FECHA_ULTIMO_CAMBIO` marca toda escritura de los
   procedimientos de promociones.
