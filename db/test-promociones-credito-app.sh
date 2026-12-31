@@ -403,7 +403,12 @@ elegir 'Listar promociones' || fatal "l) listar" "no aparece Listar promociones"
 espera E "ZZ PROM APP MARCA.*Marca: ZZ MARCA APP ACTIVA.*\\(#$MID\\)" && ok "l) listar: marca y ID" \
     || fallo "l) listar" "no muestra marca e ID en la fila"
 paso 'Presione Enter para volver' ''
-administrar "$B" || fatal "l) ver" "no abre la promocion de marca"
+elegir 'Ver o administrar una promocion' || fatal "l) selector" "no aparece administrar"
+paso 'ID de la promocion: ' '' || fatal "l) selector" "no pide ID"
+espera E "${B} +\\| ZZ PROM APP MARCA.*Marca: ZZ MARCA APP ACTIVA.*\\(#$MID\\)" \
+    && ok "l) Enter lista ID, nombre y alcance" || fatal "l) selector" "no lista promocion de marca"
+paso 'ID de la promocion: ' "$B" || fatal "l) selector" "no vuelve a pedir ID"
+espera F "=== PROMOCION #$B ===" || fatal "l) ver" "no abre la promocion de marca"
 elegir 'Ver datos y tabla de tasas' || fatal "l) ver" "no aparece Ver datos"
 espera E "Alcance: Marca: ZZ MARCA APP ACTIVA.*\\(#$MID\\)" && ok "l) ver: marca y ID" \
     || fallo "l) ver" "no muestra marca e ID"

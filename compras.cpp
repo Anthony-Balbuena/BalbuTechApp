@@ -180,8 +180,8 @@ static const vector<OpcionCompra>& opcionesCompras() {
         {"Nota de credito",              "COMPRAS_PAGAR",     AccionCompra::NotaCredito},
         {"Modificar linea",              "COMPRAS_REGISTRAR", AccionCompra::ModificarLinea},
         {"Quitar linea",                 "COMPRAS_REGISTRAR", AccionCompra::QuitarDetalle},
-        {"Volver al Menu Principal",     "",                  AccionCompra::Volver},
-        {"Asignar factura del proveedor", "COMPRAS_REGISTRAR", AccionCompra::AsignarFactura}
+        {"Asignar factura del proveedor", "COMPRAS_REGISTRAR", AccionCompra::AsignarFactura},
+        {"Volver al Menu Principal",     "",                  AccionCompra::Volver}
     };
     return opciones;
 }

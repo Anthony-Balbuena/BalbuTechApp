@@ -461,7 +461,8 @@ Reglas:
 ### App: Promociones (T2 promociones-credito, S1-S4, S6)
 
 - Ventas → Reglas de credito → **Promociones** (solo `CREDITO_POLITICAS`: ADMIN y GERENTE; VENDEDOR no ve
-  Reglas de credito). Menú: Listar promociones; Crear promocion; Ver o administrar una promocion (pide el ID).
+  Reglas de credito). Menú: Listar promociones; Crear promocion; Ver o administrar una promocion (pide el ID;
+  Enter vacío muestra la lista completa y vuelve a pedirlo).
 - **Listar**: ID, nombre, desde y hasta (YYYY-MM-DD), alcance (general, categoría, producto o marca),
   inicial/plazo (`inicial 30%, plazo 6 meses` o `de la politica`), estado (`INACTIVA`, `FUTURA`, `VIGENTE`,
   `VENCIDA`, de `VIGENCIA`) y si fue usada (`Si`/`No`). Sin filas: `No hay promociones.`. El alcance muestra el nombre del producto, categoría o marca y su ID, devueltos por los procedimientos de lectura;

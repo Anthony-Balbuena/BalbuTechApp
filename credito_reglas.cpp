@@ -1253,7 +1253,15 @@ void promocionesUI()
         switch (opcion) {
             case 1: intentar([]() { listarPromocionesUI(); }); pausar(); break;
             case 2: intentar([]() { crearPromocionUI(); }); break;
-            case 3: intentar([]() { administrarPromocionUI(pedirDato("ID de la promocion: ", "", true, false, 0, true)); }); break;
+            case 3: intentar([]() {
+                cout << "Enter vacio = listar promociones." << endl;
+                string id;
+                while (id.empty()) {
+                    id = pedirDato("ID de la promocion: ", "", false, false, 0, true);
+                    if (id.empty()) listarPromocionesUI();
+                }
+                administrarPromocionUI(id);
+            }); break;
             case 4: return;
             default: cout << ROJO << "Opcion no valida." << RESET << endl; break;
         }
