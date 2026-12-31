@@ -7,7 +7,7 @@
 #   1. El submenu de Compras muestra "Anular pago", "Nota de credito",
 #      "Modificar linea" y "Quitar linea" para ADMIN (tiene COMPRAS_PAGAR y
 #      COMPRAS_REGISTRAR).
-#   2. Incluye asignacion de factura: 13 opciones; Volver conserva el numero 12.
+#   2. Incluye asignacion de factura: 13 opciones; Volver es la ultima.
 #
 # Uso: DB_NAME=BALBU_TECH_TEST bash db/test-compras-acciones.sh
 set -u
@@ -38,9 +38,9 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/compras-acciones.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 salida="$TMP/out.txt"
-# El primer Enter consume el login DEV; 14 = Compras; 12 = Volver (12 opciones);
+# El primer Enter consume el login DEV; 14 = Compras; 13 = Volver;
 # 0 = Cerrar sesion.
-printf '\n14\n12\n0\n' | BALBU_ALLOW_DEV_LOGIN=1 BALBU_USER="$BALBU_USER" \
+printf '\n14\n13\n0\n' | BALBU_ALLOW_DEV_LOGIN=1 BALBU_USER="$BALBU_USER" \
     BALBU_PASS="$BALBU_PASS" DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_NAME="$DB_NAME" \
     timeout "$LIMITE" "$APP" >"$salida" 2>&1
 
@@ -60,6 +60,10 @@ done
 n=$(awk '/=== MODULO DE COMPRAS ===/{f=1} f{print} /^=+$/ && f{exit}' "$salida" | grep -c '^[0-9]\+\. ' || true)
 if [ "$n" -ne 13 ]; then
     echo "FALLO: $n opciones visibles, se esperaban 13"
+    fail=1
+fi
+if ! grep -q '^12\. Asignar factura del proveedor' "$salida" || ! grep -q '^13\. Volver al Menu Principal' "$salida"; then
+    echo "FALLO: factura y Volver no ocupan las opciones 12 y 13"
     fail=1
 fi
 

@@ -69,7 +69,8 @@ Ofertas con vigencia, por ejemplo "Navidad: 10 % de inicial".
 - Migración: `db/migraciones/2027-01-04-promociones-marca.sql`; su rollback se niega
   si alguna promoción conserva una marca. El monto máximo sigue usando solo la política.
 - `FECHA_FIN ≥ FECHA_INICIO` (`CK_PROMOCION_FECHAS`).
-- Tiene su propia matriz de tasas.
+- Tiene su propia matriz de tasas. `45_SP_AGREGAR_TASA_PROMOCION` permite agregar un nuevo rango no solapado aunque la promoción esté activa o ya haya sido usada; el rango rige cotizaciones futuras. No modifica las tasas existentes ni los valores copiados a contratos emitidos. `45_SP_CAMBIAR_TASA_PROMOCION`, `45_SP_BORRAR_TASA_PROMOCION` y la edición/borrado de datos de una promoción usada siguen bloqueados.
+- Migración incremental: `db/migraciones/2027-01-07-tasa-promo-usada.sql`; rollback restaura el bloqueo previo con `2027-01-07-tasa-promo-usada-rollback.sql`.
 - Auditoría: alta (`ID_EMPLEADO_CREA`, `FECHA_CREACION`); última activación o desactivación
   (`ID_EMPLEADO_ESTADO`, `FECHA_ESTADO`); `FECHA_ULTIMO_CAMBIO` marca toda escritura de los
   procedimientos de promociones.
@@ -309,12 +310,15 @@ La venta fiada **queda `EN_PROCESO` hasta liquidarse** (S10):
 | SP | Qué hace |
 |---|---|
 | `45_SP_COTIZAR_FINANCIAMIENTO(lineas JSON, cliente, inicial, plazo, frecuencia)` | Solo lee. `lineas` = `[ {"producto": id, "monto": "total con ITBIS"} ]`. Devuelve `ESTADO` (`OK`/`NO_FINANCIABLE`), `MOTIVO`, `PRECIO_TOTAL`, `INICIAL_MINIMA`, `CAPITAL`, `TASA_ANUAL`, `PLAZO_MAXIMO` y `REQUIERE_APROBACION`. |
+| `45_SP_DETALLE_COTIZACION(lineas, cliente, inicial, plazo, frecuencia)` | Detalle informativo por línea: producto, promoción (o política general), alcance y tasa base de la matriz. Reutiliza las condiciones de crédito; no escribe datos de negocio. La guarda puede registrar auditoría. Migración `db/migraciones/2027-01-05-cotizacion-promocion-por-linea.sql`; grants y rollback separados con el mismo prefijo. |
 | `45_SP_EVALUAR_TASA_CANDIDATA(lineas, cliente, inicial, plazo, frecuencia, tasa)` | Solo lee/no reserva; devuelve `APLICA`/`NO_APLICA`, perfil, recomendada/mínima/máxima, capacidad y motivo de excepción. La tasa candidata usa su propia cuota; quincenal estima dos periodos por mes. |
 | `45_SP_MONTO_MAXIMO_FIAR(cliente)` | T7b, S27. Exige `CREDITO_VENDER` (lee el ingreso). Cuánto se le puede fiar al cliente, para mostrarlo al guardar su perfil: lo menor entre el límite por cliente menos lo que ya debe (`DISPONIBLE_LIMITE`) y el capital cuya cuota entra en la capacidad al plazo máximo de la política, con la tasa base de la política para la inicial mínima más el aumento por plazo, sin promociones (`CAPITAL_POR_CAPACIDAD`). `MONTO_MAXIMO` se redondea hacia abajo a múltiplo de 500 (8813.51 → 8500.00). Sin perfil o sin tasa base devuelve `MONTO_MAXIMO` NULL y el `MOTIVO`. Devuelve también `ID_CLIENTE`, `CEDULA`, `NOMBRE`, `CAPACIDAD_MENSUAL`, `TASA_REFERENCIA` y `PLAZO_REFERENCIA`. |
 | `45_SP_GUARDAR_PERFIL_CREDITO(cliente, ingreso, fecha_inicio_empleo)` | Guarda/actualiza el perfil; exige sesión `CREDITO_VENDER`, ingreso > 0 y fecha laboral no futura; el actor se toma de la sesión y queda auditado. |
 | `45_SP_OBTENER_PERFIL_CREDITO(cliente)` | Devuelve los datos sensibles solo con `CREDITO_VENDER`; sin perfil devuelve cero filas. `CREDITO_VER` se rechaza por la guarda de base. |
 | `45_SP_AUTORIZAR_CREDITO(usuario, credencial, cliente, lineas, inicial, plazo, frecuencia, tasa, motivo)` | Excepción gerencial (T6a2b). Sin motivo devuelve `MOTIVO` y con la propuesta incompleta `PROPUESTA`, sin intentar la clave. Clave del gerente: el derivado PBKDF2 de la app, igual que en el login, con su bloqueo de 5 fallos en 15 minutos. Bloquea la fila del usuario mientras cuenta y registra el intento, así los intentos en paralelo no se saltean el bloqueo. Exige `CREDITO_APROBAR`. Devuelve `RESULTADO` (`OK`, `CLAVE`, `BLOQUEADO`, `INACTIVO`, `SIN_PERMISO`, `MOTIVO`, `PROPUESTA`), `MINUTOS` y `TOKEN` ligado a la propuesta. |
 | `45_SP_CREAR_FINANCIAMIENTO(venta, inicial, plazo, frecuencia, tasa_cotizada, cuotas JSON, autorizacion, empleado, dia_pago)` | Corre dentro de la transacción del cierre (ver abajo). |
+
+En la venta fiada se admite un plazo de 1 a 600 meses en pantalla; la base valida el máximo aplicable e informa el motivo si se supera. Tras una cotización exitosa, la pantalla muestra por producto la promoción y su alcance o la política general, con la tasa base de la línea y la tasa anual del contrato con dos decimales. La tasa recomendada del contrato puede incluir incrementos por plazo y la tasa final puede elegirse dentro de la banda. Si el detalle no está disponible, la venta continúa sin mostrarlo.
 
 ### Lo que valida `45_SP_CREAR_FINANCIAMIENTO`
 
@@ -423,6 +427,12 @@ Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los inter
 - Pase a producción del techo (techo-credito T3): `db/archivo/pases/pase-techo-credito.sh` (guía `db/archivo/pases/PASE-TECHO-CREDITO.md`). Migración `db/migraciones/2027-01-01-techo-credito.sql`: recrea `45_SP_TOPE_CREDITO_CLIENTE` y `45_SP_FIJAR_TOPE_CREDITO_CLIENTE` con `LIMITE_CLIENTE` de la política vigente; no agrega columnas ni permisos. Exige reglas y topes ya aplicados; el paso de grants debe dejar los EXECUTE de cada cuenta `balbu_app` y `PERMISO_POR_RUTINA` como estaban. Rollback `2027-01-01-techo-credito-rollback.sql` (se niega si el límite vigente no es 100000). Prueba offline: `db/archivo/pases/test-pase-techo-credito-offline.py`.
 - Capacidad de pago editable (capacidad-credito T3): `db/archivo/pases/pase-capacidad-credito.sh` (guía `db/archivo/pases/PASE-CAPACIDAD-CREDITO.md`). Migración `db/migraciones/2027-01-02-capacidad-credito.sql`: `POLITICAS_CREDITO.CAPACIDAD_PCT` (1..100, 30 por defecto) y recrea seis rutinas (monto máximo, condiciones, alta, editar con 11 parámetros, leer y crear borrador); no agrega permisos ni procedimientos. Exige techo, reglas y topes ya aplicados; el paso de grants debe dejar los EXECUTE de cada cuenta `balbu_app` como estaban. Rollback `2027-01-02-capacidad-credito-rollback.sql` (se niega si cualquier política tiene un % distinto de 30). Prueba offline: `db/archivo/pases/test-pase-capacidad-credito-offline.py`.
 
+## Condiciones previas del fiado
+
+Antes de pedir la inicial, la app consulta `45_SP_CONDICIONES_PREVIAS(P_LINEAS, P_ID_CLIENTE)` y muestra la promoción y alcance de cada producto, o política general, junto con la inicial mínima ponderada y el menor plazo máximo. El plazo se limita al máximo mostrado. Si la consulta no está disponible, no se muestra la vista previa y se conserva el rango 1..600; la cotización posterior sigue validando todas las condiciones. La vista previa no valida cédula, capacidad ni límites. Es informativa: cambios posteriores de política o promoción pueden cambiar la cotización.
+
+La migración es `db/migraciones/2027-01-06-condiciones-previas-credito.sql`, con rollback y grants separados. Devuelve un conjunto de filas por producto con `ID_PRODUCTO`, `NOMBRE_PRODUCTO`, `ID_PROMOCION`, `NOMBRE_PROMOCION`, `ALCANCE`, `NOMBRE_ALCANCE`, `PRECIO`, `INICIAL_MINIMA`, `INICIAL_MINIMA_PCT` y `PLAZO_MAXIMO`.
+
 ## Promociones desde la app (T1 promociones-credito)
 
 Una promoción nace `INACTIVA`. Se administra con `CREDITO_POLITICAS` (GERENTE y ADMIN). Migración:
@@ -461,13 +471,14 @@ Reglas:
 ### App: Promociones (T2 promociones-credito, S1-S4, S6)
 
 - Ventas → Reglas de credito → **Promociones** (solo `CREDITO_POLITICAS`: ADMIN y GERENTE; VENDEDOR no ve
-  Reglas de credito). Menú: Listar promociones; Crear promocion; Ver o administrar una promocion (pide el ID).
-- **Listar**: ID, nombre, desde y hasta (YYYY-MM-DD), alcance (`General`, `Categoria #<id>`, `Producto #<id>`),
+  Reglas de credito). Menú: Listar promociones; Crear promocion; Ver o administrar una promocion (pide el ID;
+  Enter vacío muestra la lista completa y vuelve a pedirlo).
+- **Listar**: ID, nombre, desde y hasta (YYYY-MM-DD), alcance (general, categoría, producto o marca),
   inicial/plazo (`inicial 30%, plazo 6 meses` o `de la politica`), estado (`INACTIVA`, `FUTURA`, `VIGENTE`,
-  `VENCIDA`, de `VIGENCIA`) y si fue usada (`Si`/`No`). Sin filas: `No hay promociones.`. El alcance muestra el nombre del producto o categoría y su ID, devueltos por los procedimientos de lectura;
+  `VENCIDA`, de `VIGENCIA`) y si fue usada (`Si`/`No`). Sin filas: `No hay promociones.`. El alcance muestra el nombre del producto, categoría o marca y su ID, devueltos por los procedimientos de lectura;
   `balbu_app` no necesita SELECT directo sobre PRODUCTOS.
 - **Crear** (queda inactiva): nombre, desde y hasta (YYYY-MM-DD; formato mal = `Formato invalido: use
-  YYYY-MM-DD`), alcance 1 general / 2 categoría / 3 producto (se elige con los selectores de abajo; ya no se
+  YYYY-MM-DD`), alcance 1 general / 2 categoría / 3 producto / 4 marca (se elige con los selectores de abajo; ya no se
   escribe el ID), inicial mínima y plazo máximo (Enter = los de la política). Mensaje: `Promocion creada: #<id>
   (inactiva).` seguido de `Alcance: ...`.
 - **Selector de producto** (alcance 3; `SP_CONSULTAR_PRODUCTOS_FILTRADO`, modo `EXCLUIR` como la venta; solo
@@ -480,13 +491,16 @@ Reglas:
 - **Selector de categoría** (alcance 2; `SP_LISTAR_CATEGORIAS`, `CATEGORIAS_VER`; solo `ACTIVO`): `Categoria a
   buscar (Enter = todas)` filtra por nombre; lista `N. nombre (#<id>)`; `Numero de la categoria (Enter =
   cancelar)`; elegida: `Categoria: <nombre> (#<id>)`.
+- **Selector de marca** (alcance 4; `45_SP_LISTAR_MARCAS_PROMOCION`, `CREDITO_POLITICAS`; solo `ACTIVA`):
+  `Marca a buscar (Enter = todas)` filtra por nombre; lista `N. nombre (#<id>)`; `Numero de la marca (Enter =
+  cancelar)`; elegida: `Marca: <nombre> (#<id>)`. La promoción aplica a los productos de esa marca.
 - Listas largas: se muestran 20 filas (productos incluyen `Coincidencias: N`) y `Se muestran las primeras 20 de N. Refine la busqueda
   para ver las demas.`. Sin paginar: el usuario afina el texto.
-- Sin grants ni procedimientos nuevos: `balbu_app` ya tiene `EXECUTE` sobre `SP_CONSULTAR_PRODUCTOS_FILTRADO` y
-  `SP_LISTAR_CATEGORIAS` (`db/grant-minimos.sql`).
+- `balbu_app` usa `EXECUTE` sobre `SP_CONSULTAR_PRODUCTOS_FILTRADO`, `SP_LISTAR_CATEGORIAS` y el lector de marcas
+  (`db/grant-minimos.sql`).
 - **Ver o administrar** (por ID): submenú con Ver datos y tabla de tasas (con `Sin tabla propia: usa la tabla de la
   politica vigente.` si no tiene); Editar datos (Enter conserva nombre, fechas y alcance; el alcance usa los mismos
-  selectores: si no cambia, `Cambiar el producto <nombre> (#<id>)? (s/n) [n]` o la categoría; `-` devuelve inicial/plazo
+  selectores: si no cambia, `Cambiar el producto <nombre> (#<id>)? (s/n) [n]` o la categoría o marca; `-` devuelve inicial/plazo
   a la política); Agregar, Cambiar y Borrar tasa (mismos rangos inclusivos que la política); Validar; Activar;
   Desactivar; Acortar fecha de fin; Borrar; Volver.
 - **Validar**: `Promocion VALIDA: sin huecos, solapes ni promociones pisadas.` o `Promocion INVALIDA: h hueco(s), s
@@ -498,7 +512,9 @@ Reglas:
   pide desactivarla antes (mensaje de la base). Acortar solo adelanta. Los errores de la base se muestran tal cual.
 - Procedimientos que llama la app (`CREDITO_POLITICAS`, `EXECUTE` para `balbu_app` en `db/grant-minimos.sql`):
   los 12 públicos de la tabla de arriba (`LISTAR`, `LEER`, `CREAR`, `EDITAR`, tres de tasas, `VALIDAR`, `ACTIVAR`,
-  `DESACTIVAR`, `ACORTAR`, `BORRAR`). Código: `credito_reglas.cpp` (`promocionesUI`).
+  `DESACTIVAR`, `ACORTAR`, `BORRAR`); `CREAR_PROMOCION_V2` y `EDITAR_PROMOCION_V2` se usan para crear o editar
+  alcance de marca (incluido cambiar desde marca), con `ID_MARCA` al final. Los demás alcances conservan los
+  procedimientos anteriores. Código: `credito_reglas.cpp` (`promocionesUI`).
 - Prueba: `db/test-promociones-credito-app.sh` (FIFO; fixtures `ZZ PROM APP`, que borra al salir; compara una
   foto de las promociones ajenas). Solo `BALBU_TECH_TEST_LAB` (127.0.0.1:3310).
 
