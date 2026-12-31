@@ -68,6 +68,18 @@ Ofertas con vigencia, por ejemplo "Navidad: 10 % de inicial".
   conservan sus columnas previas y agregan `ID_MARCA` al final de la cabecera.
 - Migración: `db/migraciones/2027-01-04-promociones-marca.sql`; su rollback se niega
   si alguna promoción conserva una marca. El monto máximo sigue usando solo la política.
+- Descuento de venta (promociones-venta T1): `TIPO_DESCUENTO` es `NINGUNO` (solo
+  condiciones de crédito, el valor por defecto de las promociones existentes),
+  `PORCENTAJE` (0.01 a 100) o `MONTO` (fijo por unidad, mayor a 0); `VALOR_DESCUENTO`
+  va en `NULL` con `NINGUNO` (`CK_PROMOCION_DESCUENTO`). `45_SP_CREAR_PROMOCION_V3` y
+  `45_SP_EDITAR_PROMOCION_V3` agregan tipo y valor al final de la firma V2; V2 y las
+  firmas anteriores conservan el descuento que la promoción ya tenga. LISTAR y LEER
+  agregan `TIPO_DESCUENTO` y `VALOR_DESCUENTO` al final de la cabecera. Mensajes:
+  `ERROR: EL TIPO DE DESCUENTO NO ES VALIDO.`, `ERROR: UNA PROMOCION SIN DESCUENTO NO
+  LLEVA VALOR.`, `ERROR: EL PORCENTAJE DE DESCUENTO DEBE ESTAR ENTRE 0.01 Y 100.`,
+  `ERROR: EL MONTO DE DESCUENTO DEBE SER MAYOR A 0.` Todavía no se aplica en ventas.
+  Migración `db/migraciones/2027-01-08-promocion-descuento.sql` (grants en `-grants.sql`);
+  su rollback se niega si alguna promoción tiene descuento.
 - `FECHA_FIN ≥ FECHA_INICIO` (`CK_PROMOCION_FECHAS`).
 - Tiene su propia matriz de tasas. `45_SP_AGREGAR_TASA_PROMOCION` permite agregar un nuevo rango no solapado aunque la promoción esté activa o ya haya sido usada; el rango rige cotizaciones futuras. No modifica las tasas existentes ni los valores copiados a contratos emitidos. `45_SP_CAMBIAR_TASA_PROMOCION`, `45_SP_BORRAR_TASA_PROMOCION` y la edición/borrado de datos de una promoción usada siguen bloqueados.
 - Migración incremental: `db/migraciones/2027-01-07-tasa-promo-usada.sql`; rollback restaura el bloqueo previo con `2027-01-07-tasa-promo-usada-rollback.sql`.

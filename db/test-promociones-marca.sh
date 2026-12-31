@@ -192,7 +192,8 @@ SELECT PR.ID_PROMOCION, PR.NOMBRE, PR.FECHA_INICIO, PR.FECHA_FIN, PR.ESTADO,
  EXISTS (SELECT 1 FROM FINANCIAMIENTO_LINEAS L WHERE L.ID_PROMOCION = PR.ID_PROMOCION),
  CASE WHEN PR.ID_PRODUCTO IS NOT NULL THEN (SELECT NOMBRE FROM PRODUCTOS WHERE ID_PRODUCTO = PR.ID_PRODUCTO)
       WHEN PR.ID_MARCA IS NOT NULL THEN (SELECT NOMBRE FROM MARCAS WHERE ID_MARCA = PR.ID_MARCA)
-      WHEN PR.ID_CATEGORIA IS NOT NULL THEN (SELECT NOMBRE FROM CATEGORIAS WHERE ID_CATEGORIA = PR.ID_CATEGORIA) ELSE 'General' END, PR.ID_MARCA
+      WHEN PR.ID_CATEGORIA IS NOT NULL THEN (SELECT NOMBRE FROM CATEGORIAS WHERE ID_CATEGORIA = PR.ID_CATEGORIA) ELSE 'General' END, PR.ID_MARCA,
+ PR.TIPO_DESCUENTO, PR.VALOR_DESCUENTO
  FROM PROMOCIONES_CREDITO PR ORDER BY PR.FECHA_INICIO, PR.ID_PROMOCION//
 SELECT '##LISTAR GERENTE'//
 CALL 45_SP_LISTAR_PROMOCIONES()//
@@ -201,7 +202,8 @@ SELECT PR.ID_PROMOCION, PR.NOMBRE, PR.FECHA_INICIO, PR.FECHA_FIN, PR.ESTADO,
  PR.ID_PRODUCTO, PR.ID_CATEGORIA, PR.INICIAL_MINIMA_PCT, PR.PLAZO_MAXIMO_MESES,
  PR.ID_EMPLEADO_CREA, PR.FECHA_CREACION, PR.ID_EMPLEADO_ESTADO, PR.FECHA_ESTADO,
  EXISTS (SELECT 1 FROM FINANCIAMIENTO_LINEAS L WHERE L.ID_PROMOCION = PR.ID_PROMOCION),
- (SELECT NOMBRE FROM MARCAS WHERE ID_MARCA = PR.ID_MARCA), PR.ID_MARCA
+ (SELECT NOMBRE FROM MARCAS WHERE ID_MARCA = PR.ID_MARCA), PR.ID_MARCA,
+ PR.TIPO_DESCUENTO, PR.VALOR_DESCUENTO
  FROM PROMOCIONES_CREDITO PR WHERE PR.ID_PROMOCION = @pm//
 SELECT T.ID_TASA, T.PLAZO_MIN_MESES, T.PLAZO_MAX_MESES, T.INICIAL_MIN_PCT, T.INICIAL_MAX_PCT, T.TASA_ANUAL
  FROM TASAS_CREDITO T WHERE T.ID_PROMOCION = @pm ORDER BY T.PLAZO_MIN_MESES, T.INICIAL_MIN_PCT//
@@ -313,9 +315,9 @@ NR>=55 {
  if ($0=="FIN") { if (estado!="denegados" || i!=6) ok=0; fin=1; estado="fin"; next }
  if (estado=="me") { if (NF!=2) ok=0; marcas[++nm]=$0; next }
  if (estado=="mg" || estado=="ma") { if ($0!=marcas[++i]) ok=0; next }
- if (estado=="pe") { if (NF!=15) ok=0; promos[++np]=$0; next }
+ if (estado=="pe") { if (NF!=17) ok=0; promos[++np]=$0; next }
  if (estado=="pg" || estado=="pa") { if ($0!=promos[++i]) ok=0; next }
- if (estado=="le") { if ((nl==0 && NF!=16) || (nl==1 && NF!=6)) ok=0; leer[++nl]=$0; next }
+ if (estado=="le") { if ((nl==0 && NF!=18) || (nl==1 && NF!=6)) ok=0; leer[++nl]=$0; next }
  if (estado=="lg" || estado=="la") { if ($0!=leer[++i]) ok=0; next }
  if (estado=="fixtures") { i++; if (i==1 && $0 !~ /^EXITO: EMPLEADO "ZZ ADMIN TEST" INSERTADO\. ID: [1-9][0-9]*$/) ok=0; if (i==2 && $0 !~ /^EXITO: EMPLEADO "ZZ VENDEDOR TEST" INSERTADO\. ID: [1-9][0-9]*$/) ok=0; if (i==3 && (NF!=9 || $1!="OK" || $2!="0" || $3 !~ /^[1-9][0-9]*$/ || $4 !~ /^[1-9][0-9]*$/ || $5 !~ /^za[0-9a-f]+$/ || $6!="ACTIVO" || $7 !~ /^[1-9][0-9]*$/ || $8!="ADMIN" || $9!="[TOKEN REDACTADO]")) ok=0; if (i>3) ok=0; next }
  if (estado=="login") { i++; if (i!=1 || NF!=9 || $1!="OK" || $2!="0" || $3 !~ /^[1-9][0-9]*$/ || $4 !~ /^[1-9][0-9]*$/ || $5 !~ /^zv[0-9a-f]+$/ || $6!="ACTIVO" || $7 !~ /^[1-9][0-9]*$/ || $8!="VENDEDOR" || $9!="[TOKEN REDACTADO]") ok=0; next }
