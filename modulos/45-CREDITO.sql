@@ -135,6 +135,17 @@ CREATE TABLE IF NOT EXISTS PROMOCIONES_CREDITO (
     INDEX IX_PROMOCION_VIGENCIA (ESTADO, FECHA_INICIO, FECHA_FIN)
 ) ENGINE = InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- (promociones-venta T1b) DETALLES_VENTA (archivo 21) guarda la promocion usada en la linea; la
+-- FK va aca porque esta tabla se crea despues. Solo se agrega si falta.
+SET @falta_fk_detalle_promo = (SELECT COUNT(*) = 0 FROM information_schema.TABLE_CONSTRAINTS
+ WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'DETALLES_VENTA' AND CONSTRAINT_NAME = 'FK_DETALLE_VENTA_PROMOCION');
+SET @sql_fk_detalle_promo = IF(@falta_fk_detalle_promo,
+ 'ALTER TABLE DETALLES_VENTA ADD CONSTRAINT FK_DETALLE_VENTA_PROMOCION FOREIGN KEY (ID_PROMOCION) REFERENCES PROMOCIONES_CREDITO (ID_PROMOCION)',
+ 'DO 0');
+PREPARE fk_detalle_promo FROM @sql_fk_detalle_promo;
+EXECUTE fk_detalle_promo;
+DEALLOCATE PREPARE fk_detalle_promo;
+
 /*
 TABLA TASAS_CREDITO
 Matriz de tasas: cada fila cubre plazo [PLAZO_MIN, PLAZO_MAX) meses e inicial
@@ -3471,6 +3482,12 @@ BEGIN
     IF v_usada > 0 AND P_PARA_BORRAR = 1 THEN
         SIGNAL SQLSTATE '45000'
             SET MESSAGE_TEXT = 'ERROR: LA PROMOCION YA FUE USADA EN UN CREDITO; NO SE PUEDE BORRAR.';
+    END IF;
+    -- (promociones-venta T1b) Una linea de venta la guarda: se puede editar (la linea copio su
+    -- descuento) pero no borrar.
+    IF P_PARA_BORRAR = 1 AND EXISTS (SELECT 1 FROM DETALLES_VENTA WHERE ID_PROMOCION = P_ID_PROMOCION) THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'ERROR: LA PROMOCION YA FUE USADA EN UNA VENTA; NO SE PUEDE BORRAR.';
     END IF;
     IF v_usada > 0 THEN
         SIGNAL SQLSTATE '45000'

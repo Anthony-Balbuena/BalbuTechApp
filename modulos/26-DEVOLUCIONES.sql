@@ -68,6 +68,8 @@ proc_label: BEGIN
     DECLARE V_CANTIDAD_VENDIDA INT;
     DECLARE V_PRECIO_UNITARIO DECIMAL(10,2);
     DECLARE V_DESC_PCT DECIMAL(5,2) DEFAULT 0.00;
+    -- (promociones-venta T1b) Descuento fijo por unidad de la promocion de la linea.
+    DECLARE V_DESC_UNIT DECIMAL(10,2) DEFAULT 0.00;
     DECLARE V_CANTIDAD_YA_DEVUELTA INT;
     DECLARE V_CANTIDAD_MAX_PERMITIDA INT;
     DECLARE V_SUBTOTAL_REEMBOLSADO DECIMAL(10,2);
@@ -102,8 +104,8 @@ proc_label: BEGIN
     -- (21/11/2026) Y el MONTO_ITBIS guardado en la linea: el ITBIS reembolsado
     -- sale de ahi, no de la tasa vigente.
     SELECT DV.CANTIDAD, DV.PRECIO_UNITARIO, IFNULL(DV.PORCENTAJE_DESCUENTO, 0),
-           IFNULL(DV.MONTO_ITBIS, 0), V.ESTADO
-    INTO V_CANTIDAD_VENDIDA, V_PRECIO_UNITARIO, V_DESC_PCT, V_ITBIS_LINEA, V_ESTADO_VENTA
+           IFNULL(DV.MONTO_ITBIS, 0), V.ESTADO, DV.DESCUENTO_UNITARIO
+    INTO V_CANTIDAD_VENDIDA, V_PRECIO_UNITARIO, V_DESC_PCT, V_ITBIS_LINEA, V_ESTADO_VENTA, V_DESC_UNIT
     FROM DETALLES_VENTA DV
     JOIN VENTAS V ON V.ID_VENTA = DV.ID_VENTA
     WHERE DV.ID_DETALLE_VENTA = P_ID_DETALLE_VENTA
@@ -151,7 +153,7 @@ proc_label: BEGIN
 
     -- 5. Calcular el subtotal que se va a reembolsar
     -- (16/10/2026) Se devuelve lo cobrado (con descuento), no el precio de lista.
-    SET V_SUBTOTAL_REEMBOLSADO = ROUND(P_CANTIDAD * V_PRECIO_UNITARIO * (1 - V_DESC_PCT / 100), 2);
+    SET V_SUBTOTAL_REEMBOLSADO = ROUND(P_CANTIDAD * (V_PRECIO_UNITARIO - V_DESC_UNIT) * (1 - V_DESC_PCT / 100), 2);
 
     -- (21/11/2026) ITBIS reembolsado: proporcional a lo devuelto, tomado de la
     -- linea guardada (misma foto historica que la ganancia, abajo). Antes se

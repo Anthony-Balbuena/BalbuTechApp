@@ -42,8 +42,9 @@ Fuente: `modulos/26-DEVOLUCIONES.sql` · Base: `BALBU_TECH` · Revisado: 20/10/2
 (`ESTADO, FECHA`, para el reporte de pendientes del día).
 
 > **El reembolso es sobre lo cobrado, no sobre el precio de lista** (16/10/2026):
-> `ROUND(cantidad × precio × (1 − descuento/100), 2)`, y el ITBIS se calcula
-> sobre eso.
+> `ROUND(cantidad × (precio − descuento por unidad) × (1 − descuento/100), 2)`, y el ITBIS
+> se calcula sobre eso. El descuento por unidad es el de una promoción `MONTO`
+> (promociones-venta T1b).
 >
 > La FK `ON DELETE CASCADE` es letra muerta: las líneas de venta no se borran.
 
