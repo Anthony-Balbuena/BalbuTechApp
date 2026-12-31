@@ -172,6 +172,39 @@ bool cotizar(const string &json, int idCliente, Centavos inicial, int plazo, con
     }
 }
 
+void mostrarDetalleCotizacion(const string &json, int idCliente, Centavos inicial, int plazo, const string &frecuencia)
+{
+    try {
+        unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
+            "CALL 45_SP_DETALLE_COTIZACION(?, ?, ?, ?, ?)"));
+        p->setString(1, json);
+        p->setInt(2, idCliente);
+        p->setString(3, formatearMonto(inicial));
+        p->setInt(4, plazo);
+        p->setString(5, frecuencia);
+        unique_ptr<sql::ResultSet> r(p->executeQuery());
+        vector<string> detalle;
+        while (r->next()) {
+            string linea = columna(r.get(), "NOMBRE_PRODUCTO") + ": ";
+            if (r->isNull("ID_PROMOCION")) linea += "politica general";
+            else {
+                const string alcance = columna(r.get(), "ALCANCE");
+                linea += "promocion \"" + columna(r.get(), "NOMBRE_PROMOCION") + "\"";
+                if (alcance == "MARCA") linea += " (marca " + columna(r.get(), "NOMBRE_ALCANCE") + ")";
+                else if (alcance == "CATEGORIA") linea += " (categoria " + columna(r.get(), "NOMBRE_ALCANCE") + ")";
+                else if (alcance == "PRODUCTO") linea += " (producto " + columna(r.get(), "NOMBRE_ALCANCE") + ")";
+                else linea += " (general)";
+            }
+            detalle.push_back(linea + " " + columna(r.get(), "TASA_ANUAL") + "%");
+        }
+        r.reset();
+        drenarResultados(p.get());
+        for (const string &linea : detalle) cout << linea << endl;
+    } catch (const sql::SQLException &) {
+        // El detalle es opcional: una base anterior puede no tener la rutina.
+    }
+}
+
 bool cargarCedula(int idCliente, bool confirmar = false)
 {
     string cedula = leerDatoSeguro("Cedula del cliente (11 digitos, Enter = cancelar): ");
@@ -515,6 +548,7 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
                  << MAX_INTENTOS << ")." << endl;
         }
         mostrarCotizacion(elegida);
+        mostrarDetalleCotizacion(json, idCliente, inicial, plazo, frecuencia);
         struct Alternativa { int plazo; Centavos cuota; Centavos interes; };
         vector<Alternativa> alternativas;
         int maximo = 0;
