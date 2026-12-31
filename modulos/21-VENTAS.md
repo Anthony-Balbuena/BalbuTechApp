@@ -288,7 +288,18 @@ Fuente: `modulos/21-VENTAS.sql`, seccion DETALLES_VENTA · Revisado: 14/11/2026.
 > compró (`P_COMPRA = 0`), la ganancia no se inventa. Los reportes tienen que
 > tolerar `NULL`.
 
-### Procedimientos almacenados
+### Promocion en el carrito de contado (T3 promociones-venta)
+
+Al cerrar la carga inicial, el carrito ofrece `Promo: numero de linea (Enter = continuar)`.
+El vendedor elige una linea, revisa todas las promociones activas y vigentes aplicables a ese
+producto y selecciona una, o `0. Sin promocion`. No se prioriza ni se bloquean promos simultaneas;
+la decision es del vendedor. El descuento manual porcentual ya no se pide en el carrito de contado ni
+fiado. El flujo de seleccion de promociones y condiciones del fiado se completa en T4.
+
+`45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(P_ID_PRODUCTO)` exige `GESTIONAR_VENTAS` y devuelve ID,
+nombre, tipo/valor de descuento y alcance de todas las promos activas/vigentes aplicables que tienen
+descuento (`PORCENTAJE` o `MONTO` no mayor que el precio vigente; excluye `NINGUNO`, solo credito). Migracion `db/migraciones/2027-01-10-promos-venta-carrito.sql`; grants por
+`-grants.sql` y mapeo de permiso en `db/mapear-permisos.sql`.
 
 #### `SP_AGREGAR_DETALLE_VENTA_PROMO(P_ID_VENTA, P_ID_PRODUCTO, P_CANTIDAD, P_ID_EMPLEADO, P_ID_PROMOCION)`
 
@@ -310,8 +321,8 @@ borra: `ERROR: LA PROMOCION YA FUE USADA EN UNA VENTA; NO SE PUEDE BORRAR.`
 
 #### `SP_AGREGAR_DETALLE_VENTA(P_ID_VENTA, P_ID_PRODUCTO, P_CANTIDAD, P_ID_EMPLEADO, P_DESCUENTO_PCT)`
 
-**Usada por la app** (`ventas.cpp`). El precio **no se pasa**: se toma el
-`PRODUCTOS.PRECIO` vigente.
+**Usada por la app cuando la linea no tiene promocion** (`ventas.cpp`). Si el vendedor eligio una,
+la app usa `SP_AGREGAR_DETALLE_VENTA_PROMO`. El precio **no se pasa**: se toma el `PRODUCTOS.PRECIO` vigente.
 
 **Validaciones en orden:**
 1. venta inexistente → `ERROR: LA VENTA NO EXISTE.`

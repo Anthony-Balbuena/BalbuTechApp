@@ -33,7 +33,11 @@ struct LineaCarrito {
     string nombre;
     double precio = 0.0;
     int cantidad = 0;
-    double descuento = 0.0; // % de descuento de la línea (16/10/2026)
+    double descuento = 0.0; // % manual, se conserva solo en el flujo fiado hasta T4
+    int idPromocion = 0;
+    string nombrePromocion;
+    string tipoDescuentoPromocion;
+    double valorDescuentoPromocion = 0.0;
     // (21/11/2026) Producto exento de ITBIS: la linea no suma impuesto. Es el
     // mismo flag que la base usa en SP_AGREGAR_DETALLE_VENTA, para que la vista
     // previa del carrito cuadre con lo que se guarda.
@@ -304,12 +308,18 @@ static void mostrarCarrito(const vector<LineaCarrito> &carrito, double tasa) {
         // ya no cobra.
         const double tasaLinea = l.exento ? 0.0 : tasa;
         // Bruto con descuento; ITBIS redondeado por linea (igual que la base).
-        double neto = round(l.precio * l.cantidad * (100.0 - l.descuento)) / 100.0;
+        double unitNeto = l.precio * (100.0 - l.descuento) / 100.0;
+        if (l.idPromocion > 0 && l.tipoDescuentoPromocion == "PORCENTAJE")
+            unitNeto = l.precio * (100.0 - l.valorDescuentoPromocion) / 100.0;
+        else if (l.idPromocion > 0 && l.tipoDescuentoPromocion == "MONTO")
+            unitNeto = l.precio - l.valorDescuentoPromocion;
+        double neto = round(unitNeto * l.cantidad * 100.0) / 100.0;
         double parcial = neto + round(neto * tasaLinea) / 100.0;
-        double unitIVA = round(l.precio * (100.0 - l.descuento) * (100.0 + tasaLinea)) / 10000.0;
+        double unitIVA = round(unitNeto * (100.0 + tasaLinea) * 100.0) / 10000.0;
         total += parcial;
         cout << (i + 1) << ". " << l.nombre << " x" << l.cantidad;
-        if (l.descuento > 0) cout << " -" << l.descuento << "%";
+        if (l.idPromocion > 0) cout << " | Promo: " << l.nombrePromocion;
+        else if (l.descuento > 0) cout << " -" << l.descuento << "%";
         cout << " | $" << unitIVA << (l.exento ? " EXENTO de ITBIS" : " con ITBIS")
              << " | total $" << parcial << endl;
     }
@@ -480,18 +490,29 @@ static string validacionDetalle(const string &error) {
         "ERROR: STOCK INSUFICIENTE.",
         "ERROR: EL PRODUCTO YA ESTA EN ESTA VENTA.",
         "ERROR: FALTA LA TASA ITBIS EN CONFIGURACION.",
-        "ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO."
+        "ERROR: LA TASA ITBIS DEBE SER UN NUMERO MAYOR A CERO.",
+        "ERROR: LA PROMOCION NO EXISTE.",
+        "ERROR: LA PROMOCION NO ESTA ACTIVA.",
+        "ERROR: LA PROMOCION NO ESTA VIGENTE HOY.",
+        "ERROR: LA PROMOCION NO APLICA A ESTE PRODUCTO.",
+        "ERROR: EL DESCUENTO DE LA PROMOCION SUPERA EL PRECIO DEL PRODUCTO."
     };
     for (const char *mensaje : mensajes)
         if (error == string("Error DB: ") + mensaje) return mensaje;
     return "";
 }
 
+static bool asignarPromocion(LineaCarrito &linea);
+
 static bool corregirLinea(vector<LineaCarrito> &carrito, size_t indice, const string &mensaje) {
     LineaCarrito &l = carrito[indice];
     cout << "Linea con problema: " << l.nombre << " x" << l.cantidad
-         << " (descuento " << l.descuento << "%): " << mensaje << endl;
-    string opcion = leerDatoSeguro("Corregir cantidad (c), descuento (d), quitar la linea (q) o Enter para volver: ");
+         << (l.idPromocion > 0 ? " (promo #" + to_string(l.idPromocion) + ")" : " (descuento " + to_string(l.descuento) + "%): ")
+         << mensaje << endl;
+    const bool conPromo = l.idPromocion > 0;
+    string opcion = leerDatoSeguro(conPromo
+        ? "Corregir cantidad (c), elegir otra promo (p), quitar la linea (q) o Enter para volver: "
+        : "Corregir cantidad (c), quitar la linea (q) o Enter para volver: ");
     if (opcion == "q" || opcion == "Q") {
         carrito.erase(carrito.begin() + indice);
         return true;
@@ -507,11 +528,7 @@ static bool corregirLinea(vector<LineaCarrito> &carrito, size_t indice, const st
         l.cantidad = cantidad;
         return true;
     }
-    if (opcion == "d" || opcion == "D") {
-        double cero = 0;
-        l.descuento = leerNumeroConIntentos("Descuento % (Enter = 0): ", 0, 100, &cero);
-        return true;
-    }
+    if ((opcion == "p" || opcion == "P") && conPromo) return asignarPromocion(l);
     return false;
 }
 
@@ -580,13 +597,16 @@ static CierreVenta cerrarVenta(vector<LineaCarrito> &carrito, int idClienteFijo 
             string mensajeFallo;
             for (auto &l : carrito) {
                 try {
+                    const bool conPromo = l.idPromocion > 0;
                     std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
-                        "CALL SP_AGREGAR_DETALLE_VENTA(?, ?, ?, ?, ?)"));
+                        conPromo ? "CALL SP_AGREGAR_DETALLE_VENTA_PROMO(?, ?, ?, ?, ?)"
+                                 : "CALL SP_AGREGAR_DETALLE_VENTA(?, ?, ?, ?, ?)"));
                     pstmt->setInt(1, idVenta);
                     pstmt->setInt(2, l.idProducto);
                     pstmt->setInt(3, l.cantidad);
                     pstmt->setInt(4, idEmp);
-                    pstmt->setDouble(5, l.descuento);
+                    if (conPromo) pstmt->setInt(5, l.idPromocion);
+                    else pstmt->setDouble(5, l.descuento);
                     string rLinea = Recogermensaje(pstmt.get());
                     drenarResultados(pstmt.get());
                     if (rLinea.rfind("Error DB:", 0) == 0) throw runtime_error(rLinea);
@@ -722,17 +742,7 @@ static bool armarCarrito(vector<LineaCarrito> &carrito, double tasa, bool cancel
         }
         double dUno = 1;
         int cant = (int)leerNumeroConIntentos("Cantidad (1): ", 1, 999999999, &dUno);
-        double dCero = 0.0;
-        double desc = 0.0;
-        bool yaEnCarrito = false;
-        for (auto &l : carrito) {
-            if (l.idProducto == prod.idProducto) yaEnCarrito = true;
-        }
-        // El descuento se pide al crear la línea; si el producto ya está,
-        // se suman cantidades y se conserva el descuento original.
-        if (!yaEnCarrito) {
-            desc = leerNumeroConIntentos("Descuento % (Enter = 0): ", 0, 100, &dCero);
-        }
+        // El descuento manual se reemplaza por la eleccion explicita de promociones en el carrito.
         int enCarrito = 0;
         for (auto &l : carrito) {
             if (l.idProducto == prod.idProducto) enCarrito = l.cantidad;
@@ -752,7 +762,6 @@ static bool armarCarrito(vector<LineaCarrito> &carrito, double tasa, bool cancel
         }
         if (!existe) {
             prod.cantidad = cant;
-            prod.descuento = desc;
             carrito.push_back(prod);
         }
         mostrarCarrito(carrito, tasa);
@@ -786,6 +795,69 @@ static vector<LineaFiado> lineasCredito(const vector<LineaCarrito> &carrito, dou
     return lineas;
 }
 
+struct PromocionVentaUI {
+    int id = 0;
+    string nombre, tipo, alcance;
+    double valor = 0.0;
+};
+
+static bool asignarPromocion(LineaCarrito &linea) {
+    vector<PromocionVentaUI> promociones;
+    try {
+        std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
+            "CALL 45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(?)"));
+        pstmt->setInt(1, linea.idProducto);
+        std::unique_ptr<sql::ResultSet> res(pstmt->executeQuery());
+        while (res->next()) {
+            PromocionVentaUI p;
+            p.id = res->getInt("ID_PROMOCION");
+            p.nombre = res->getString("NOMBRE");
+            p.tipo = res->getString("TIPO_DESCUENTO");
+            p.valor = res->getDouble("VALOR_DESCUENTO");
+            p.alcance = res->getString("ALCANCE");
+            promociones.push_back(p);
+        }
+        drenarResultados(pstmt.get());
+    } catch (const exception &e) {
+        cout << ROJO << "No se pudieron listar las promociones: " << e.what() << RESET << endl;
+        return false;
+    }
+    cout << "Promociones para " << linea.nombre << ":" << endl;
+    cout << "0. Sin promocion" << (linea.idPromocion == 0 ? " [actual]" : "") << endl;
+    for (size_t i = 0; i < promociones.size(); ++i) {
+        const auto &p = promociones[i];
+        cout << i + 1 << ". #" << p.id << " " << p.nombre << " (" << p.alcance << "): ";
+        if (p.tipo == "PORCENTAJE") cout << p.valor << "%";
+        else if (p.tipo == "MONTO") cout << "RD$" << p.valor << " por unidad";
+        else cout << "sin descuento";
+        if (linea.idPromocion == p.id) cout << " [actual]";
+        cout << endl;
+    }
+    if (promociones.empty()) cout << "No hay promociones vigentes aplicables." << endl;
+    int opcionActual = 0;
+    for (size_t i = 0; i < promociones.size(); ++i)
+        if (promociones[i].id == linea.idPromocion) opcionActual = static_cast<int>(i + 1);
+    const double opcionPorDefecto = opcionActual;
+    const int opcion = static_cast<int>(leerNumeroConIntentos(
+        "Numero de promo (Enter = conservar actual): ", 0, static_cast<double>(promociones.size()),
+        &opcionPorDefecto));
+    if (opcion == 0) {
+        linea.idPromocion = 0;
+        linea.nombrePromocion.clear();
+        linea.tipoDescuentoPromocion.clear();
+        linea.valorDescuentoPromocion = 0.0;
+        return true;
+    }
+    if (opcion < 1 || static_cast<size_t>(opcion) > promociones.size()) return false;
+    const auto &p = promociones[static_cast<size_t>(opcion - 1)];
+    linea.idPromocion = p.id;
+    linea.nombrePromocion = p.nombre;
+    linea.tipoDescuentoPromocion = p.tipo;
+    linea.valorDescuentoPromocion = p.valor;
+    linea.descuento = 0.0;
+    return true;
+}
+
 static void ventaRapida() {
     cout << "\n--- VENTA RAPIDA ---" << endl;
     if (!hayTurnoAbierto()) {
@@ -807,6 +879,13 @@ static void ventaRapida() {
             if (carrito.size() == antes) cout << ROJO << "Ese ID no esta en el carrito." << RESET << endl;
             if (carrito.empty()) { cout << "Carrito vacio." << endl; return; }
             mostrarCarrito(carrito, tasa);
+        }
+        while (true) {
+            const double continuar = -1;
+            const int indicePromo = static_cast<int>(leerNumeroConIntentos(
+                "Promo: numero de linea (Enter = continuar): ", 1, static_cast<double>(carrito.size()), &continuar));
+            if (indicePromo < 0) break;
+            if (asignarPromocion(carrito[static_cast<size_t>(indicePromo - 1)])) mostrarCarrito(carrito, tasa);
         }
         string cerrar = leerDatoSeguro("Cerrar venta? (s/n): ");
         if (cerrar != "s" && cerrar != "S") {
