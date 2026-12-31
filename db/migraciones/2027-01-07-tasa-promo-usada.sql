@@ -1,0 +1,47 @@
+-- Incremental: permitir agregar una tasa nueva no solapada a promociones activas/usadas.
+DELIMITER //
+/*
+45_SP_AGREGAR_TASA_PROMOCION (S1, S2): nueva fila de la tabla propia de la promocion (mismos limites
+que la politica; el solape lo rechaza TR_TASA_SIN_SOLAPE_INS). Exige CREDITO_POLITICAS.
+*/
+CREATE OR REPLACE PROCEDURE 45_SP_AGREGAR_TASA_PROMOCION(
+    IN P_ID_PROMOCION INT,
+    IN P_PLAZO_DESDE_MESES INT,
+    IN P_PLAZO_HASTA_MESES INT,
+    IN P_INICIAL_DESDE_PCT DECIMAL(5, 2),
+    IN P_INICIAL_HASTA_PCT DECIMAL(5, 2),
+    IN P_TASA_ANUAL DECIMAL(9, 6)
+)
+proc: BEGIN
+    DECLARE v_propia TINYINT DEFAULT 0;
+    DECLARE v_estado VARCHAR(10) DEFAULT NULL;
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        IF v_propia = 1 THEN ROLLBACK; END IF;
+        RESIGNAL;
+    END;
+
+    CALL SP_EXIGIR_PERMISO('45_SP_AGREGAR_TASA_PROMOCION');
+
+    IF @@in_transaction = 0 THEN
+        START TRANSACTION;
+        SET v_propia = 1;
+    END IF;
+    -- Se permite solo agregar una fila; las tasas existentes y datos de la promocion siguen inmutables.
+    -- El lock serializa altas concurrentes para esta promocion; el trigger rechaza solapes.
+    SELECT ESTADO INTO v_estado FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = P_ID_PROMOCION FOR UPDATE;
+    IF v_estado IS NULL THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA PROMOCION NO EXISTE.';
+    END IF;
+    CALL 45_SP_VALIDAR_TASA_BORRADOR(P_PLAZO_DESDE_MESES, P_PLAZO_HASTA_MESES,
+                                     P_INICIAL_DESDE_PCT, P_INICIAL_HASTA_PCT, P_TASA_ANUAL);
+    INSERT INTO TASAS_CREDITO
+        (ID_POLITICA, ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL)
+    VALUES (NULL, P_ID_PROMOCION, P_PLAZO_DESDE_MESES, P_PLAZO_HASTA_MESES,
+            P_INICIAL_DESDE_PCT, P_INICIAL_HASTA_PCT, P_TASA_ANUAL);
+    UPDATE PROMOCIONES_CREDITO SET FECHA_ULTIMO_CAMBIO = NOW() WHERE ID_PROMOCION = P_ID_PROMOCION;
+    IF v_propia = 1 THEN COMMIT; END IF;
+    SELECT 'OK' AS RESULTADO, LAST_INSERT_ID() AS ID_TASA, P_ID_PROMOCION AS ID_PROMOCION;
+END //
+DELIMITER ;

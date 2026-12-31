@@ -111,3 +111,7 @@ Faltan completar el pase de marca y sus pruebas, verificarlo sobre la única bas
 autorizada y decidir cómo recuperar fallos parciales. La prueba previa en laboratorio
 de otras partes no sustituye esa verificación. Esta guía no acredita que se haya
 completado ninguno de esos pasos.
+
+## Ajuste T6: agregar tasa a promoción activa/usada
+
+Después de completar el pase base, el dueño puede aplicar `db/migraciones/2027-01-07-tasa-promo-usada.sql` para permitir únicamente agregar una tasa nueva no solapada a una promoción activa o usada. El rango afecta futuras cotizaciones; contratos existentes conservan los valores guardados. No se habilitan editar o borrar tasas existentes ni editar/borrar datos de una promoción usada. El rollback correspondiente restaura la rutina anterior y vuelve a bloquear esas altas. Esta migración no se ha ejecutado ni verificado en MariaDB; no conectes a BALBU_TECH para pruebas automatizadas.
