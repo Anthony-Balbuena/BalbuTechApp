@@ -44,6 +44,13 @@ string columna(sql::ResultSet *r, const string &nombre)
     return r->isNull(nombre) ? "" : string(r->getString(nombre));
 }
 
+string tasaDosDecimales(const string &texto)
+{
+    TasaMicro tasa = 0;
+    if (!parsearDecimal(texto, 6, tasa) || tasa < 0) return texto;
+    return formatearMonto(tasa / 10000 + (tasa % 10000 >= 5000 ? 1 : 0));
+}
+
 // (T2, topes-credito S5) Las columnas de categoria y origen llegan al final del
 // resultado. Tras una vuelta atras de la migracion no existen: se leen solo si estan.
 bool tieneColumna(sql::ResultSet *r, const string &nombre)
@@ -195,7 +202,7 @@ void mostrarDetalleCotizacion(const string &json, int idCliente, Centavos inicia
                 else if (alcance == "PRODUCTO") linea += " (producto " + columna(r.get(), "NOMBRE_ALCANCE") + ")";
                 else linea += " (general)";
             }
-            detalle.push_back(linea + " " + columna(r.get(), "TASA_ANUAL") + "%");
+            detalle.push_back(linea + " " + tasaDosDecimales(columna(r.get(), "TASA_ANUAL")) + "%");
         }
         r.reset();
         drenarResultados(p.get());
@@ -278,7 +285,7 @@ void mostrarCotizacion(const Cotizacion &q)
     cout << "Precio total:   RD$" << q.precio << endl;
     cout << "Inicial minima: RD$" << q.inicialMinima << endl;
     cout << "A financiar:    RD$" << q.capital << endl;
-    cout << "Tasa anual:     " << q.tasa << " %" << endl;
+    cout << "Tasa anual:     " << tasaDosDecimales(q.tasa) << " %" << endl;
     cout << "Plazo maximo:   " << q.plazoMaximo << " meses" << endl;
 }
 
@@ -522,7 +529,7 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
         for (int intento = 1;; ++intento) {
             if (intento > MAX_INTENTOS) { cout << "Cotizacion cancelada." << endl; return false; }
             if (!leerMonto("Inicial (RD$): ", inicial)) return false;
-            plazo = (int)leerNumeroConIntentos("Plazo en meses: ", 1, 12);
+            plazo = (int)leerNumeroConIntentos("Plazo en meses: ", 1, 600);
             string f = leerDatoSeguro("Frecuencia: 1 = mensual, 2 = quincenal: ");
             if (f != "1" && f != "2") { cout << "Frecuencia invalida." << endl; continue; }
             frecuencia = f == "1" ? "MENSUAL" : "QUINCENAL";
