@@ -426,6 +426,12 @@ Permisos: todas las puertas exigen `CREDITO_POLITICAS` (`EXIGIR = 1`); los inter
 - Pase a producción del techo (techo-credito T3): `db/archivo/pases/pase-techo-credito.sh` (guía `db/archivo/pases/PASE-TECHO-CREDITO.md`). Migración `db/migraciones/2027-01-01-techo-credito.sql`: recrea `45_SP_TOPE_CREDITO_CLIENTE` y `45_SP_FIJAR_TOPE_CREDITO_CLIENTE` con `LIMITE_CLIENTE` de la política vigente; no agrega columnas ni permisos. Exige reglas y topes ya aplicados; el paso de grants debe dejar los EXECUTE de cada cuenta `balbu_app` y `PERMISO_POR_RUTINA` como estaban. Rollback `2027-01-01-techo-credito-rollback.sql` (se niega si el límite vigente no es 100000). Prueba offline: `db/archivo/pases/test-pase-techo-credito-offline.py`.
 - Capacidad de pago editable (capacidad-credito T3): `db/archivo/pases/pase-capacidad-credito.sh` (guía `db/archivo/pases/PASE-CAPACIDAD-CREDITO.md`). Migración `db/migraciones/2027-01-02-capacidad-credito.sql`: `POLITICAS_CREDITO.CAPACIDAD_PCT` (1..100, 30 por defecto) y recrea seis rutinas (monto máximo, condiciones, alta, editar con 11 parámetros, leer y crear borrador); no agrega permisos ni procedimientos. Exige techo, reglas y topes ya aplicados; el paso de grants debe dejar los EXECUTE de cada cuenta `balbu_app` como estaban. Rollback `2027-01-02-capacidad-credito-rollback.sql` (se niega si cualquier política tiene un % distinto de 30). Prueba offline: `db/archivo/pases/test-pase-capacidad-credito-offline.py`.
 
+## Condiciones previas del fiado
+
+Antes de pedir la inicial, la app consulta `45_SP_CONDICIONES_PREVIAS(P_LINEAS, P_ID_CLIENTE)` y muestra la promoción y alcance de cada producto, o política general, junto con la inicial mínima ponderada y el menor plazo máximo. El plazo se limita al máximo mostrado. Si la consulta no está disponible, no se muestra la vista previa y se conserva el rango 1..600; la cotización posterior sigue validando todas las condiciones. La vista previa no valida cédula, capacidad ni límites. Es informativa: cambios posteriores de política o promoción pueden cambiar la cotización.
+
+La migración es `db/migraciones/2027-01-06-condiciones-previas-credito.sql`, con rollback y grants separados. Devuelve un conjunto de filas por producto con `ID_PRODUCTO`, `NOMBRE_PRODUCTO`, `ID_PROMOCION`, `NOMBRE_PROMOCION`, `ALCANCE`, `NOMBRE_ALCANCE`, `PRECIO`, `INICIAL_MINIMA`, `INICIAL_MINIMA_PCT` y `PLAZO_MAXIMO`.
+
 ## Promociones desde la app (T1 promociones-credito)
 
 Una promoción nace `INACTIVA`. Se administra con `CREDITO_POLITICAS` (GERENTE y ADMIN). Migración:

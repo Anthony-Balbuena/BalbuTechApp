@@ -212,6 +212,49 @@ void mostrarDetalleCotizacion(const string &json, int idCliente, Centavos inicia
     }
 }
 
+int mostrarCondicionesPrevias(const string &json, int idCliente)
+{
+    try {
+        unique_ptr<sql::PreparedStatement> p(globalCon->prepareStatement(
+            "CALL 45_SP_CONDICIONES_PREVIAS(?, ?)"));
+        p->setString(1, json);
+        p->setInt(2, idCliente);
+        unique_ptr<sql::ResultSet> r(p->executeQuery());
+        vector<string> detalle;
+        string inicial, porcentaje;
+        int maximo = 0;
+        while (r->next()) {
+            string linea = columna(r.get(), "NOMBRE_PRODUCTO") + ": ";
+            if (r->isNull("ID_PROMOCION")) linea += "politica general";
+            else {
+                string alcance = columna(r.get(), "ALCANCE");
+                string nombre = columna(r.get(), "NOMBRE_ALCANCE");
+                linea += "promocion \"" + columna(r.get(), "NOMBRE_PROMOCION") + "\"";
+                if (alcance == "MARCA") linea += " (marca " + nombre + ")";
+                else if (alcance == "CATEGORIA") linea += " (categoria " + nombre + ")";
+                else if (alcance == "PRODUCTO") linea += " (producto " + nombre + ")";
+                else linea += " (general)";
+            }
+            detalle.push_back(linea);
+            inicial = columna(r.get(), "INICIAL_MINIMA");
+            porcentaje = columna(r.get(), "INICIAL_MINIMA_PCT");
+            maximo = r->getInt("PLAZO_MAXIMO");
+        }
+        r.reset();
+        drenarResultados(p.get());
+        if (detalle.empty() || maximo < 1) return 0;
+        while (porcentaje.size() > 1 && porcentaje.back() == '0' && porcentaje.find('.') != string::npos) porcentaje.pop_back();
+        if (!porcentaje.empty() && porcentaje.back() == '.') porcentaje.pop_back();
+        cout << "\n--- CONDICIONES DISPONIBLES ---" << endl;
+        for (const string &linea : detalle) cout << linea << endl;
+        cout << "Inicial minima: RD$" << inicial << " (" << porcentaje << "%)\n"
+             << "Plazo maximo:   " << maximo << " meses" << endl;
+        return maximo;
+    } catch (const sql::SQLException &) {
+        return 0;
+    }
+}
+
 bool cargarCedula(int idCliente, bool confirmar = false)
 {
     string cedula = leerDatoSeguro("Cedula del cliente (11 digitos, Enter = cancelar): ");
@@ -524,12 +567,15 @@ bool cotizarFinanciamiento(const vector<LineaFiado> &lineas, int idCliente, Plan
         string frecuencia;
         Frecuencia frec = Frecuencia::Mensual;
         Cotizacion elegida;
+        const int plazoPrevio = mostrarCondicionesPrevias(json, idCliente);
         // Si la cotizacion no aplica (limite, inicial, capacidad...), se muestra
         // el motivo y se vuelve a pedir la inicial de la misma compra (S25).
         for (int intento = 1;; ++intento) {
             if (intento > MAX_INTENTOS) { cout << "Cotizacion cancelada." << endl; return false; }
             if (!leerMonto("Inicial (RD$): ", inicial)) return false;
-            plazo = (int)leerNumeroConIntentos("Plazo en meses: ", 1, 600);
+            plazo = (int)leerNumeroConIntentos(plazoPrevio > 0
+                ? "Plazo en meses (1 a " + to_string(plazoPrevio) + "): "
+                : "Plazo en meses: ", 1, plazoPrevio > 0 ? plazoPrevio : 600);
             string f = leerDatoSeguro("Frecuencia: 1 = mensual, 2 = quincenal: ");
             if (f != "1" && f != "2") { cout << "Frecuencia invalida." << endl; continue; }
             frecuencia = f == "1" ? "MENSUAL" : "QUINCENAL";
