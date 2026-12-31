@@ -10,7 +10,9 @@
 #     al precio) con su mensaje y sin agregar lineas;
 #   - la venta sin promocion (descuento manual en %) no cambia;
 #   - la devolucion reembolsa lo cobrado con el descuento por unidad;
-#   - una promocion usada en una venta no se borra.
+#   - una promocion usada en una venta no se borra;
+#   - el selector del carrito devuelve todas las promociones activas/vigentes con descuento aplicables,
+#     y excluye las solo credito, futuras, de otro producto o con monto fijo mayor al precio.
 # Toda la fixture vive en una transaccion que se revierte al final (ROLLBACK).
 # Uso: DB_HOST=127.0.0.1 DB_PORT=3310 DB_NAME=BALBU_TECH_TEST_LAB DB_ADMIN_USER=... DB_ADMIN_PASSWORD=... bash db/test-venta-promocion.sh
 set -u
@@ -71,6 +73,14 @@ CALL 45_SP_CREAR_PROMOCION_V3(CONCAT('ZZ VPRO FUTURA ', @run), CURDATE() + INTER
 SET @pf = (SELECT MAX(ID_PROMOCION) FROM PROMOCIONES_CREDITO)//
 CALL 45_SP_ACTIVAR_PROMOCION(@pf)//
 SELECT IF((SELECT COUNT(*) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION IN (@pm, @pp, @pc, @pg, @pf) AND ESTADO = 'ACTIVA') = 5, 'OK: fixtures activas', 'FALLO: fixtures activas')//
+-- El selector devuelve las promos de producto/marca aplicables a @pa y deja fuera la promo solo de credito
+-- (categoria), la futura y el producto @pb. La unica de @pb tiene un monto mayor que su precio.
+SELECT 'SELECTOR_PA_BEGIN'//
+CALL 45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(@pa)//
+SELECT 'SELECTOR_PA_END'//
+SELECT 'SELECTOR_PB_BEGIN'//
+CALL 45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(@pb)//
+SELECT 'SELECTOR_PB_END'//
 
 -- MONTO por unidad: 3 x (1000 - 100) = 2700.
 INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp, @cli, 0.00, CONCAT('ZZVM', LEFT(@run, 12)), NOW())//
@@ -158,6 +168,12 @@ check() { if [[ $2 == "$3" ]]; then echo "OK: $1"; else echo "FALLO: $1 (obtenid
 grep -E '^(OK|FALLO): ' <<<"$out"
 fallos=$((fallos + $(grep -c '^FALLO: ' <<<"$out")))
 check "aserciones SQL" "$(grep -c '^OK: ' <<<"$out")" 14
+selector_pa="$(awk '/^SELECTOR_PA_BEGIN$/ {capturando=1; next} /^SELECTOR_PA_END$/ {capturando=0} capturando' <<<"$out")"
+selector_pb="$(awk '/^SELECTOR_PB_BEGIN$/ {capturando=1; next} /^SELECTOR_PB_END$/ {capturando=0} capturando' <<<"$out")"
+check "selector @pa incluye promo de producto y marca" "$(grep -Ec 'ZZ VPRO (MONTO|PCT) ' <<<"$selector_pa" || true)" 2
+check "selector @pa excluye solo credito y futura" "$(grep -Ec 'ZZ VPRO (CREDITO|FUTURA|GRANDE) ' <<<"$selector_pa" || true)" 0
+check "selector @pb incluye su promo de marca" "$(grep -Ec 'ZZ VPRO PCT ' <<<"$selector_pb" || true)" 1
+check "selector @pb excluye promo de credito y monto excesivo" "$(grep -Ec 'ZZ VPRO (CREDITO|GRANDE|FUTURA) ' <<<"$selector_pb" || true)" 0
 check "corrida completa" "$(tail -n1 <<<"$out")" "##FIN"
 check "mariadb sin error" "$rc|$err" "0|"
 if [[ $fallos -eq 0 ]]; then echo "Resultado: todo OK"; else echo "Resultado: $fallos fallo(s)"; exit 1; fi

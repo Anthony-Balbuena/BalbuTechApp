@@ -546,6 +546,14 @@ SELECT R.ROUTINE_NAME, 'CREDITO_POLITICAS', 0
                           '45_SP_VALIDAR_TASA_BORRADOR', '45_SP_LEER_POLITICA')
 ON DUPLICATE KEY UPDATE PERMISO = VALUES(PERMISO), EXIGIR = VALUES(EXIGIR);
 
+-- (promociones-venta T3) El selector del carrito lo usa quien puede gestionar ventas, no requiere administrar credito.
+INSERT INTO PERMISO_POR_RUTINA (RUTINA, PERMISO, EXIGIR)
+SELECT R.ROUTINE_NAME, 'GESTIONAR_VENTAS', 1
+  FROM information_schema.ROUTINES R
+ WHERE R.ROUTINE_SCHEMA = DATABASE() AND R.ROUTINE_TYPE = 'PROCEDURE'
+   AND R.ROUTINE_NAME = '45_SP_LISTAR_PROMOS_VENTA_PRODUCTO'
+ON DUPLICATE KEY UPDATE PERMISO = VALUES(PERMISO), EXIGIR = VALUES(EXIGIR);
+
 -- (promociones-credito, S5) Promociones: los procedimientos publicos exigen CREDITO_POLITICAS; los
 -- internos quedan con el mismo permiso sin exigir (la puerta que los llama ya exigio el suyo).
 -- Mismas filas que db/migraciones/2027-01-03-promociones-credito.sql.

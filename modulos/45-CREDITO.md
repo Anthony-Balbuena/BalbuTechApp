@@ -463,6 +463,7 @@ Pase a producción (T3): `db/pase-promociones-credito.sh` (guía `db/PASE-PROMOC
 | `45_SP_DESACTIVAR_PROMOCION(id)` | Pasa a inactiva, también si ya se usó. Guarda quién y cuándo. | `LA PROMOCION YA ESTA INACTIVA.` |
 | `45_SP_ACORTAR_PROMOCION(id, nueva fecha de fin)` | Adelanta el fin (entre el inicio y el fin actual, sin incluirlo). Permitido aunque esté usada o activa. | `ACORTAR SOLO PUEDE ADELANTAR LA FECHA DE FIN.`; `LA NUEVA FECHA DE FIN ES ANTERIOR AL INICIO.` |
 | `45_SP_BORRAR_PROMOCION(id)` | Borra una inactiva que nunca se usó, con sus tasas. | `LA PROMOCION YA FUE USADA EN UN CREDITO; NO SE PUEDE BORRAR.`; `DESACTIVE LA PROMOCION ANTES DE BORRARLA.` |
+| `45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(id_producto)` | Todas las promociones activas/vigentes que aplican al producto; permiso `GESTIONAR_VENTAS`, sin prioridad. | `EL PRODUCTO NO EXISTE.` |
 | `45_SP_LISTAR_PROMOCIONES()` | Todas, con VIGENCIA `INACTIVA` / `FUTURA` / `VIGENTE` / `VENCIDA`, ALCANCE, USADA y al final `NOMBRE_ALCANCE` (nombre del producto o categoría, o `General`). | — |
 | `45_SP_LEER_PROMOCION(id)` | Cabecera (con auditoría, USADA y al final `NOMBRE_ALCANCE`) y tabla propia. | `LA PROMOCION NO EXISTE.` |
 

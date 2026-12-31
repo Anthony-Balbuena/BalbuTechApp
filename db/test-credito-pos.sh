@@ -18,7 +18,8 @@
 #   DB_NAME=BALBU_TECH_TEST BALBU_ALLOW_DEV_LOGIN=1 BALBU_USER=<u> BALBU_PASS=<p> \
 #   bash db/test-credito-pos.sh
 # ESCRIBE y COMMITEA (la app es otra conexion): usa marcadores ZZ POSCRED y
-# los borra al salir. Solo corre contra BALBU_TECH_TEST.
+# los borra al salir. Para el fallo cerrado de T3, deja fuera y vuelve a crear la rutina del selector;
+# la limpieza tambien la repone si la prueba corta. Solo corre contra BALBU_TECH_TEST o LAB.
 set -u
 export BALBU_ALLOW_DEV_LOGIN=1
 
@@ -60,8 +61,18 @@ N() { M -N -B -e "$1"; }
 M -e "DELETE FROM LOG_ACCESOS WHERE USUARIO = '$BALBU_USER';" >/dev/null
 bash db/seed-admin.sh "$BALBU_USER" "$BALBU_PASS" ADMIN >/dev/null
 
+SELECTOR_PROMO_DROPPED=0
+restaurar_selector_promo() {
+    [ "$SELECTOR_PROMO_DROPPED" = 1 ] || return 0
+    M < db/migraciones/2027-01-10-promos-venta-carrito.sql >/dev/null || return 1
+    # El usuario de test crea la rutina al reponerla y conserva EXECUTE en la BD de laboratorio;
+    # los GRANT de balbu_app se aplican aparte por el pase de migracion.
+    SELECTOR_PROMO_DROPPED=0
+}
+
 limpiar_db() {
     local limpieza_rc=0
+    restaurar_selector_promo || limpieza_rc=1
     [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || return 1
     if [ "$TRIGGERS_PRUEBA_LISTO" != 1 ]; then
         if [ -n "$TRIGGERS_PRUEBA_TMP" ] || ! triggers_guardar TR_BLOQUEAR_BORRADO_VENTA; then
@@ -88,7 +99,7 @@ DELETE FROM HISTORIAL_ESTADOS_VENTA WHERE FIND_IN_SET(ID_VENTA, @ventas);
 DELETE FROM VENTAS WHERE FIND_IN_SET(ID_VENTA, @ventas);
 DELETE FROM TASAS_CREDITO WHERE ID_PROMOCION IN
     (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZ POSCRED PROMO');
-DELETE FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZ POSCRED PROMO';
+DELETE FROM PROMOCIONES_CREDITO WHERE NOMBRE LIKE 'ZZ POSCRED%';
 DELETE FROM HISTORIAL_MOVIMIENTOS_PRODUCTO WHERE ID_PRODUCTO IN
     (SELECT ID_PRODUCTO FROM PRODUCTOS WHERE NOMBRE LIKE 'ZZ POSCRED%');
 DELETE FROM MOVIMIENTOS_INVENTARIO WHERE ID_PRODUCTO IN
@@ -143,6 +154,10 @@ INSERT INTO PRODUCTOS (NOMBRE, DESCRIPCION, PRECIO, CODIGO, ID_MARCA, ID_CATEGOR
 VALUES ('ZZ POSCRED CELULAR', 'marcador credito pos', 30000.00, 'ZZ-POSCRED', @mar, @cat, @prov, 1);
 SET @p = LAST_INSERT_ID();
 INSERT INTO INVENTARIO (ID_PRODUCTO, STOCK_ACTUAL, STOCK_MINIMO, UBICACION) VALUES (@p, 10, 1, 'ZZ');
+INSERT INTO PRODUCTOS (NOMBRE, DESCRIPCION, PRECIO, CODIGO, ID_MARCA, ID_CATEGORIA, ID_PROVEEDOR, EXENTO_ITBIS)
+VALUES ('ZZ POSCRED CONTADO', 'fixture venta promo contado', 1000.00, 'ZZ-POSCRED-CASH', @mar, @cat, @prov, 1);
+SET @cashp = LAST_INSERT_ID();
+INSERT INTO INVENTARIO (ID_PRODUCTO, STOCK_ACTUAL, STOCK_MINIMO, UBICACION) VALUES (@cashp, 10, 1, 'ZZ');
 INSERT INTO CLIENTES (NOMBRE, CEDULA, TELEFONO, EMAIL)
 VALUES ('ZZ POSCRED UNO', '00399900001', '8093990001', 'zz.poscred1@correo.test'),
        ('ZZ POSCRED DOS', '00399900002', '8093990002', 'zz.poscred2@correo.test');
@@ -157,13 +172,18 @@ INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA
 VALUES ('ZZ POSCRED PROMO', CURDATE() - INTERVAL 1 DAY, CURDATE() + INTERVAL 30 DAY, 10, @cat);
 INSERT INTO TASAS_CREDITO (ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL)
 VALUES (LAST_INSERT_ID(), 1, 13, 0, NULL, 12);
+-- T3: producto con descuento fijo para elegir desde Promo en contado.
+INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, ESTADO, ID_PRODUCTO, TIPO_DESCUENTO, VALOR_DESCUENTO)
+VALUES ('ZZ POSCRED CONTADO PROMO', CURDATE() - INTERVAL 1 DAY, CURDATE() + INTERVAL 30 DAY,
+        'ACTIVA', @cashp, 'MONTO', 500.00);
 SQL
 prod="$(N "SELECT ID_PRODUCTO FROM PRODUCTOS WHERE NOMBRE = 'ZZ POSCRED CELULAR';")"
 cli1="$(N "SELECT ID_CLIENTE FROM CLIENTES WHERE NOMBRE = 'ZZ POSCRED UNO';")"
 cli2="$(N "SELECT ID_CLIENTE FROM CLIENTES WHERE NOMBRE = 'ZZ POSCRED DOS';")"
 met="$(N "SELECT ID_METODO_PAGO FROM METODOS_PAGO WHERE NOMBRE = 'ZZ POSCRED EFECTIVO';")"
 promo="$(N "SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZ POSCRED PROMO';")"
-if [[ "$prod" =~ ^[0-9]+$ && "$cli1" =~ ^[0-9]+$ && "$cli2" =~ ^[0-9]+$ && "$met" =~ ^[0-9]+$ && "$promo" =~ ^[0-9]+$ ]]; then
+cashprod="$(N "SELECT ID_PRODUCTO FROM PRODUCTOS WHERE NOMBRE = 'ZZ POSCRED CONTADO';")"
+if [[ "$prod" =~ ^[0-9]+$ && "$cashprod" =~ ^[0-9]+$ && "$cli1" =~ ^[0-9]+$ && "$cli2" =~ ^[0-9]+$ && "$met" =~ ^[0-9]+$ && "$promo" =~ ^[0-9]+$ ]]; then
     ok "escenario armado (producto #$prod, clientes #$cli1 y #$cli2)"
 else
     echo "FALLO: no se pudo armar el escenario." >&2
@@ -228,8 +248,12 @@ cotizacion() {
         escribir 'n\n'
     fi
     esperar "$out" "Producto: " || return 1
-    escribir "$prod\n1\n\n\n\n"
+    escribir "$prod\n1\n\n\n"
     esperar "$out" "Inicial (RD\$): " || return 1
+    if grep -qF 'Descuento % (Enter = 0): ' "$out"; then
+        fallo "carrito fiado" "todavia ofrece descuento manual"
+        return 1
+    fi
     escribir "3000\n6\n$frecuencia\n$opcion\n"
     esperar "$out" "Tasa candidata" || return 1
 }
@@ -370,7 +394,7 @@ escribir '\n13\n20\n'
 if esperar "$out9" "ID cliente: "; then
     escribir "$cli2\n"
     esperar "$out9" "Actualizar perfil" && escribir 'n\n'
-    esperar "$out9" "Producto: " && escribir "$prod\n1\n\n\n\n"
+    esperar "$out9" "Producto: " && escribir "$prod\n1\n\n\n"
     esperar "$out9" "Inicial (RD\$): " && escribir '0\n6\n1\n\n'
     esperar "$out9" "No se puede financiar" || fallo "S25 inicial" "no informo el motivo"
     for _ in $(seq 1 50); do [ "$(grep -o 'Inicial (RD\$): ' "$out9" | wc -l)" -ge 2 ] && break; sleep 0.2; done
@@ -426,7 +450,7 @@ escribir '\n13\n20\n'
 if esperar "$out10" "ID cliente: "; then
     escribir "$cli2\n"
     esperar "$out10" "Actualizar perfil" && escribir 'n\n'
-    esperar "$out10" "Producto: " && escribir "$prod\n1\n\n\n\n"
+    esperar "$out10" "Producto: " && escribir "$prod\n1\n\n\n"
     esperar "$out10" "Inicial (RD\$): " && escribir '3000\n6\n1\n\n'
     esperar "$out10" "SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE" || fallo "S24 capacidad" "no mostro el motivo de capacidad"
     for _ in $(seq 1 50); do [ "$(grep -o 'Inicial (RD\$): ' "$out10" | wc -l)" -ge 2 ] && break; sleep 0.2; done
@@ -490,15 +514,45 @@ fi
 escribir '0\n0\n0\n'; cerrar_app
 igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2 AND ID_EMPLEADO_APRUEBA IS NOT NULL;")" 1 "excepcion registra aprobador"
 
+# R3-001: una consulta fallida no puede continuar y cerrar una venta sin la promo elegida.
+if ! M -e "DROP PROCEDURE 45_SP_LISTAR_PROMOS_VENTA_PRODUCTO;" >/dev/null; then
+    fallo "promo fallo cerrado" "no pudo provocar el error del selector"; exit 1
+fi
+SELECTOR_PROMO_DROPPED=1
+venta_fail_antes="$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli1;")"
+stock_fail_antes="$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO=$cashprod;")"
+out6fail="$TMP/rapida-promo-falla.txt"
+abrir_app "$out6fail"
+escribir "\n13\n1\n$cashprod\n1\n\n\n1\n"
+esperar "$out6fail" "No se pudieron listar las promociones" || fallo "promo fallo cerrado" "no recibio el error de consulta"
+sleep 0.2
+if grep -qF 'Venta cancelada: no se pudo validar la promocion seleccionada.' "$out6fail"; then
+    ok "promo fallo cerrado: cancela el carrito"
+else
+    fallo "promo fallo cerrado" "no cancelo tras fallar el selector"
+fi
+escribir "\nn\n0\n0\n0\n"; cerrar_app
+if grep -qF 'Cerrar venta? (s/n): ' "$out6fail"; then fallo "promo fallo cerrado" "permitio cerrar tras fallar el selector"; else ok "promo fallo cerrado: no ofrece cerrar"; fi
+igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli1;")" "$venta_fail_antes" "promo fallo cerrado: no crea venta"
+igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO=$cashprod;")" "$stock_fail_antes" "promo fallo cerrado: no toca stock"
+restaurar_selector_promo || fallo "promo fallo cerrado" "no restauro el selector"
+
 out6="$TMP/rapida.txt"
 abrir_app "$out6"
-escribir "\n13\n1\n$prod\n1\n\n\n\n"
+escribir "\n13\n1\n$cashprod\n1\n\n\n"
+esperar "$out6" "Promo: numero de linea (Enter = continuar): " || fallo "venta rapida" "no ofrece Promo en el carrito"
+if grep -qF 'Descuento % (Enter = 0): ' "$out6"; then fallo "venta rapida" "todavia ofrece descuento manual"; else ok "venta rapida sin descuento manual"; fi
+escribir "1\n"
+esperar "$out6" "Promociones para ZZ POSCRED CONTADO:" || fallo "promo contado" "no lista las promociones del producto"
+esperar "$out6" "Numero de promo (Enter = conservar actual): " || fallo "promo contado" "no permite elegir promocion"
+escribir "1\n\n"
+esperar "$out6" "Promo: ZZ POSCRED CONTADO PROMO" || fallo "promo contado" "no muestra la promocion elegida en carrito"
 esperar "$out6" "Cerrar venta? (s/n): " || fallo "venta rapida" "prompt incorrecto"
 if grep -qF 'f = fiado' "$out6"; then fallo "venta rapida" "ofrece fiado"; else ok "venta rapida sin fiado"; fi
 escribir "s\n$cli1\nn\n"
 esperar "$out6" "Queda EN_PROCESO para cobrar despues." || fallo "contado" "no conservo cierre sin pago"
 escribir '0\n0\n0\n'; cerrar_app
-igual "$(N "SELECT COUNT(*) FROM VENTAS V LEFT JOIN FINANCIAMIENTOS F ON F.ID_VENTA=V.ID_VENTA WHERE V.ID_CLIENTE=$cli1 AND F.ID_VENTA IS NULL AND V.ESTADO='EN_PROCESO';")" 1 "venta rapida conserva cierre sin pago"
+igual "$(N "SELECT COUNT(*) FROM VENTAS V JOIN DETALLES_VENTA D ON D.ID_VENTA=V.ID_VENTA WHERE V.ID_CLIENTE=$cli1 AND V.ESTADO='EN_PROCESO' AND D.ID_PRODUCTO=$cashprod AND D.ID_PROMOCION=(SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE='ZZ POSCRED CONTADO PROMO') AND D.SUBTOTAL=500.00;")" 1 "venta rapida guarda promocion y monto descontado"
 
 # S37: verificar las fechas de los contratos por la interfaz real.
 # date suma meses desde el dia 1 para evitar desbordes de fin de mes.

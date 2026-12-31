@@ -89,6 +89,8 @@ GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_VALIDAR_BORRADOR_POLITICA` TO 'balbu_
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_PUBLICAR_BORRADOR_POLITICA` TO 'balbu_app'@'__HOST__';
 -- (T2 promociones-credito, S1-S4, S6) Promociones desde Ventas -> Reglas de credito -> Promociones (CREDITO_POLITICAS).
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_LISTAR_PROMOCIONES` TO 'balbu_app'@'__HOST__';
+-- (promociones-venta T3) El vendedor lista sus promos elegibles desde el carrito de contado.
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_LISTAR_PROMOS_VENTA_PRODUCTO` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_LEER_PROMOCION` TO 'balbu_app'@'__HOST__';
 -- (promociones-venta T2) La pantalla crea y edita solo con V3 (tipo y valor de descuento); las
 -- versiones anteriores quedan en la base para otros llamadores, sin EXECUTE para la app.
@@ -136,6 +138,8 @@ GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_ACTUALIZAR_ROL` TO 'balbu_app'@'__HOST__
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_ACTUALIZAR_USUARIO` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_ACTUALIZAR_VACACIONES` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_AGREGAR_DETALLE_VENTA` TO 'balbu_app'@'__HOST__';
+-- (promociones-venta T3) El cierre de contado invoca esta rutina solo cuando el vendedor eligio una promo.
+GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_AGREGAR_DETALLE_VENTA_PROMO` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_ANIVERSARIOS_MES` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_ANULAR_BONO` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`SP_ANULAR_PAGO` TO 'balbu_app'@'__HOST__';
