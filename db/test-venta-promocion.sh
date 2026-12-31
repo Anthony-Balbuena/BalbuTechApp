@@ -75,8 +75,12 @@ CALL 45_SP_ACTIVAR_PROMOCION(@pf)//
 SELECT IF((SELECT COUNT(*) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION IN (@pm, @pp, @pc, @pg, @pf) AND ESTADO = 'ACTIVA') = 5, 'OK: fixtures activas', 'FALLO: fixtures activas')//
 -- El selector devuelve las promos de producto/marca aplicables a @pa y deja fuera la promo solo de credito
 -- (categoria), la futura y el producto @pb. La unica de @pb tiene un monto mayor que su precio.
+SELECT 'SELECTOR_PA_BEGIN'//
 CALL 45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(@pa)//
+SELECT 'SELECTOR_PA_END'//
+SELECT 'SELECTOR_PB_BEGIN'//
 CALL 45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(@pb)//
+SELECT 'SELECTOR_PB_END'//
 
 -- MONTO por unidad: 3 x (1000 - 100) = 2700.
 INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp, @cli, 0.00, CONCAT('ZZVM', LEFT(@run, 12)), NOW())//
@@ -164,10 +168,12 @@ check() { if [[ $2 == "$3" ]]; then echo "OK: $1"; else echo "FALLO: $1 (obtenid
 grep -E '^(OK|FALLO): ' <<<"$out"
 fallos=$((fallos + $(grep -c '^FALLO: ' <<<"$out")))
 check "aserciones SQL" "$(grep -c '^OK: ' <<<"$out")" 14
-selector_rows="$(grep -E $'^[0-9]+\tZZ VPRO (MONTO|PCT|CREDITO|GRANDE|FUTURA) ' <<<"$out" || true)"
-selector_count="$(grep -c . <<<"$selector_rows")"
-check "selector devuelve todos los descuentos y excluye solo credito, futuro y monto excesivo" "$selector_count" 3
-if [ "$selector_count" != 3 ]; then printf '  selector rows: %s\n' "$selector_rows"; fi
+selector_pa="$(awk '/^SELECTOR_PA_BEGIN$/ {capturando=1; next} /^SELECTOR_PA_END$/ {capturando=0} capturando' <<<"$out")"
+selector_pb="$(awk '/^SELECTOR_PB_BEGIN$/ {capturando=1; next} /^SELECTOR_PB_END$/ {capturando=0} capturando' <<<"$out")"
+check "selector @pa incluye promo de producto y marca" "$(grep -Ec 'ZZ VPRO (MONTO|PCT) ' <<<"$selector_pa" || true)" 2
+check "selector @pa excluye solo credito y futura" "$(grep -Ec 'ZZ VPRO (CREDITO|FUTURA|GRANDE) ' <<<"$selector_pa" || true)" 0
+check "selector @pb incluye su promo de marca" "$(grep -Ec 'ZZ VPRO PCT ' <<<"$selector_pb" || true)" 1
+check "selector @pb excluye promo de credito y monto excesivo" "$(grep -Ec 'ZZ VPRO (CREDITO|GRANDE|FUTURA) ' <<<"$selector_pb" || true)" 0
 check "corrida completa" "$(tail -n1 <<<"$out")" "##FIN"
 check "mariadb sin error" "$rc|$err" "0|"
 if [[ $fallos -eq 0 ]]; then echo "Resultado: todo OK"; else echo "Resultado: $fallos fallo(s)"; exit 1; fi

@@ -293,8 +293,9 @@ Fuente: `modulos/21-VENTAS.sql`, seccion DETALLES_VENTA · Revisado: 14/11/2026.
 Al cerrar la carga inicial, el carrito ofrece `Promo: numero de linea (Enter = continuar)`.
 El vendedor elige una linea, revisa todas las promociones activas y vigentes aplicables a ese
 producto y selecciona una, o `0. Sin promocion`. No se prioriza ni se bloquean promos simultaneas;
-la decision es del vendedor. El descuento manual porcentual ya no se pide en el carrito de contado ni
-fiado. El flujo de seleccion de promociones y condiciones del fiado se completa en T4.
+la decision es del vendedor. Si no se puede consultar el selector, se cancela la venta antes de ofrecer
+cerrarla. El descuento manual porcentual ya no se pide en el carrito de contado ni fiado. El flujo de
+seleccion de promociones y condiciones del fiado se completa en T4.
 
 `45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(P_ID_PRODUCTO)` exige `GESTIONAR_VENTAS` y devuelve ID,
 nombre, tipo/valor de descuento y alcance de todas las promos activas/vigentes aplicables que tienen

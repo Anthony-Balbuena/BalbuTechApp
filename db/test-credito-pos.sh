@@ -18,7 +18,8 @@
 #   DB_NAME=BALBU_TECH_TEST BALBU_ALLOW_DEV_LOGIN=1 BALBU_USER=<u> BALBU_PASS=<p> \
 #   bash db/test-credito-pos.sh
 # ESCRIBE y COMMITEA (la app es otra conexion): usa marcadores ZZ POSCRED y
-# los borra al salir. Solo corre contra BALBU_TECH_TEST.
+# los borra al salir. Para el fallo cerrado de T3, deja fuera y vuelve a crear la rutina del selector;
+# la limpieza tambien la repone si la prueba corta. Solo corre contra BALBU_TECH_TEST o LAB.
 set -u
 export BALBU_ALLOW_DEV_LOGIN=1
 
@@ -60,8 +61,18 @@ N() { M -N -B -e "$1"; }
 M -e "DELETE FROM LOG_ACCESOS WHERE USUARIO = '$BALBU_USER';" >/dev/null
 bash db/seed-admin.sh "$BALBU_USER" "$BALBU_PASS" ADMIN >/dev/null
 
+SELECTOR_PROMO_DROPPED=0
+restaurar_selector_promo() {
+    [ "$SELECTOR_PROMO_DROPPED" = 1 ] || return 0
+    M < db/migraciones/2027-01-10-promos-venta-carrito.sql >/dev/null || return 1
+    # El usuario de test crea la rutina al reponerla y conserva EXECUTE en la BD de laboratorio;
+    # los GRANT de balbu_app se aplican aparte por el pase de migracion.
+    SELECTOR_PROMO_DROPPED=0
+}
+
 limpiar_db() {
     local limpieza_rc=0
+    restaurar_selector_promo || limpieza_rc=1
     [ "$TRIGGERS_LIMPIEZA_FALLO" = 0 ] || return 1
     if [ "$TRIGGERS_PRUEBA_LISTO" != 1 ]; then
         if [ -n "$TRIGGERS_PRUEBA_TMP" ] || ! triggers_guardar TR_BLOQUEAR_BORRADO_VENTA; then
@@ -502,6 +513,29 @@ else
 fi
 escribir '0\n0\n0\n'; cerrar_app
 igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2 AND ID_EMPLEADO_APRUEBA IS NOT NULL;")" 1 "excepcion registra aprobador"
+
+# R3-001: una consulta fallida no puede continuar y cerrar una venta sin la promo elegida.
+if ! M -e "DROP PROCEDURE 45_SP_LISTAR_PROMOS_VENTA_PRODUCTO;" >/dev/null; then
+    fallo "promo fallo cerrado" "no pudo provocar el error del selector"; exit 1
+fi
+SELECTOR_PROMO_DROPPED=1
+venta_fail_antes="$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli1;")"
+stock_fail_antes="$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO=$cashprod;")"
+out6fail="$TMP/rapida-promo-falla.txt"
+abrir_app "$out6fail"
+escribir "\n13\n1\n$cashprod\n1\n\n\n1\n"
+esperar "$out6fail" "No se pudieron listar las promociones" || fallo "promo fallo cerrado" "no recibio el error de consulta"
+sleep 0.2
+if grep -qF 'Venta cancelada: no se pudo validar la promocion seleccionada.' "$out6fail"; then
+    ok "promo fallo cerrado: cancela el carrito"
+else
+    fallo "promo fallo cerrado" "no cancelo tras fallar el selector"
+fi
+escribir "\nn\n0\n0\n0\n"; cerrar_app
+if grep -qF 'Cerrar venta? (s/n): ' "$out6fail"; then fallo "promo fallo cerrado" "permitio cerrar tras fallar el selector"; else ok "promo fallo cerrado: no ofrece cerrar"; fi
+igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli1;")" "$venta_fail_antes" "promo fallo cerrado: no crea venta"
+igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO=$cashprod;")" "$stock_fail_antes" "promo fallo cerrado: no toca stock"
+restaurar_selector_promo || fallo "promo fallo cerrado" "no restauro el selector"
 
 out6="$TMP/rapida.txt"
 abrir_app "$out6"

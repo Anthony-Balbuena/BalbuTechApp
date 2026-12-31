@@ -885,7 +885,11 @@ static void ventaRapida() {
             const int indicePromo = static_cast<int>(leerNumeroConIntentos(
                 "Promo: numero de linea (Enter = continuar): ", 1, static_cast<double>(carrito.size()), &continuar));
             if (indicePromo < 0) break;
-            if (asignarPromocion(carrito[static_cast<size_t>(indicePromo - 1)])) mostrarCarrito(carrito, tasa);
+            if (!asignarPromocion(carrito[static_cast<size_t>(indicePromo - 1)])) {
+                cout << ROJO << "Venta cancelada: no se pudo validar la promocion seleccionada." << RESET << endl;
+                return;
+            }
+            mostrarCarrito(carrito, tasa);
         }
         string cerrar = leerDatoSeguro("Cerrar venta? (s/n): ");
         if (cerrar != "s" && cerrar != "S") {
