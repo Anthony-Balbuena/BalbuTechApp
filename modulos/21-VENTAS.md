@@ -270,7 +270,9 @@ Fuente: `modulos/21-VENTAS.sql`, seccion DETALLES_VENTA · Revisado: 14/11/2026.
 | `CANTIDAD` | `INT` | NOT NULL, CHECK `> 0` | Unidades. |
 | `PRECIO_UNITARIO` | `DECIMAL(10,2)` | NOT NULL, CHECK `> 0` | Precio de lista al vender. |
 | `PORCENTAJE_DESCUENTO` | `DECIMAL(5,2)` | NOT NULL, DEFAULT `0.00`, CHECK entre 0 y 100 | Descuento de la línea en %. |
-| `SUBTOTAL` | `DECIMAL(10,2)` | **GENERATED ... STORED** | `ROUND(cantidad × precio × (1 − desc/100), 2)`. |
+| `DESCUENTO_UNITARIO` | `DECIMAL(10,2)` | NOT NULL, DEFAULT `0.00`, CHECK entre 0 y el precio | Descuento fijo por unidad de una promoción `MONTO` (promociones-venta T1b). |
+| `ID_PROMOCION` | `INT` | NULL, FK a `PROMOCIONES_CREDITO` (la agrega el archivo 45) | Promoción usada en la línea; `NULL` = sin promoción. |
+| `SUBTOTAL` | `DECIMAL(10,2)` | **GENERATED ... STORED** | `ROUND(cantidad × (precio − descuento por unidad) × (1 − desc/100), 2)`. |
 | `MONTO_ITBIS` | `DECIMAL(10,2)` | NOT NULL, DEFAULT `0.00` | ITBIS de la línea **sobre el bruto con descuento**. |
 | `MONTO_GANANCIA` | `DECIMAL(10,2)` | NULL | Snapshot `(precio − costo) × cantidad`. `NULL` = costo desconocido. |
 
@@ -287,6 +289,24 @@ Fuente: `modulos/21-VENTAS.sql`, seccion DETALLES_VENTA · Revisado: 14/11/2026.
 > tolerar `NULL`.
 
 ### Procedimientos almacenados
+
+#### `SP_AGREGAR_DETALLE_VENTA_PROMO(P_ID_VENTA, P_ID_PRODUCTO, P_CANTIDAD, P_ID_EMPLEADO, P_ID_PROMOCION)`
+
+(promociones-venta T1b) Agrega la línea con la promoción que eligió el vendedor. Mismas
+validaciones que `SP_AGREGAR_DETALLE_VENTA` (las dos llaman a
+`SP_AGREGAR_DETALLE_VENTA_INTERNA`) y además, antes del stock:
+
+- promoción `NULL` o inexistente → `ERROR: LA PROMOCION NO EXISTE.`
+- no `ACTIVA` → `ERROR: LA PROMOCION NO ESTA ACTIVA.`
+- hoy fuera de sus fechas → `ERROR: LA PROMOCION NO ESTA VIGENTE HOY.`
+- no es del producto, su marca, su categoría ni general → `ERROR: LA PROMOCION NO APLICA A ESTE PRODUCTO.`
+- `MONTO` mayor al precio → `ERROR: EL DESCUENTO DE LA PROMOCION SUPERA EL PRECIO DEL PRODUCTO.`
+
+`PORCENTAJE` va a `PORCENTAJE_DESCUENTO`; `MONTO` a `DESCUENTO_UNITARIO`; `NINGUNO` (solo
+crédito) guarda la promoción sin descontar. ITBIS y ganancia salen de lo cobrado. Migración
+`db/migraciones/2027-01-09-venta-promocion.sql` (grants en `-grants.sql`; rollback negado si
+alguna línea tiene promoción o descuento por unidad). Una promoción usada en una venta no se
+borra: `ERROR: LA PROMOCION YA FUE USADA EN UNA VENTA; NO SE PUEDE BORRAR.`
 
 #### `SP_AGREGAR_DETALLE_VENTA(P_ID_VENTA, P_ID_PRODUCTO, P_CANTIDAD, P_ID_EMPLEADO, P_DESCUENTO_PCT)`
 
