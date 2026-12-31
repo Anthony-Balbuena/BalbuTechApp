@@ -1,0 +1,337 @@
+#!/usr/bin/env bash
+# T1 promociones por marca: fixtures privados en una transaccion, revertida al salir.
+# Solo el padre ejecuta contra el laboratorio configurado explicitamente.
+set -u
+if [[ ${DB_HOST-} != 127.0.0.1 || ${DB_PORT-} != 3310 || ${DB_NAME-} != BALBU_TECH_TEST_LAB ]]; then
+    echo 'ERROR: configurar explicitamente 127.0.0.1:3310/BALBU_TECH_TEST_LAB.' >&2
+    exit 2
+fi
+: "${DB_ADMIN_USER:?Falta DB_ADMIN_USER}" "${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD}"
+# El helper crea la sesion real dentro de la transaccion exterior.
+source "$(dirname "$0")/lib-sesion-prueba.sh" || exit 1
+IFS= read -r run_id < /proc/sys/kernel/random/uuid || exit 1
+run_id=${run_id//-/}
+session_sql=$(sesion_prueba_sql "marca$run_id" GERENTE) || exit 1
+# La conexion termina la transaccion aun si falla una sentencia o se interrumpe el cliente.
+# Los nombres y codigos pertenecen exclusivamente a esta ejecucion.
+sql=$(printf '%s' "$run_id")
+# Archivos privados fuera del arbol; el trap solo elimina esta carpeta propia.
+tmp=$(mktemp -d) || exit 1
+trap 'rm -f "$tmp/stdout" "$tmp/stderr" "$tmp/redactado"; rmdir "$tmp"' EXIT
+MYSQL_PWD="$DB_ADMIN_PASSWORD" mariadb --no-defaults --skip-ssl --protocol=tcp \
+    -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" --default-character-set=utf8mb4 \
+    -N -B --database="$DB_NAME" >"$tmp/stdout" 2>"$tmp/stderr" <<SQL
+SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
+START TRANSACTION;
+-- La columna de marca no existe en el esquema anterior a la migracion.
+SET @tiene_marca = (SELECT COUNT(*) FROM information_schema.COLUMNS
+ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'PROMOCIONES_CREDITO' AND COLUMN_NAME = 'ID_MARCA');
+SET @consulta_general = CONCAT(
+ 'SELECT COUNT(*) INTO @generales FROM PROMOCIONES_CREDITO WHERE ESTADO = ''ACTIVA''',
+ ' AND CURDATE() BETWEEN FECHA_INICIO AND FECHA_FIN AND ID_PRODUCTO IS NULL AND ID_CATEGORIA IS NULL',
+ IF(@tiene_marca > 0, ' AND ID_MARCA IS NULL', ''));
+PREPARE consulta_general FROM @consulta_general;
+EXECUTE consulta_general;
+DEALLOCATE PREPARE consulta_general;
+DELIMITER //
+BEGIN NOT ATOMIC
+ IF @generales > 0 THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LAB CON PROMOCION GENERAL VIGENTE; NO SE PUEDE AISLAR LA PRUEBA.';
+ END IF;
+END//
+DELIMITER ;
+$session_sql
+DELIMITER //
+SET @run = '$sql'//
+INSERT INTO MARCAS (NOMBRE) VALUES (CONCAT('ZZ MAR ', @run))//
+SET @mar = LAST_INSERT_ID()//
+INSERT INTO MARCAS (NOMBRE) VALUES (CONCAT('ZZ OTRA ', @run))//
+SET @otra = LAST_INSERT_ID()//
+INSERT INTO CATEGORIAS (NOMBRE) VALUES (CONCAT('ZZ CAT ', @run))//
+SET @cat = LAST_INSERT_ID()//
+SET @nom = CONCAT('ZZ PROM ', @run)//
+CALL 45_SP_CREAR_PROMOCION_V2(@nom, '2098-01-01', '2098-01-31', NULL, NULL, NULL, NULL, @mar)//
+SET @p = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = @nom)//
+SELECT IF(@p IS NOT NULL, 'OK: crear marca', 'FALLO: crear marca')//
+CALL 45_SP_EDITAR_PROMOCION_V2(@p, @nom, '2098-01-01', '2098-01-31', NULL, NULL, NULL, NULL, @mar)//
+SELECT IF((SELECT ID_MARCA = @mar AND ESTADO = 'INACTIVA' FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @p), 'OK: editar marca', 'FALLO: editar marca')//
+INSERT INTO TASAS_CREDITO (ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL) VALUES (@p, 1, NULL, 0, NULL, 12.345678)//
+SET @antes = (SELECT JSON_ARRAY(ID_PROMOCION, NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, ID_CATEGORIA, ID_PRODUCTO, ESTADO, ID_EMPLEADO_CREA, FECHA_CREACION, ID_EMPLEADO_ESTADO, FECHA_ESTADO, FECHA_ULTIMO_CAMBIO, ID_MARCA) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @p)//
+SET @tasa_antes = (SELECT JSON_ARRAY(ID_TASA, ID_POLITICA, ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p)//
+SET @err = NULL//
+BEGIN NOT ATOMIC DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 @err = MESSAGE_TEXT;
+CALL 45_SP_EDITAR_PROMOCION(@p, @nom, '2098-01-01', '2098-01-31', NULL, NULL, NULL, NULL); END//
+SELECT IF(@err = 'ERROR: USE LA VERSION V2 PARA EDITAR UNA PROMOCION POR MARCA.' AND @antes = (SELECT JSON_ARRAY(ID_PROMOCION, NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, ID_CATEGORIA, ID_PRODUCTO, ESTADO, ID_EMPLEADO_CREA, FECHA_CREACION, ID_EMPLEADO_ESTADO, FECHA_ESTADO, FECHA_ULTIMO_CAMBIO, ID_MARCA) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @p) AND (SELECT COUNT(*) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p) = 1 AND @tasa_antes = (SELECT JSON_ARRAY(ID_TASA, ID_POLITICA, ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p), 'OK: legacy no borra marca', 'FALLO: legacy no borra marca')//
+SET @cuenta = (SELECT COUNT(*) FROM PROMOCIONES_CREDITO)//
+SET @err = NULL//
+BEGIN NOT ATOMIC DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 @err = MESSAGE_TEXT;
+CALL 45_SP_CREAR_PROMOCION_V2(CONCAT('ZZ INVALIDA ', @run), '2098-01-01', '2098-01-31', NULL, NULL, NULL, NULL, 2147483647); END//
+SELECT IF(@err = 'ERROR: LA MARCA NO EXISTE.' AND @cuenta = (SELECT COUNT(*) FROM PROMOCIONES_CREDITO) AND @antes = (SELECT JSON_ARRAY(ID_PROMOCION, NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, ID_CATEGORIA, ID_PRODUCTO, ESTADO, ID_EMPLEADO_CREA, FECHA_CREACION, ID_EMPLEADO_ESTADO, FECHA_ESTADO, FECHA_ULTIMO_CAMBIO, ID_MARCA) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @p) AND (SELECT COUNT(*) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p) = 1 AND @tasa_antes = (SELECT JSON_ARRAY(ID_TASA, ID_POLITICA, ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p), 'OK: marca invalida', 'FALLO: marca invalida')//
+CALL 45_SP_ACTIVAR_PROMOCION(@p)//
+SET @nom2 = CONCAT('ZZ SOLAPE ', @run)//
+CALL 45_SP_CREAR_PROMOCION_V2(@nom2, '2098-01-31', '2098-02-10', NULL, NULL, NULL, NULL, @mar)//
+SET @p2 = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = @nom2)//
+INSERT INTO TASAS_CREDITO (ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL) VALUES (@p2, 1, NULL, 0, NULL, 23.456789)//
+SET @antes = (SELECT JSON_ARRAY(ID_PROMOCION, NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, ID_CATEGORIA, ID_PRODUCTO, ESTADO, ID_EMPLEADO_CREA, FECHA_CREACION, ID_EMPLEADO_ESTADO, FECHA_ESTADO, FECHA_ULTIMO_CAMBIO, ID_MARCA) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @p2)//
+SET @tasa_antes = (SELECT JSON_ARRAY(ID_TASA, ID_POLITICA, ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p2)//
+SET @activo_antes = (SELECT JSON_ARRAY(ID_PROMOCION, NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, ID_CATEGORIA, ID_PRODUCTO, ESTADO, ID_EMPLEADO_CREA, FECHA_CREACION, ID_EMPLEADO_ESTADO, FECHA_ESTADO, FECHA_ULTIMO_CAMBIO, ID_MARCA) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @p)//
+SET @tasa_activa = (SELECT JSON_ARRAY(ID_TASA, ID_POLITICA, ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p)//
+SET @err = NULL//
+BEGIN NOT ATOMIC DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 @err = MESSAGE_TEXT;
+CALL 45_SP_ACTIVAR_PROMOCION(@p2); END//
+SELECT IF(@err = CONCAT('ERROR: SE PISA CON LA PROMOCION ', @p, ' (', @nom, ').') AND @antes = (SELECT JSON_ARRAY(ID_PROMOCION, NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, ID_CATEGORIA, ID_PRODUCTO, ESTADO, ID_EMPLEADO_CREA, FECHA_CREACION, ID_EMPLEADO_ESTADO, FECHA_ESTADO, FECHA_ULTIMO_CAMBIO, ID_MARCA) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @p2) AND @activo_antes = (SELECT JSON_ARRAY(ID_PROMOCION, NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, ID_CATEGORIA, ID_PRODUCTO, ESTADO, ID_EMPLEADO_CREA, FECHA_CREACION, ID_EMPLEADO_ESTADO, FECHA_ESTADO, FECHA_ULTIMO_CAMBIO, ID_MARCA) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @p) AND (SELECT COUNT(*) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p2) = 1 AND @tasa_antes = (SELECT JSON_ARRAY(ID_TASA, ID_POLITICA, ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p2) AND (SELECT COUNT(*) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p) = 1 AND @tasa_activa = (SELECT JSON_ARRAY(ID_TASA, ID_POLITICA, ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL) FROM TASAS_CREDITO WHERE ID_PROMOCION = @p), 'OK: solape inclusivo', CONCAT('FALLO: solape inclusivo: ', IFNULL(@err, 'NULL')))//
+SET @nom3 = CONCAT('ZZ OTRA PROM ', @run)//
+CALL 45_SP_CREAR_PROMOCION_V2(@nom3, '2098-01-31', '2098-02-10', NULL, NULL, NULL, NULL, @otra)//
+SET @p3 = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = @nom3)//
+CALL 45_SP_ACTIVAR_PROMOCION(@p3)//
+SELECT IF((SELECT ESTADO = 'ACTIVA' FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @p3), 'OK: otra marca convive', 'FALLO: otra marca convive')//
+SET @nom4 = CONCAT('ZZ CATEGORIA ', @run)//
+CALL 45_SP_CREAR_PROMOCION(@nom4, '2098-01-31', '2098-02-10', @cat, NULL, NULL, NULL)//
+SET @p4 = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = @nom4)//
+CALL 45_SP_EDITAR_PROMOCION(@p4, @nom4, '2098-01-31', '2098-02-10', @cat, NULL, NULL, NULL)//
+CALL 45_SP_ACTIVAR_PROMOCION(@p4)//
+SELECT IF((SELECT ESTADO = 'ACTIVA' AND ID_CATEGORIA = @cat AND ID_MARCA IS NULL FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @p4), 'OK: legacy categoria convive', 'FALLO: legacy categoria convive')//
+-- Resolver: cuatro niveles con matrices propias y productos de marcas distintas.
+INSERT INTO PROVEEDORES (NOMBRE, TELEFONO, EMAIL, DIRECCION)
+VALUES (CONCAT('ZZ PROV ', @run), CONCAT('8', LEFT(CONV(LEFT(@run, 8), 16, 10), 9)), CONCAT('zz', @run, '@test.local'), 'TEST')//
+SET @prov = LAST_INSERT_ID()//
+INSERT INTO PRODUCTOS (NOMBRE, DESCRIPCION, PRECIO, CODIGO, ID_MARCA, ID_CATEGORIA, ID_PROVEEDOR, EXENTO_ITBIS)
+VALUES (CONCAT('ZZ PRODUCTO ', @run), 'test', 1000, CONCAT('M', LEFT(@run, 19)), @mar, @cat, @prov, 1),
+       (CONCAT('ZZ SIN MARCA PROMO ', @run), 'test', 1000, CONCAT('N', LEFT(@run, 19)), @otra, @cat, @prov, 1)//
+SET @producto = (SELECT ID_PRODUCTO FROM PRODUCTOS WHERE CODIGO = CONCAT('M', LEFT(@run, 19)))//
+SET @producto_otro = (SELECT ID_PRODUCTO FROM PRODUCTOS WHERE CODIGO = CONCAT('N', LEFT(@run, 19)))//
+INSERT INTO INVENTARIO (ID_PRODUCTO, STOCK_ACTUAL, STOCK_MINIMO, UBICACION)
+VALUES (@producto, 10, 1, 'ZZ'), (@producto_otro, 10, 1, 'ZZ')//
+INSERT INTO CLIENTES (NOMBRE, CEDULA, TELEFONO, EMAIL)
+VALUES (CONCAT('ZZ CLIENTE ', @run), LPAD(CONV(LEFT(@run, 9), 16, 10), 11, '0'), CONCAT('9', LEFT(CONV(LEFT(@run, 8), 16, 10), 9)), CONCAT('zc', @run, '@test.local'))//
+SET @cliente = LAST_INSERT_ID()//
+INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA)
+VALUES (@cliente, 500000, CURDATE() - INTERVAL 24 MONTH, @emp)//
+INSERT INTO METODOS_PAGO (NOMBRE) VALUES (CONCAT('ZZ ', @run))//
+SET @metodo = LAST_INSERT_ID()//
+CALL SP_ABRIR_TURNO(CONCAT('ZM', LEFT(@run, 16)), @emp, 0.00)//
+-- Asegura la tasa base que el flujo de crédito necesita, sin reemplazar tasas preexistentes.
+SET @politica_vigente = (SELECT ID_POLITICA FROM POLITICAS_CREDITO WHERE VIGENTE = 1)//
+SET @tasa_base_existente = (SELECT COUNT(*) FROM TASAS_CREDITO T
+ WHERE T.ID_POLITICA = @politica_vigente AND T.ID_PROMOCION IS NULL
+   AND T.PLAZO_MIN_MESES <= 1 AND (T.PLAZO_MAX_MESES IS NULL OR 1 < T.PLAZO_MAX_MESES)
+   AND T.INICIAL_MIN_PCT <= 50 AND (T.INICIAL_MAX_PCT IS NULL OR 50 < T.INICIAL_MAX_PCT))//
+BEGIN NOT ATOMIC
+ IF @tasa_base_existente = 0 THEN
+  INSERT INTO TASAS_CREDITO (ID_POLITICA, ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES,
+                             INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL)
+  VALUES (@politica_vigente, NULL, 1, NULL, 0, NULL, 18.000000);
+ END IF;
+END//
+-- El maximo policy-only debe ser identico antes y despues de agregar promociones.
+CALL 45_SP_MONTO_MAXIMO_FIAR(@cliente)//
+INSERT INTO PROMOCIONES_CREDITO (NOMBRE, FECHA_INICIO, FECHA_FIN, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, ID_PRODUCTO, ID_CATEGORIA, ID_MARCA, ESTADO)
+VALUES (CONCAT('ZZ PRODUCTO ', @run), CURDATE(), CURDATE(), 0, 1, @producto, NULL, NULL, 'ACTIVA'),
+       (CONCAT('ZZ MARCA ', @run), CURDATE(), CURDATE(), 0, 1, NULL, NULL, @mar, 'ACTIVA'),
+       (CONCAT('ZZ RESOLVER CATEGORIA ', @run), CURDATE(), CURDATE(), 0, 1, NULL, @cat, NULL, 'ACTIVA'),
+       (CONCAT('ZZ GENERAL ', @run), CURDATE(), CURDATE(), 0, 1, NULL, NULL, NULL, 'ACTIVA')//
+SET @pp = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = CONCAT('ZZ PRODUCTO ', @run))//
+SET @pm = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = CONCAT('ZZ MARCA ', @run))//
+SET @pc = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = CONCAT('ZZ RESOLVER CATEGORIA ', @run))//
+SET @pg = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = CONCAT('ZZ GENERAL ', @run))//
+INSERT INTO TASAS_CREDITO (ID_PROMOCION, PLAZO_MIN_MESES, PLAZO_MAX_MESES, INICIAL_MIN_PCT, INICIAL_MAX_PCT, TASA_ANUAL)
+VALUES (@pp, 1, 13, 0, NULL, 12), (@pm, 1, 13, 0, NULL, 24),
+       (@pc, 1, 13, 0, NULL, 36), (@pg, 1, 13, 0, NULL, 48)//
+CALL 45_SP_MONTO_MAXIMO_FIAR(@cliente)//
+BEGIN NOT ATOMIC
+  DECLARE n INT DEFAULT 1;
+  DECLARE producto_actual INT;
+  DECLARE promocion_esperada INT;
+  DECLARE tasa_esperada DECIMAL(9,6);
+  WHILE n <= 5 DO
+    IF n = 2 THEN UPDATE PROMOCIONES_CREDITO SET ESTADO = 'INACTIVA' WHERE ID_PROMOCION = @pp; END IF;
+    IF n = 3 THEN UPDATE PROMOCIONES_CREDITO SET ESTADO = 'INACTIVA' WHERE ID_PROMOCION = @pm; END IF;
+    IF n = 4 THEN UPDATE PROMOCIONES_CREDITO SET ESTADO = 'INACTIVA' WHERE ID_PROMOCION = @pc; END IF;
+    IF n = 5 THEN UPDATE PROMOCIONES_CREDITO SET ESTADO = 'ACTIVA' WHERE ID_PROMOCION IN (@pm, @pc); END IF;
+    SET producto_actual = IF(n = 5, @producto_otro, @producto);
+    SET promocion_esperada = CASE n WHEN 1 THEN @pp WHEN 2 THEN @pm WHEN 3 THEN @pc WHEN 4 THEN @pg ELSE @pc END;
+    SET tasa_esperada = CASE n WHEN 1 THEN 12 WHEN 2 THEN 24 WHEN 3 THEN 36 WHEN 4 THEN 48 ELSE 36 END;
+    SELECT CONCAT('NIVEL ', n);
+    CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', producto_actual, 'monto', '1000.00')), @cliente, 500, 1, 'MENSUAL');
+    SAVEPOINT caso_venta;
+    INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA)
+    VALUES ('EN_PROCESO', @emp, @cliente, 0, CONCAT('ZZ', LEFT(@run, 20), n), NOW());
+    SET @venta = LAST_INSERT_ID();
+    CALL SP_AGREGAR_DETALLE_VENTA(@venta, producto_actual, 1, @emp, 0);
+    CALL 24_SP_REGISTRAR_PAGO(@venta, @metodo, 500.00, @emp, 500.00, UUID());
+    CALL 45_SP_CREAR_FINANCIAMIENTO(@venta, 500, 1, 'MENSUAL', tasa_esperada,
+      JSON_ARRAY(JSON_OBJECT('numero', 1, 'vencimiento', DATE_ADD(CURDATE(), INTERVAL 1 MONTH), 'capital', 500.00, 'interes', ROUND(500 * tasa_esperada / 1200, 2))), NULL, @emp, 0);
+    SELECT IF((SELECT COUNT(*) FROM FINANCIAMIENTOS F JOIN FINANCIAMIENTO_LINEAS L ON L.ID_FINANCIAMIENTO = F.ID_FINANCIAMIENTO JOIN DETALLES_VENTA D ON D.ID_DETALLE_VENTA = L.ID_DETALLE_VENTA JOIN TASAS_CREDITO T ON T.ID_TASA = L.ID_TASA WHERE F.ID_VENTA = @venta AND F.ESTADO = 'ACTIVO' AND F.PRECIO_TOTAL = 1000 AND F.INICIAL = 500 AND F.CAPITAL = 500 AND F.TASA_ANUAL = tasa_esperada AND F.FRECUENCIA = 'MENSUAL' AND F.PLAZO_MESES = 1 AND D.ID_PRODUCTO = producto_actual AND L.MONTO = 1000 AND L.ID_PROMOCION = promocion_esperada AND L.INICIAL_MINIMA_PCT = 0 AND L.PLAZO_MAXIMO_MESES = 1 AND L.TASA_ANUAL = tasa_esperada AND T.ID_PROMOCION = promocion_esperada AND T.TASA_ANUAL = tasa_esperada AND JSON_VALUE(F.CONDICIONES, '$.lineas[0].id_promocion') = promocion_esperada AND JSON_VALUE(F.CONDICIONES, '$.tasa_recomendada') = tasa_esperada) = 1, CONCAT('OK: contrato nivel ', n), CONCAT('FALLO: contrato nivel ', n));
+    ROLLBACK TO SAVEPOINT caso_venta;
+    SET n = n + 1;
+  END WHILE;
+END//
+-- Una matriz completa valida; sin matriz propia la promocion hereda la tasa vigente.
+CALL 45_SP_VALIDAR_PROMOCION(@pm)//
+SAVEPOINT matriz_propia//
+DELETE FROM TASAS_CREDITO WHERE ID_PROMOCION = @pm//
+SELECT 'TASA BASE', TASA_ANUAL FROM TASAS_CREDITO
+ WHERE ID_POLITICA = (SELECT ID_POLITICA FROM POLITICAS_CREDITO WHERE VIGENTE = 1)
+   AND PLAZO_MIN_MESES <= 1 AND (PLAZO_MAX_MESES IS NULL OR 1 < PLAZO_MAX_MESES)
+   AND INICIAL_MIN_PCT <= 50 AND (INICIAL_MAX_PCT IS NULL OR 50 < INICIAL_MAX_PCT)
+ ORDER BY ID_TASA LIMIT 1//
+CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @producto, 'monto', '1000.00')), @cliente, 500, 1, 'MENSUAL')//
+ROLLBACK TO SAVEPOINT matriz_propia//
+-- Resultados publicos comparados fila por fila con las columnas originales.
+INSERT INTO MARCAS (NOMBRE, ESTADO) VALUES (CONCAT('ZZ INACTIVA ', @run), 'INACTIVA')//
+SELECT '##MARCAS ESPERADAS'//
+SELECT ID_MARCA, NOMBRE FROM MARCAS WHERE ESTADO = 'ACTIVA' ORDER BY NOMBRE//
+SELECT '##MARCAS GERENTE'//
+CALL 45_SP_LISTAR_MARCAS_PROMOCION()//
+SELECT '##LISTAR ESPERADO'//
+SELECT PR.ID_PROMOCION, PR.NOMBRE, PR.FECHA_INICIO, PR.FECHA_FIN, PR.ESTADO,
+ CASE WHEN PR.ESTADO = 'INACTIVA' THEN 'INACTIVA' WHEN CURDATE() < PR.FECHA_INICIO THEN 'FUTURA' WHEN CURDATE() > PR.FECHA_FIN THEN 'VENCIDA' ELSE 'VIGENTE' END,
+ CASE WHEN PR.ID_PRODUCTO IS NOT NULL THEN 'PRODUCTO' WHEN PR.ID_MARCA IS NOT NULL THEN 'MARCA' WHEN PR.ID_CATEGORIA IS NOT NULL THEN 'CATEGORIA' ELSE 'GENERAL' END,
+ PR.ID_PRODUCTO, PR.ID_CATEGORIA, PR.INICIAL_MINIMA_PCT, PR.PLAZO_MAXIMO_MESES,
+ EXISTS (SELECT 1 FROM TASAS_CREDITO T WHERE T.ID_PROMOCION = PR.ID_PROMOCION),
+ EXISTS (SELECT 1 FROM FINANCIAMIENTO_LINEAS L WHERE L.ID_PROMOCION = PR.ID_PROMOCION),
+ CASE WHEN PR.ID_PRODUCTO IS NOT NULL THEN (SELECT NOMBRE FROM PRODUCTOS WHERE ID_PRODUCTO = PR.ID_PRODUCTO)
+      WHEN PR.ID_MARCA IS NOT NULL THEN (SELECT NOMBRE FROM MARCAS WHERE ID_MARCA = PR.ID_MARCA)
+      WHEN PR.ID_CATEGORIA IS NOT NULL THEN (SELECT NOMBRE FROM CATEGORIAS WHERE ID_CATEGORIA = PR.ID_CATEGORIA) ELSE 'General' END, PR.ID_MARCA
+ FROM PROMOCIONES_CREDITO PR ORDER BY PR.FECHA_INICIO, PR.ID_PROMOCION//
+SELECT '##LISTAR GERENTE'//
+CALL 45_SP_LISTAR_PROMOCIONES()//
+SELECT '##LEER ESPERADO'//
+SELECT PR.ID_PROMOCION, PR.NOMBRE, PR.FECHA_INICIO, PR.FECHA_FIN, PR.ESTADO,
+ PR.ID_PRODUCTO, PR.ID_CATEGORIA, PR.INICIAL_MINIMA_PCT, PR.PLAZO_MAXIMO_MESES,
+ PR.ID_EMPLEADO_CREA, PR.FECHA_CREACION, PR.ID_EMPLEADO_ESTADO, PR.FECHA_ESTADO,
+ EXISTS (SELECT 1 FROM FINANCIAMIENTO_LINEAS L WHERE L.ID_PROMOCION = PR.ID_PROMOCION),
+ (SELECT NOMBRE FROM MARCAS WHERE ID_MARCA = PR.ID_MARCA), PR.ID_MARCA
+ FROM PROMOCIONES_CREDITO PR WHERE PR.ID_PROMOCION = @pm//
+SELECT T.ID_TASA, T.PLAZO_MIN_MESES, T.PLAZO_MAX_MESES, T.INICIAL_MIN_PCT, T.INICIAL_MAX_PCT, T.TASA_ANUAL
+ FROM TASAS_CREDITO T WHERE T.ID_PROMOCION = @pm ORDER BY T.PLAZO_MIN_MESES, T.INICIAL_MIN_PCT//
+SELECT '##LEER GERENTE'//
+CALL 45_SP_LEER_PROMOCION(@pm)//
+SELECT '##FIXTURES ROLES'//
+SET @token_gerente = @TOKEN_SESION, @usuario_gerente = @ID_USUARIO_ACTUAL, @empleado_gerente = @ID_EMPLEADO_ACTUAL//
+SET @ced_adm = CONCAT('1', LPAD(CONV(LEFT(@run, 8),16,10),10,'0')),
+    @ced_ven = CONCAT('2', LPAD(CONV(LEFT(@run, 8),16,10),10,'0'))//
+CALL SP_INSERTAR_EMPLEADO('ZZ ADMIN TEST', @ced_adm, 'GERENTE', 18000, CONCAT('3', SUBSTRING(@ced_adm, 2)), CONCAT('za', @run, '@test.local'), NULL)//
+SET @emp_adm = (SELECT ID_EMPLEADO FROM EMPLEADOS WHERE CEDULA = @ced_adm)//
+CALL SP_INSERTAR_EMPLEADO('ZZ VENDEDOR TEST', @ced_ven, 'VENDEDOR', 18000, CONCAT('4', SUBSTRING(@ced_ven, 2)), CONCAT('zv', @run, '@test.local'), NULL)//
+SET @emp_ven = (SELECT ID_EMPLEADO FROM EMPLEADOS WHERE CEDULA = @ced_ven)//
+INSERT INTO USUARIOS (USUARIO, CONTRASENA, ID_EMPLEADO, ID_ROL, CLAVE_SERVIDOR)
+VALUES (CONCAT('za', @run), 'x', @emp_adm, (SELECT ID_ROL FROM ROLES WHERE NOMBRE_ROL = 'ADMIN'), SHA2(CONCAT(IFNULL(@pepper,''), 'dk-', @run),256)),
+       (CONCAT('zv', @run), 'x', @emp_ven, (SELECT ID_ROL FROM ROLES WHERE NOMBRE_ROL = 'VENDEDOR'), SHA2(CONCAT(IFNULL(@pepper,''), 'dk-', @run),256))//
+SET @usr_adm = (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO = CONCAT('za', @run)), @usr_ven = (SELECT ID_USUARIO FROM USUARIOS WHERE USUARIO = CONCAT('zv', @run))//
+CALL SP_LOGIN_AUTENTICAR(CONCAT('za', @run), CONCAT('dk-', @run))//
+SET @TOKEN_SESION = (SELECT TOKEN FROM SESIONES WHERE ID_USUARIO = @usr_adm AND EXPIRA > NOW() ORDER BY EXPIRA DESC LIMIT 1), @ID_USUARIO_ACTUAL = @usr_adm, @ID_EMPLEADO_ACTUAL = @emp_adm//
+SELECT '##MARCAS ADMIN'//
+CALL 45_SP_LISTAR_MARCAS_PROMOCION()//
+SELECT '##LISTAR ADMIN'//
+CALL 45_SP_LISTAR_PROMOCIONES()//
+SELECT '##LEER ADMIN'//
+CALL 45_SP_LEER_PROMOCION(@pm)//
+SELECT '##LOGIN VENDEDOR'//
+CALL SP_LOGIN_AUTENTICAR(CONCAT('zv', @run), CONCAT('dk-', @run))//
+SET @TOKEN_SESION = (SELECT TOKEN FROM SESIONES WHERE ID_USUARIO = @usr_ven AND EXPIRA > NOW() ORDER BY EXPIRA DESC LIMIT 1), @ID_USUARIO_ACTUAL = @usr_ven, @ID_EMPLEADO_ACTUAL = @emp_ven//
+SET @perm_antes = (SELECT JSON_ARRAY(ID_PROMOCION,NOMBRE,FECHA_INICIO,FECHA_FIN,INICIAL_MINIMA_PCT,PLAZO_MAXIMO_MESES,ID_CATEGORIA,ID_PRODUCTO,ESTADO,ID_EMPLEADO_CREA,FECHA_CREACION,ID_EMPLEADO_ESTADO,FECHA_ESTADO,FECHA_ULTIMO_CAMBIO,ID_MARCA) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pm)//
+SET @perm_tasa = (SELECT JSON_ARRAY(ID_TASA,ID_POLITICA,ID_PROMOCION,PLAZO_MIN_MESES,PLAZO_MAX_MESES,INICIAL_MIN_PCT,INICIAL_MAX_PCT,TASA_ANUAL) FROM TASAS_CREDITO WHERE ID_PROMOCION = @pm)//
+SET @perm_total = (SELECT COUNT(*) FROM PROMOCIONES_CREDITO), @perm_tasas_total = (SELECT COUNT(*) FROM TASAS_CREDITO)//
+SELECT '##DENEGADOS'//
+BEGIN NOT ATOMIC
+ DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 @err = MESSAGE_TEXT;
+ SET @err = NULL; CALL 45_SP_LISTAR_MARCAS_PROMOCION();
+ SELECT IF(@err = 'ERROR: SIN PERMISO PARA ESTA OPERACION.', 'OK: vendedor marcas', CONCAT('FALLO: vendedor marcas: ', IFNULL(@err, 'NULL')));
+ SET @err = NULL; CALL 45_SP_LISTAR_PROMOCIONES();
+ SELECT IF(@err = 'ERROR: SIN PERMISO PARA ESTA OPERACION.', 'OK: vendedor listar', CONCAT('FALLO: vendedor listar: ', IFNULL(@err, 'NULL')));
+ SET @err = NULL; CALL 45_SP_LEER_PROMOCION(@pm);
+ SELECT IF(@err = 'ERROR: SIN PERMISO PARA ESTA OPERACION.', 'OK: vendedor leer', CONCAT('FALLO: vendedor leer: ', IFNULL(@err, 'NULL')));
+ SET @err = NULL; CALL 45_SP_CREAR_PROMOCION_V2(CONCAT('ZZ DENEGADA ', @run), CURDATE(), CURDATE(), NULL, NULL, 0, 1, @mar);
+ SELECT IF(@err = 'ERROR: SIN PERMISO PARA ESTA OPERACION.', 'OK: vendedor crear', CONCAT('FALLO: vendedor crear: ', IFNULL(@err, 'NULL')));
+ SET @err = NULL; CALL 45_SP_EDITAR_PROMOCION_V2(@pm, CONCAT('ZZ ALTERADA ', @run), CURDATE(), CURDATE(), NULL, NULL, 0, 1, @mar);
+ SELECT IF(@err = 'ERROR: SIN PERMISO PARA ESTA OPERACION.', 'OK: vendedor editar', CONCAT('FALLO: vendedor editar: ', IFNULL(@err, 'NULL')));
+END//
+SELECT IF(@perm_total = (SELECT COUNT(*) FROM PROMOCIONES_CREDITO) AND @perm_tasas_total = (SELECT COUNT(*) FROM TASAS_CREDITO)
+ AND @perm_antes = (SELECT JSON_ARRAY(ID_PROMOCION,NOMBRE,FECHA_INICIO,FECHA_FIN,INICIAL_MINIMA_PCT,PLAZO_MAXIMO_MESES,ID_CATEGORIA,ID_PRODUCTO,ESTADO,ID_EMPLEADO_CREA,FECHA_CREACION,ID_EMPLEADO_ESTADO,FECHA_ESTADO,FECHA_ULTIMO_CAMBIO,ID_MARCA) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pm)
+ AND @perm_tasa = (SELECT JSON_ARRAY(ID_TASA,ID_POLITICA,ID_PROMOCION,PLAZO_MIN_MESES,PLAZO_MAX_MESES,INICIAL_MIN_PCT,INICIAL_MAX_PCT,TASA_ANUAL) FROM TASAS_CREDITO WHERE ID_PROMOCION = @pm), 'OK: rechazo preserva datos', 'FALLO: rechazo preserva datos')//
+SET @TOKEN_SESION = @token_gerente, @ID_USUARIO_ACTUAL = @usuario_gerente, @ID_EMPLEADO_ACTUAL = @empleado_gerente//
+SELECT 'FIN'//
+ROLLBACK//
+DELIMITER ;
+SQL
+rc=$?
+# Verificar TODAS las filas, incluidos IDs relacionados y el formato publico.
+# Solo se redacta el token de la fila de login, incluso cuando falle el cliente.
+awk 'BEGIN { FS=OFS="\t" }
+     NF == 9 && ($1 == "OK" || $1 == "CLAVE" || $1 == "INACTIVO" || $1 == "BLOQUEADO") { $9=($9 ~ /^[0-9a-f]+$/ && length($9)==64 ? "[TOKEN REDACTADO]" : "[TOKEN INVALIDO]") }
+     { print }' "$tmp/stdout" >"$tmp/redactado"
+if ! awk 'BEGIN { FS="\t"; ok=1 }
+NR==1 { if ($0 !~ /^EXITO: EMPLEADO "ZZ SESION PRUEBA" INSERTADO\. ID: [1-9][0-9]*$/) ok=0; next }
+NR==2 { if (NF!=9 || $1!="OK" || $2!="0" || $3 !~ /^[1-9][0-9]*$/ || $4 !~ /^[1-9][0-9]*$/ || $5 !~ /^zzt[0-9a-f]+$/ || $6!="ACTIVO" || $7 !~ /^[1-9][0-9]*$/ || $8!="GERENTE" || $9!="[TOKEN REDACTADO]") ok=0; next }
+NR==3 { if (NF!=2 || $1!="OK" || $2 !~ /^[1-9][0-9]*$/) ok=0; p=$2; next }
+NR==4 { if ($0!="OK: crear marca") ok=0; next }
+NR==5 { if (NF!=2 || $1!="OK" || $2!=p) ok=0; next }
+NR==6 { if ($0!="OK: editar marca") ok=0; next }
+NR==7 { if ($0!="OK: legacy no borra marca") ok=0; next }
+NR==8 { if ($0!="OK: marca invalida") ok=0; next }
+NR==9 { if (NF!=3 || $1!="OK" || $2!=p || $3!="ACTIVA") ok=0; next }
+NR==10 { if (NF!=2 || $1!="OK" || $2 !~ /^[1-9][0-9]*$/) ok=0; next }
+NR==11 { if ($0!="OK: solape inclusivo") ok=0; next }
+NR==12 { if (NF!=2 || $1!="OK" || $2 !~ /^[1-9][0-9]*$/) ok=0; p3=$2; next }
+NR==13 { if (NF!=3 || $1!="OK" || $2!=p3 || $3!="ACTIVA") ok=0; next }
+NR==14 { if ($0!="OK: otra marca convive") ok=0; next }
+NR==15 { if (NF!=2 || $1!="OK" || $2 !~ /^[1-9][0-9]*$/) ok=0; p4=$2; next }
+NR==16 { if (NF!=2 || $1!="OK" || $2!=p4) ok=0; next }
+NR==17 { if (NF!=3 || $1!="OK" || $2!=p4 || $3!="ACTIVA") ok=0; next }
+NR==18 { if ($0!="OK: legacy categoria convive") ok=0; next }
+NR==19 { if ($0 !~ /^EXITO: TURNO #[1-9][0-9]* ABIERTO EN ZM[0-9a-f]+\.$/) ok=0; next }
+NR==20 { if (NF!=15 || $1 !~ /^[1-9][0-9]*$/ || $9 !~ /^[0-9]+(\.[0-9]+)?$/ || $10!="NULL") ok=0; maximo=$0; next }
+NR==21 { if ($0!=maximo) ok=0; next }
+NR>=22 && NR<52 {
+  n=int((NR-22)/6)+1; pos=(NR-22)%6;
+  tasa=(n==1 ? "12.000000" : n==2 ? "24.000000" : n==4 ? "48.000000" : "36.000000");
+  if (pos==0 && $0!="NIVEL " n) ok=0;
+  if (pos==1 && $0!="OK\tNULL\t1000.00\t0.00\t500.00\t" tasa "\t1\t0") ok=0;
+  if (pos==2 && $0!="EXITO: PRODUCTO AGREGADO CORRECTAMENTE.") ok=0;
+  if (pos==3 && $0!="EXITO: TOTAL A PAGAR 500.00, RECIBIDO 500.00, DEVUELTO 0.00. REGISTRADO POR EL EMPLEADO: ZZ SESION PRUEBA") ok=0;
+  if (pos==4) { split($1, partes, " "); if (NF!=2 || $1 !~ /^EXITO: CONTRATO [1-9][0-9]* CREADO PARA LA VENTA [1-9][0-9]*\.$/ || $2 !~ /^[1-9][0-9]*$/ || partes[3]!=$2) ok=0; }
+  if (pos==5 && $0!="OK: contrato nivel " n) ok=0;
+  next
+}
+NR==52 { if (NF!=5 || $1 !~ /^[1-9][0-9]*$/ || $2!="VALIDO" || $3!="0" || $4!="0" || $5!="0") ok=0; next }
+NR==53 { if (NF!=2 || $1!="TASA BASE" || $2 !~ /^[0-9]+\.[0-9]+$/) ok=0; tasa_base=$2; next }
+NR==54 { if ($0!="OK\tNULL\t1000.00\t0.00\t500.00\t" tasa_base "\t1\t0") ok=0; next }
+NR>=55 {
+ if ($0=="##MARCAS ESPERADAS") { estado="me"; next }
+ if ($0=="##MARCAS GERENTE") { estado="mg"; i=0; next }
+ if ($0=="##LISTAR ESPERADO") { if (i!=nm) ok=0; estado="pe"; next }
+ if ($0=="##LISTAR GERENTE") { estado="pg"; i=0; next }
+ if ($0=="##LEER ESPERADO") { if (i!=np) ok=0; estado="le"; next }
+ if ($0=="##LEER GERENTE") { estado="lg"; i=0; next }
+ if ($0=="##FIXTURES ROLES") { if (i!=nl || nl!=2) ok=0; estado="fixtures"; i=0; next }
+ if ($0=="##MARCAS ADMIN") { if (i!=3) ok=0; estado="ma"; i=0; next }
+ if ($0=="##LISTAR ADMIN") { if (i!=nm) ok=0; estado="pa"; i=0; next }
+ if ($0=="##LEER ADMIN") { if (i!=np) ok=0; estado="la"; i=0; next }
+ if ($0=="##LOGIN VENDEDOR") { if (i!=nl) ok=0; estado="login"; i=0; next }
+ if ($0=="##DENEGADOS") { if (i!=1) ok=0; estado="denegados"; i=0; next }
+ if ($0=="FIN") { if (estado!="denegados" || i!=6) ok=0; fin=1; estado="fin"; next }
+ if (estado=="me") { if (NF!=2) ok=0; marcas[++nm]=$0; next }
+ if (estado=="mg" || estado=="ma") { if ($0!=marcas[++i]) ok=0; next }
+ if (estado=="pe") { if (NF!=15) ok=0; promos[++np]=$0; next }
+ if (estado=="pg" || estado=="pa") { if ($0!=promos[++i]) ok=0; next }
+ if (estado=="le") { if ((nl==0 && NF!=16) || (nl==1 && NF!=6)) ok=0; leer[++nl]=$0; next }
+ if (estado=="lg" || estado=="la") { if ($0!=leer[++i]) ok=0; next }
+ if (estado=="fixtures") { i++; if (i==1 && $0 !~ /^EXITO: EMPLEADO "ZZ ADMIN TEST" INSERTADO\. ID: [1-9][0-9]*$/) ok=0; if (i==2 && $0 !~ /^EXITO: EMPLEADO "ZZ VENDEDOR TEST" INSERTADO\. ID: [1-9][0-9]*$/) ok=0; if (i==3 && (NF!=9 || $1!="OK" || $2!="0" || $3 !~ /^[1-9][0-9]*$/ || $4 !~ /^[1-9][0-9]*$/ || $5 !~ /^za[0-9a-f]+$/ || $6!="ACTIVO" || $7 !~ /^[1-9][0-9]*$/ || $8!="ADMIN" || $9!="[TOKEN REDACTADO]")) ok=0; if (i>3) ok=0; next }
+ if (estado=="login") { i++; if (i!=1 || NF!=9 || $1!="OK" || $2!="0" || $3 !~ /^[1-9][0-9]*$/ || $4 !~ /^[1-9][0-9]*$/ || $5 !~ /^zv[0-9a-f]+$/ || $6!="ACTIVO" || $7 !~ /^[1-9][0-9]*$/ || $8!="VENDEDOR" || $9!="[TOKEN REDACTADO]") ok=0; next }
+ if (estado=="denegados") { esperado[1]="OK: vendedor marcas"; esperado[2]="OK: vendedor listar"; esperado[3]="OK: vendedor leer"; esperado[4]="OK: vendedor crear"; esperado[5]="OK: vendedor editar"; esperado[6]="OK: rechazo preserva datos"; if ($0!=esperado[++i]) ok=0; next }
+ ok=0
+}
+END { if (!fin || !ok) exit 1 }' "$tmp/redactado"; then
+    output_invalid=1
+else
+    output_invalid=0
+fi
+stderr=$(<"$tmp/stderr")
+if [[ $rc -ne 0 || -n $stderr || $output_invalid -ne 0 ]]; then
+    printf 'FALLO: mariadb rc=%s\nstdout (token redactado):\n' "$rc" >&2
+    printf '%s\n' "$(<"$tmp/redactado")" >&2
+    printf 'stderr:\n%s\n' "$stderr" >&2
+    exit 1
+fi
+printf '%s\n' "$(<"$tmp/redactado")"
