@@ -12,8 +12,10 @@ y se recrea. Antes de tocar nada se guarda un dump de los originales.
 Uso (dentro del contenedor app):
     python3 db/injectar-guardas.py BALBU_TECH_TEST [--aplicar]
     python3 db/injectar-guardas.py BALBU_TECH_TEST --solo-rutinas SP_A,SP_B [--aplicar]
+    python3 db/injectar-guardas.py BALBU_TECH_TEST --solo-rutinas SP_A,SP_B --rutinas-futuras SP_C
 
-Sin --solo-rutinas conserva el alcance global existente. Sin --aplicar solo informa.
+Sin --solo-rutinas conserva el alcance global existente. `--rutinas-futuras` solo se permite
+junto con `--solo-rutinas` en informe; esas rutinas pueden faltar antes de sus migraciones.
 """
 import os
 import re
@@ -25,23 +27,42 @@ DB = sys.argv[1] if len(sys.argv) > 1 else ""
 ARGUMENTOS = sys.argv[2:]
 APLICAR = "--aplicar" in ARGUMENTOS
 RUTINAS_SOLO = None
-if not DB:
-    print("Falta el esquema. Uso: python3 db/injectar-guardas.py BALBU_TECH_TEST [--solo-rutinas SP_A,SP_B] [--aplicar]")
-    sys.exit(1)
-if "--solo-rutinas" in ARGUMENTOS:
-    if ARGUMENTOS.count("--solo-rutinas") != 1:
-        print("ERROR: --solo-rutinas solo se permite una vez")
+RUTINAS_FUTURAS = None
+
+
+def parsear_lista_rutinas(opcion):
+    if ARGUMENTOS.count(opcion) != 1:
+        print(f"ERROR: {opcion} solo se permite una vez")
         sys.exit(1)
-    indice = ARGUMENTOS.index("--solo-rutinas")
-    if indice + 1 >= len(ARGUMENTOS) or ARGUMENTOS[indice + 1] == "--aplicar":
-        print("ERROR: --solo-rutinas requiere una lista separada por comas")
+    indice = ARGUMENTOS.index(opcion)
+    if indice + 1 >= len(ARGUMENTOS) or ARGUMENTOS[indice + 1].startswith("--"):
+        print(f"ERROR: {opcion} requiere una lista separada por comas")
         sys.exit(1)
     valores = ARGUMENTOS[indice + 1].split(",")
     if (not valores or any(not re.fullmatch(r"[A-Za-z0-9_]+", nombre) for nombre in valores)
             or len(set(valores)) != len(valores)):
-        print("ERROR: --solo-rutinas requiere nombres válidos, únicos y separados por comas")
+        print(f"ERROR: {opcion} requiere nombres válidos, únicos y separados por comas")
         sys.exit(1)
-    RUTINAS_SOLO = valores
+    return valores
+
+
+if not DB:
+    print("Falta el esquema. Uso: python3 db/injectar-guardas.py BALBU_TECH_TEST [--solo-rutinas SP_A,SP_B] [--aplicar]")
+    sys.exit(1)
+if "--solo-rutinas" in ARGUMENTOS:
+    RUTINAS_SOLO = parsear_lista_rutinas("--solo-rutinas")
+if "--rutinas-futuras" in ARGUMENTOS:
+    if APLICAR:
+        print("ERROR: --rutinas-futuras solo se permite en informe, nunca con --aplicar")
+        sys.exit(1)
+    if RUTINAS_SOLO is None:
+        print("ERROR: --rutinas-futuras requiere --solo-rutinas")
+        sys.exit(1)
+    RUTINAS_FUTURAS = parsear_lista_rutinas("--rutinas-futuras")
+    fuera_del_scope = sorted(set(RUTINAS_FUTURAS) - set(RUTINAS_SOLO))
+    if fuera_del_scope:
+        print("ERROR: cada rutina futura debe pertenecer a --solo-rutinas: " + ", ".join(fuera_del_scope))
+        sys.exit(1)
 
 HOST = os.environ.get("DB_HOST", "db")
 PORT = os.environ.get("DB_PORT", "3306")
@@ -93,9 +114,12 @@ def rutinas():
         print("ERROR: --solo-rutinas incluye rutinas excluidas: " + ", ".join(prohibidas))
         sys.exit(1)
     faltantes = sorted(set(RUTINAS_SOLO) - set(disponibles))
-    if faltantes:
-        print("ERROR: rutinas solicitadas no existen en el esquema " + DB + ": " + ", ".join(faltantes))
+    no_declaradas_futuras = sorted(set(faltantes) - set(RUTINAS_FUTURAS or ()))
+    if no_declaradas_futuras:
+        print("ERROR: rutinas solicitadas no existen en el esquema " + DB + ": " + ", ".join(no_declaradas_futuras))
         sys.exit(1)
+    if faltantes:
+        print("AVISO: rutinas futuras ausentes en dry-run: " + ", ".join(faltantes))
     seleccionadas = set(RUTINAS_SOLO)
     return [nombre for nombre in disponibles if nombre in seleccionadas]
 
