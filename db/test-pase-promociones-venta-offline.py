@@ -20,6 +20,25 @@ MIGRATIONS = (
     "2027-01-09-venta-promocion",
     "2027-01-10-promos-venta-carrito",
 )
+GUARDAS_T1_T3 = (
+    "45_SP_VALIDAR_DESCUENTO_PROMOCION",
+    "45_SP_CREAR_PROMOCION_INTERNA",
+    "45_SP_EDITAR_PROMOCION_INTERNA",
+    "45_SP_CREAR_PROMOCION_V2",
+    "45_SP_EDITAR_PROMOCION_V2",
+    "45_SP_CREAR_PROMOCION_V3",
+    "45_SP_EDITAR_PROMOCION_V3",
+    "45_SP_CREAR_PROMOCION",
+    "45_SP_EDITAR_PROMOCION",
+    "45_SP_LISTAR_PROMOCIONES",
+    "45_SP_LEER_PROMOCION",
+    "SP_AGREGAR_DETALLE_VENTA_INTERNA",
+    "SP_AGREGAR_DETALLE_VENTA",
+    "SP_AGREGAR_DETALLE_VENTA_PROMO",
+    "SP_REGISTRAR_DEVOLUCION",
+    "45_SP_PUEDE_CAMBIAR_PROMOCION",
+    "45_SP_LISTAR_PROMOS_VENTA_PRODUCTO",
+)
 
 CLIENT = r'''#!/usr/bin/env python3
 import os
@@ -99,7 +118,8 @@ elif "TIPO_DESCUENTO='NINGUNO'" in query:
 elif "ROUTINE_NAME NOT IN" in query:
     print("18|17" if case == "guard_scope_drift" else "17|17")
 elif "LOCATE('SP_EXIGIR_PERMISO('" in query:
-    print("17" if "guards:apply" in events.read_text().splitlines() else "0")
+    applied_guards = any(line.startswith("guards:apply:") for line in events.read_text().splitlines())
+    print("17" if applied_guards else "0")
 elif "PERMISO_POR_RUTINA" in query and "CREDITO_POLITICAS" in query:
     print("2|1|2")
 elif "mysql.user" in query and "balbu_app" in query:
@@ -128,10 +148,13 @@ fi
 
 PYTHON = r'''#!/usr/bin/env bash
 if [[ "${1:-}" == "db/injectar-guardas.py" ]]; then
-  if [[ " $* " == *" --aplicar "* ]]; then
-    printf '%s\n' guards:apply >> "$FAKE_STATE/events"
+  mode=dry
+  [[ " $* " == *" --aplicar "* ]] && mode=apply
+  if [[ " $* " == *" --solo-rutinas "* ]]; then
+    printf 'guards:%s:scoped\n' "$mode" >> "$FAKE_STATE/events"
+    printf 'scope=%s\n' "${4:-}" >> "$FAKE_STATE/guard_args"
   else
-    printf '%s\n' guards:dry >> "$FAKE_STATE/events"
+    printf 'guards:%s:global\n' "$mode" >> "$FAKE_STATE/events"
   fi
   exit 0
 fi
@@ -141,7 +164,7 @@ exec /usr/bin/python3 "$@"
 
 class DeploymentTest(unittest.TestCase):
     def run_case(self, case, overrides=None, create_lab_socket=True):
-        temporary = tempfile.TemporaryDirectory(prefix="promociones-venta-offline-")
+        temporary = tempfile.TemporaryDirectory(prefix="pvo-", dir="/tmp")
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         db = root / "db"
@@ -187,9 +210,12 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASE PROMOCIONES-VENTA TERMINADO", result.stdout)
         self.assertEqual(events, [
-            "guards:dry", "migration:t1", "migration:t1b", "migration:t3", "guards:apply",
+            "guards:dry:scoped", "migration:t1", "migration:t1b", "migration:t3", "guards:apply:scoped",
             "grant:BALBU_TECH_TEST_LAB", "grant:BALBU_TECH_TEST_LAB", "grant:BALBU_TECH_TEST_LAB",
         ])
+        guard_args = (root / "guard_args").read_text().splitlines()
+        expected_scope = "scope=" + ",".join(GUARDAS_T1_T3)
+        self.assertEqual(guard_args, [expected_scope, expected_scope])
         self.assertNotIn("BALBU_TECH.", "\n".join(events))
         output = next(root.glob("pase-promociones-venta-*"))
         self.assertTrue(next(output.glob("respaldo-*.sql")).exists())
@@ -258,13 +284,16 @@ class DeploymentTest(unittest.TestCase):
         output = next(root.glob("pase-promociones-venta-*"))
         self.assertEqual(list(output.glob("respaldo-*.sql")), [])
 
-    def test_guard_injection_outside_batch_scope_stops_in_preflight(self):
+    def test_guard_injection_stays_scoped_when_other_routines_are_unguarded(self):
         root, result, events = self.run_case("guard_scope_drift")
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("injectar-guardas también tocaría rutinas fuera de T1–T3", result.stdout)
-        self.assertEqual(events, [])
-        self.assertFalse(any(line.startswith("migration:") for line in events))
-        self.assertNotIn("DROP DATABASE", result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("injectar-guardas: alcance limitado al lote T1–T3", result.stdout)
+        self.assertEqual(events[:5], [
+            "guards:dry:scoped", "migration:t1", "migration:t1b", "migration:t3", "guards:apply:scoped",
+        ])
+        self.assertNotIn("guards:dry:global", events)
+        self.assertNotIn("guards:apply:global", events)
+        self.assertIn("PASE PROMOCIONES-VENTA TERMINADO", result.stdout)
 
     def test_grant_failure_stops_without_retry_or_drop(self):
         root, result, events = self.run_case("grant_failure")
@@ -277,7 +306,7 @@ class DeploymentTest(unittest.TestCase):
         root, result, events = self.run_case("migration_failure")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("la migración 2027-01-09-venta-promocion.sql falló", result.stdout)
-        self.assertEqual(events, ["guards:dry", "migration:t1", "migration:t1b"])
+        self.assertEqual(events, ["guards:dry:scoped", "migration:t1", "migration:t1b"])
         self.assertNotIn("DROP DATABASE", result.stdout)
         self.assertNotIn("guards:apply", events)
         self.assertNotIn("grant:BALBU_TECH_TEST_LAB", events)
