@@ -15,6 +15,9 @@ DB_ADMIN_USER="${DB_ADMIN_USER:-balbu_admin}"
 DB_APP_USER="balbu_app"
 GRANTS_VIA="${GRANTS_VIA:-sudo}"
 PASE_ENSAYO="${PASE_ENSAYO:-0}"
+LAB_DIR="${HOME:-.}/.local/share/balbutech-lab"
+LAB_ROOT_SOCKET="$LAB_DIR/run/mariadb.sock"
+LAB_DATA_DIR="$LAB_DIR/data"
 PASE_DIR="${HOME:-.}/pase-promociones-venta-$(date +%Y%m%d-%H%M%S)-$$"
 LOG="$PASE_DIR/pase.log"
 MIG_DIR="db/migraciones"
@@ -61,7 +64,8 @@ root_sql() {
   if [ "$GRANTS_VIA" = sudo ]; then
     sudo mariadb -N -B -e "$1"
   else
-    MYSQL_PWD="$DB_ROOT_PASSWORD" mariadb -h "$DB_HOST" -P "$DB_PORT" -u root -N -B -e "$1"
+    MYSQL_PWD="$DB_ROOT_PASSWORD" mariadb --no-defaults --protocol=socket \
+      --socket="$LAB_ROOT_SOCKET" -u root -N -B -e "$1"
   fi
 }
 
@@ -71,8 +75,8 @@ root_file() {
     sed "s/BALBU_TECH/$DB_NAME/g" "$file" | sudo mariadb --default-character-set=utf8mb4
   else
     sed "s/BALBU_TECH/$DB_NAME/g" "$file" | \
-      MYSQL_PWD="$DB_ROOT_PASSWORD" mariadb -h "$DB_HOST" -P "$DB_PORT" -u root \
-        --default-character-set=utf8mb4
+      MYSQL_PWD="$DB_ROOT_PASSWORD" mariadb --no-defaults --protocol=socket \
+        --socket="$LAB_ROOT_SOCKET" -u root --default-character-set=utf8mb4
   fi
 }
 
@@ -120,6 +124,7 @@ validar_parametros() {
   if [ "$GRANTS_VIA" = clave ]; then
     [ "$PASE_ENSAYO" = 1 ] || fallo "GRANTS_VIA=clave solo se permite en el laboratorio"
     [ -n "${DB_ROOT_PASSWORD:-}" ] || fallo "GRANTS_VIA=clave necesita DB_ROOT_PASSWORD"
+    [ -S "$LAB_ROOT_SOCKET" ] || fallo "no existe el socket local del laboratorio: $LAB_ROOT_SOCKET"
   fi
   for tool in mariadb mariadb-dump python3 sed; do
     command -v "$tool" >/dev/null || fallo "falta el programa '$tool'"
@@ -159,6 +164,16 @@ preflight() {
     fallo "$DB_ADMIN_USER necesita ALL PRIVILEGES sobre $DB_NAME"
   fi
   log "Privilegios DDL/rutinas: OK"
+
+  if [ "$GRANTS_VIA" = clave ]; then
+    local root_target expected_root_target
+    root_target=$(root_sql "SELECT CONCAT(@@port,'|',TRIM(TRAILING '/' FROM @@datadir))") \
+      || fallo "no se pudo autenticar root por el socket del laboratorio"
+    expected_root_target="3310|$LAB_DATA_DIR"
+    [ "$root_target" = "$expected_root_target" ] \
+      || fallo "socket root no corresponde al laboratorio (target=$root_target)"
+    log "Root conectado al servidor del laboratorio por socket: OK"
+  fi
 
   esquema=$(estado_esquema) || fallo "no se pudo leer el estado de las migraciones"
   grants=$(estado_grants) || fallo "no se pudo leer el estado de los grants de balbu_app"
