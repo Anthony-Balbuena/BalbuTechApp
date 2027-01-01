@@ -14,6 +14,14 @@ import uuid
 
 INJECTOR = Path(__file__).with_name("injectar-guardas.py")
 SCOPE = "SP_T1_PROMO,SP_T3_PROMO"
+FUTURE_ROUTINES = (
+    "45_SP_CREAR_PROMOCION_V3",
+    "45_SP_EDITAR_PROMOCION_V3",
+    "45_SP_LISTAR_PROMOS_VENTA_PRODUCTO",
+    "45_SP_VALIDAR_DESCUENTO_PROMOCION",
+    "SP_AGREGAR_DETALLE_VENTA_INTERNA",
+    "SP_AGREGAR_DETALLE_VENTA_PROMO",
+)
 CLIENT = r'''#!/usr/bin/env python3
 import os
 from pathlib import Path
@@ -120,10 +128,69 @@ class GuardInjectionScopeTest(unittest.TestCase):
         self.assertIn("rutinas excluidas", result.stdout)
         self.assertNotIn("SHOW CREATE PROCEDURE", self.events())
 
+    def test_dry_run_skips_only_declared_routines_created_by_pending_migrations(self):
+        scope = ",".join(("SP_T1_PROMO", "SP_T3_PROMO", *FUTURE_ROUTINES))
+        future = ",".join(FUTURE_ROUTINES)
+        result = self.run_injector(
+            "--solo-rutinas", scope, "--rutinas-futuras", future,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("rutinas futuras ausentes en dry-run", result.stdout)
+        self.assertIn("(dry-run) SP_T1_PROMO", result.stdout)
+        self.assertIn("(dry-run) SP_T3_PROMO", result.stdout)
+        events = self.events()
+        self.assertIn("SHOW CREATE PROCEDURE `" + self.db + "`.`SP_T1_PROMO`", events)
+        for routine in FUTURE_ROUTINES:
+            self.assertNotIn("SHOW CREATE PROCEDURE `" + self.db + "`.`" + routine + "`", events)
+        self.assertNotIn("apply:", events)
+
+    def test_future_routines_option_is_rejected_for_apply(self):
+        result = self.run_injector(
+            "--solo-rutinas", SCOPE, "--rutinas-futuras", "SP_T1_PROMO", "--aplicar",
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("solo se permite en informe", result.stdout)
+        self.assertEqual(self.events(), "")
+
+    def test_future_allowlist_requires_scope_before_database_access(self):
+        result = self.run_injector("--rutinas-futuras", "SP_T1_PROMO")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("requiere --solo-rutinas", result.stdout)
+        self.assertEqual(self.events(), "")
+
+    def test_future_allowlist_must_be_subset_of_scoped_routines(self):
+        result = self.run_injector(
+            "--solo-rutinas", "SP_T1_PROMO", "--rutinas-futuras", "SP_T3_PROMO",
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("debe pertenecer a --solo-rutinas", result.stdout)
+        self.assertEqual(self.events(), "")
+
+    def test_invalid_future_routine_name_fails_before_database_access(self):
+        result = self.run_injector(
+            "--solo-rutinas", SCOPE, "--rutinas-futuras", "SP_T1_PROMO;DROP",
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("nombres válidos", result.stdout)
+        self.assertEqual(self.events(), "")
+
     def test_unknown_scope_routine_fails_before_show_create_or_apply(self):
         result = self.run_injector("--solo-rutinas", "SP_T1_PROMO,SP_MISSING")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("rutinas solicitadas no existen", result.stdout)
+        events = self.events()
+        self.assertNotIn("SHOW CREATE PROCEDURE", events)
+        self.assertNotIn("apply:", events)
+
+    def test_unlisted_missing_routine_still_fails_with_future_allowlist(self):
+        result = self.run_injector(
+            "--solo-rutinas", "SP_T1_PROMO,SP_FUTURE,SP_MISSING",
+            "--rutinas-futuras", "SP_FUTURE",
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("rutinas solicitadas no existen", result.stdout)
+        self.assertIn("SP_MISSING", result.stdout)
+        self.assertNotIn("SP_FUTURE", result.stdout)
         events = self.events()
         self.assertNotIn("SHOW CREATE PROCEDURE", events)
         self.assertNotIn("apply:", events)

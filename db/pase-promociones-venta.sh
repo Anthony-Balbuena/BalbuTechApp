@@ -45,6 +45,14 @@ GUARDAS_T1_T3=(
   45_SP_PUEDE_CAMBIAR_PROMOCION
   45_SP_LISTAR_PROMOS_VENTA_PRODUCTO
 )
+GUARDAS_T1_T3_FUTURAS=(
+  45_SP_VALIDAR_DESCUENTO_PROMOCION
+  45_SP_CREAR_PROMOCION_V3
+  45_SP_EDITAR_PROMOCION_V3
+  SP_AGREGAR_DETALLE_VENTA_INTERNA
+  SP_AGREGAR_DETALLE_VENTA_PROMO
+  45_SP_LISTAR_PROMOS_VENTA_PRODUCTO
+)
 
 PENDIENTE='0|0|0|0|0|0|0|0|0|0'
 APLICADO='2|1|3|3|2|1|1|2|2|1'
@@ -120,6 +128,11 @@ estado_grants() {
 guardas_t1_t3_csv() {
   local IFS=,
   printf '%s' "${GUARDAS_T1_T3[*]}"
+}
+
+guardas_t1_t3_futuras_csv() {
+  local IFS=,
+  printf '%s' "${GUARDAS_T1_T3_FUTURAS[*]}"
 }
 
 guardas_t1_t3_sql() {
@@ -243,6 +256,7 @@ preflight() {
   DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_ADMIN_USER="$DB_ADMIN_USER" \
     DB_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD" python3 db/injectar-guardas.py "$DB_NAME" \
     --solo-rutinas "$(guardas_t1_t3_csv)" \
+    --rutinas-futuras "$(guardas_t1_t3_futuras_csv)" \
     > "$PASE_DIR/pf-guardas.log" 2>&1 || fallo "injectar-guardas.py en modo informe falló; ver $PASE_DIR/pf-guardas.log"
   log "injectar-guardas.py en modo informe: OK"
   confirmar_app_cerrada

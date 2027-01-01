@@ -39,6 +39,14 @@ GUARDAS_T1_T3 = (
     "45_SP_PUEDE_CAMBIAR_PROMOCION",
     "45_SP_LISTAR_PROMOS_VENTA_PRODUCTO",
 )
+GUARDAS_T1_T3_FUTURAS = (
+    "45_SP_VALIDAR_DESCUENTO_PROMOCION",
+    "45_SP_CREAR_PROMOCION_V3",
+    "45_SP_EDITAR_PROMOCION_V3",
+    "SP_AGREGAR_DETALLE_VENTA_INTERNA",
+    "SP_AGREGAR_DETALLE_VENTA_PROMO",
+    "45_SP_LISTAR_PROMOS_VENTA_PRODUCTO",
+)
 
 CLIENT = r'''#!/usr/bin/env python3
 import os
@@ -153,6 +161,11 @@ if [[ "${1:-}" == "db/injectar-guardas.py" ]]; then
   if [[ " $* " == *" --solo-rutinas "* ]]; then
     printf 'guards:%s:scoped\n' "$mode" >> "$FAKE_STATE/events"
     printf 'scope=%s\n' "${4:-}" >> "$FAKE_STATE/guard_args"
+    if [[ " $* " == *" --rutinas-futuras "* ]]; then
+      printf 'future=%s\n' "${6:-}" >> "$FAKE_STATE/guard_args"
+    else
+      printf 'future=<none>\n' >> "$FAKE_STATE/guard_args"
+    fi
   else
     printf 'guards:%s:global\n' "$mode" >> "$FAKE_STATE/events"
   fi
@@ -215,7 +228,11 @@ class DeploymentTest(unittest.TestCase):
         ])
         guard_args = (root / "guard_args").read_text().splitlines()
         expected_scope = "scope=" + ",".join(GUARDAS_T1_T3)
-        self.assertEqual(guard_args, [expected_scope, expected_scope])
+        expected_future = "future=" + ",".join(GUARDAS_T1_T3_FUTURAS)
+        self.assertEqual(guard_args, [
+            expected_scope, expected_future,
+            expected_scope, "future=<none>",
+        ])
         self.assertNotIn("BALBU_TECH.", "\n".join(events))
         output = next(root.glob("pase-promociones-venta-*"))
         self.assertTrue(next(output.glob("respaldo-*.sql")).exists())
