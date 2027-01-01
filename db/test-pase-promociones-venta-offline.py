@@ -8,6 +8,7 @@ private temporary repository and replaces all database, guard and grant tools.
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -33,6 +34,13 @@ def event(name):
     with events.open("a") as stream:
         stream.write(name + "\n")
 
+def root_route():
+    socket_route = "--protocol=socket" in sys.argv and any(
+        arg.startswith("--socket=") for arg in sys.argv
+    )
+    with (root / "routes").open("a") as stream:
+        stream.write(("socket" if socket_route else "tcp") + "\n")
+
 def applied():
     return sum(1 for line in events.read_text().splitlines() if line.startswith("migration:")) == 3
 
@@ -42,6 +50,7 @@ def grants_applied():
 if "-e" not in sys.argv:
     sql = sys.stdin.read()
     if "GRANT EXECUTE" in sql:
+        root_route()
         target = "BALBU_TECH_TEST_LAB" if "BALBU_TECH_TEST_LAB" in sql else "BALBU_TECH"
         event("grant:" + target)
         if case == "grant_failure" and sql.startswith("GRANT EXECUTE"):
@@ -60,7 +69,14 @@ if "-e" not in sys.argv:
     sys.exit(0)
 
 query = sys.argv[sys.argv.index("-e") + 1]
-if query == "SELECT CURRENT_USER()":
+if "@@port" in query and "@@datadir" in query:
+    root_route()
+    if case == "wrong_root_target":
+        print("3306|/tmp/not-the-lab")
+    else:
+        lab_data = Path(os.environ["HOME"]) / ".local/share/balbutech-lab/data"
+        print(f"3310|{lab_data}")
+elif query == "SELECT CURRENT_USER()":
     print("balbu_admin@localhost")
 elif query.startswith("SHOW GRANTS FOR CURRENT_USER()"):
     db = os.environ.get("DB_NAME", "BALBU_TECH_TEST_LAB")
@@ -87,11 +103,13 @@ elif "LOCATE('SP_EXIGIR_PERMISO('" in query:
 elif "PERMISO_POR_RUTINA" in query and "CREDITO_POLITICAS" in query:
     print("2|1|2")
 elif "mysql.user" in query and "balbu_app" in query:
+    root_route()
     if "COUNT(*)" in query:
         print("2")
     else:
         print("localhost\n%")
 elif "mysql.procs_priv" in query and "45_SP_CREAR_PROMOCION_V3" in query:
+    root_route()
     print("8" if grants_applied() or case == "already_applied" else "0")
 elif "TURNO_CAJA" in query:
     print("1" if case == "open_shift" else "0")
@@ -122,7 +140,7 @@ exec /usr/bin/python3 "$@"
 
 
 class DeploymentTest(unittest.TestCase):
-    def run_case(self, case, overrides=None):
+    def run_case(self, case, overrides=None, create_lab_socket=True):
         temporary = tempfile.TemporaryDirectory(prefix="promociones-venta-offline-")
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -133,6 +151,13 @@ class DeploymentTest(unittest.TestCase):
         bin_dir.mkdir()
         shutil.copyfile(PASS_SOURCE, db / "pase-promociones-venta.sh")
         (root / "events").write_text("")
+        (root / "routes").write_text("")
+        if create_lab_socket:
+            lab_socket = root / ".local/share/balbutech-lab/run/mariadb.sock"
+            lab_socket.parent.mkdir(parents=True)
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listener.bind(str(lab_socket))
+            listener.close()
         for name in MIGRATIONS:
             (migrations / (name + ".sql")).write_text("-- " + name.replace("2027-01-08-promocion-descuento", "T1 promociones-venta").replace("2027-01-09-venta-promocion", "T1b promociones-venta").replace("2027-01-10-promos-venta-carrito", "T3 promociones-venta") + "\n")
             (migrations / (name + "-grants.sql")).write_text("GRANT EXECUTE ON PROCEDURE BALBU_TECH.sample TO 'balbu_app'@'localhost';\n")
@@ -168,6 +193,27 @@ class DeploymentTest(unittest.TestCase):
         self.assertNotIn("BALBU_TECH.", "\n".join(events))
         output = next(root.glob("pase-promociones-venta-*"))
         self.assertTrue(next(output.glob("respaldo-*.sql")).exists())
+
+    def test_lab_root_queries_and_grants_use_local_socket(self):
+        root, result, events = self.run_case("normal")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        routes = (root / "routes").read_text().splitlines()
+        self.assertGreater(len(routes), 0)
+        self.assertEqual(set(routes), {"socket"})
+
+    def test_missing_lab_socket_stops_before_connecting(self):
+        root, result, events = self.run_case("normal", create_lab_socket=False)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("socket local del laboratorio", result.stdout)
+        self.assertEqual(events, [])
+
+    def test_wrong_lab_socket_target_stops_before_backup_or_writes(self):
+        root, result, events = self.run_case("wrong_root_target")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("socket root no corresponde al laboratorio", result.stdout)
+        self.assertFalse(any(event.startswith("migration:") for event in events))
+        output = next(root.glob("pase-promociones-venta-*"))
+        self.assertEqual(list(output.glob("respaldo-*.sql")), [])
 
     def test_partial_state_stops_before_backup_or_writes(self):
         root, result, events = self.run_case("partial")

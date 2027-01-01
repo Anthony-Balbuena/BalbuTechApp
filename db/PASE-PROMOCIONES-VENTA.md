@@ -25,14 +25,25 @@ La prueba offline no conecta a MariaDB:
 python3 db/test-pase-promociones-venta-offline.py
 ```
 
-El pase solo permite un ensayo de base de datos en `127.0.0.1:3310/BALBU_TECH_TEST_LAB`. Si el laboratorio está preparado para ejecutar el lote pendiente, el dueño puede usar el mecanismo protegido de variables de entorno del entorno de pruebas y estos selectores no secretos:
+El pase solo permite un ensayo de base de datos en `127.0.0.1:3310/BALBU_TECH_TEST_LAB`. En modo laboratorio, la ruta de grants usa el socket local `$HOME/.local/share/balbutech-lab/run/mariadb.sock` y comprueba que corresponde al servidor en el directorio `$HOME/.local/share/balbutech-lab/data` escuchando en el puerto 3310; no intenta autenticar `root` por TCP.
+
+Para esta instalación local, los scripts del laboratorio guardan el secreto de root en `credentials.env`. En la terminal protegida, cargalo sin imprimirlo:
+
+```bash
+set +x
+set -a
+. "$HOME/.local/share/balbutech-lab/credentials.env"
+set +a
+```
+
+Con `DB_ADMIN_PASSWORD` ya disponible en el entorno protegido y el secreto de root cargado desde el archivo del laboratorio, ejecutá los selectores no secretos:
 
 ```bash
 PASE_ENSAYO=1 DB_HOST=127.0.0.1 DB_PORT=3310 DB_NAME=BALBU_TECH_TEST_LAB GRANTS_VIA=clave \
   bash db/pase-promociones-venta.sh
 ```
 
-`DB_ADMIN_PASSWORD` y `DB_ROOT_PASSWORD` deben estar disponibles como variables de entorno protegidas; no las agregues a esa línea. Si el lote ya está aplicado o quedó a medias, el pase se detiene: no borres ni restaures la base de laboratorio para forzar un ensayo.
+No agregues contraseñas a esa línea. Si el lote ya está aplicado o quedó a medias, el pase se detiene: no borres ni restaures la base de laboratorio para forzar un ensayo.
 
 Las pruebas funcionales existentes de T1/T1b/T3 también deben apuntar explícitamente solo a `BALBU_TECH_TEST_LAB`. Con `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_ADMIN_USER` y `DB_ADMIN_PASSWORD` ya configurados en el entorno protegido, ejecutá:
 
