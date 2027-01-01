@@ -11,8 +11,9 @@ y se recrea. Antes de tocar nada se guarda un dump de los originales.
 
 Uso (dentro del contenedor app):
     python3 db/injectar-guardas.py BALBU_TECH_TEST [--aplicar]
+    python3 db/injectar-guardas.py BALBU_TECH_TEST --solo-rutinas SP_A,SP_B [--aplicar]
 
-Sin --aplicar solo informa que haria.
+Sin --solo-rutinas conserva el alcance global existente. Sin --aplicar solo informa.
 """
 import os
 import re
@@ -21,10 +22,26 @@ import sys
 import tempfile
 
 DB = sys.argv[1] if len(sys.argv) > 1 else ""
-APLICAR = "--aplicar" in sys.argv
+ARGUMENTOS = sys.argv[2:]
+APLICAR = "--aplicar" in ARGUMENTOS
+RUTINAS_SOLO = None
 if not DB:
-    print("Falta el esquema. Uso: python3 db/injectar-guardas.py BALBU_TECH_TEST [--aplicar]")
+    print("Falta el esquema. Uso: python3 db/injectar-guardas.py BALBU_TECH_TEST [--solo-rutinas SP_A,SP_B] [--aplicar]")
     sys.exit(1)
+if "--solo-rutinas" in ARGUMENTOS:
+    if ARGUMENTOS.count("--solo-rutinas") != 1:
+        print("ERROR: --solo-rutinas solo se permite una vez")
+        sys.exit(1)
+    indice = ARGUMENTOS.index("--solo-rutinas")
+    if indice + 1 >= len(ARGUMENTOS) or ARGUMENTOS[indice + 1] == "--aplicar":
+        print("ERROR: --solo-rutinas requiere una lista separada por comas")
+        sys.exit(1)
+    valores = ARGUMENTOS[indice + 1].split(",")
+    if (not valores or any(not re.fullmatch(r"[A-Za-z0-9_]+", nombre) for nombre in valores)
+            or len(set(valores)) != len(valores)):
+        print("ERROR: --solo-rutinas requiere nombres válidos, únicos y separados por comas")
+        sys.exit(1)
+    RUTINAS_SOLO = valores
 
 HOST = os.environ.get("DB_HOST", "db")
 PORT = os.environ.get("DB_PORT", "3306")
@@ -68,7 +85,19 @@ def rutinas():
     if out.returncode != 0:
         print("ERROR consultando rutinas:\n" + out.stderr)
         sys.exit(1)
-    return [l.strip() for l in out.stdout.splitlines() if l.strip()]
+    disponibles = [l.strip() for l in out.stdout.splitlines() if l.strip()]
+    if RUTINAS_SOLO is None:
+        return disponibles
+    prohibidas = sorted(set(RUTINAS_SOLO) & EXCLUIR)
+    if prohibidas:
+        print("ERROR: --solo-rutinas incluye rutinas excluidas: " + ", ".join(prohibidas))
+        sys.exit(1)
+    faltantes = sorted(set(RUTINAS_SOLO) - set(disponibles))
+    if faltantes:
+        print("ERROR: rutinas solicitadas no existen en el esquema " + DB + ": " + ", ".join(faltantes))
+        sys.exit(1)
+    seleccionadas = set(RUTINAS_SOLO)
+    return [nombre for nombre in disponibles if nombre in seleccionadas]
 
 
 def crear(nombre):
@@ -179,7 +208,10 @@ def aplicar_bloque(sql):
 
 
 nombres = rutinas()
-print(f"{DB}: {len(nombres)} procedimientos encontrados")
+if RUTINAS_SOLO is None:
+    print(f"{DB}: {len(nombres)} procedimientos encontrados")
+else:
+    print(f"{DB}: {len(nombres)} procedimientos seleccionados por --solo-rutinas")
 
 originales = []
 parcheados = []

@@ -26,6 +26,25 @@ MIGRACIONES=(
   2027-01-09-venta-promocion.sql
   2027-01-10-promos-venta-carrito.sql
 )
+GUARDAS_T1_T3=(
+  45_SP_VALIDAR_DESCUENTO_PROMOCION
+  45_SP_CREAR_PROMOCION_INTERNA
+  45_SP_EDITAR_PROMOCION_INTERNA
+  45_SP_CREAR_PROMOCION_V2
+  45_SP_EDITAR_PROMOCION_V2
+  45_SP_CREAR_PROMOCION_V3
+  45_SP_EDITAR_PROMOCION_V3
+  45_SP_CREAR_PROMOCION
+  45_SP_EDITAR_PROMOCION
+  45_SP_LISTAR_PROMOCIONES
+  45_SP_LEER_PROMOCION
+  SP_AGREGAR_DETALLE_VENTA_INTERNA
+  SP_AGREGAR_DETALLE_VENTA
+  SP_AGREGAR_DETALLE_VENTA_PROMO
+  SP_REGISTRAR_DEVOLUCION
+  45_SP_PUEDE_CAMBIAR_PROMOCION
+  45_SP_LISTAR_PROMOS_VENTA_PRODUCTO
+)
 
 PENDIENTE='0|0|0|0|0|0|0|0|0|0'
 APLICADO='2|1|3|3|2|1|1|2|2|1'
@@ -98,10 +117,25 @@ estado_grants() {
   root_sql "SELECT COUNT(*) FROM mysql.procs_priv WHERE User='$DB_APP_USER' AND Db='$DB_NAME' AND Host IN ('localhost','%') AND Routine_type='PROCEDURE' AND Proc_priv LIKE '%Execute%' AND Routine_name IN ('45_SP_CREAR_PROMOCION_V3','45_SP_EDITAR_PROMOCION_V3','SP_AGREGAR_DETALLE_VENTA_PROMO','45_SP_LISTAR_PROMOS_VENTA_PRODUCTO')"
 }
 
+guardas_t1_t3_csv() {
+  local IFS=,
+  printf '%s' "${GUARDAS_T1_T3[*]}"
+}
+
+guardas_t1_t3_sql() {
+  local rutina
+  local -a valores=()
+  for rutina in "${GUARDAS_T1_T3[@]}"; do valores+=("'$rutina'"); done
+  local IFS=,
+  printf '%s' "${valores[*]}"
+}
+
 alcance_guardas() {
+  local rutinas_sql
+  rutinas_sql=$(guardas_t1_t3_sql)
   sqla "SELECT CONCAT(
     (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME NOT IN ('SP_EXIGIR_PERMISO','SP_LOGIN_PARAMETROS','SP_LOGIN_AUTENTICAR','SP_CERRAR_SESION_SERVIDOR','SP_REGISTRAR_ACCESO','SP_ESTADO_BLOQUEO_LOGIN','SP_MOVER_STOCK') AND LOCATE('SP_EXIGIR_PERMISO(', COALESCE(ROUTINE_DEFINITION,''))=0), '|',
-    (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ('45_SP_VALIDAR_DESCUENTO_PROMOCION','45_SP_CREAR_PROMOCION_INTERNA','45_SP_EDITAR_PROMOCION_INTERNA','45_SP_CREAR_PROMOCION_V2','45_SP_EDITAR_PROMOCION_V2','45_SP_CREAR_PROMOCION_V3','45_SP_EDITAR_PROMOCION_V3','45_SP_CREAR_PROMOCION','45_SP_EDITAR_PROMOCION','45_SP_LISTAR_PROMOCIONES','45_SP_LEER_PROMOCION','SP_AGREGAR_DETALLE_VENTA_INTERNA','SP_AGREGAR_DETALLE_VENTA','SP_AGREGAR_DETALLE_VENTA_PROMO','SP_REGISTRAR_DEVOLUCION','45_SP_PUEDE_CAMBIAR_PROMOCION','45_SP_LISTAR_PROMOS_VENTA_PRODUCTO') AND LOCATE('SP_EXIGIR_PERMISO(', COALESCE(ROUTINE_DEFINITION,''))=0))"
+    (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ($rutinas_sql) AND LOCATE('SP_EXIGIR_PERMISO(', COALESCE(ROUTINE_DEFINITION,''))=0))"
 }
 
 huella_detalles() {
@@ -193,9 +227,9 @@ preflight() {
   log "Cuentas de app y turnos de caja: OK"
   alcance=$(alcance_guardas) || fallo "no se pudo comprobar el alcance de injectar-guardas"
   IFS='|' read -r guardas_totales guardas_lote <<< "$alcance"
-  [ -n "$guardas_totales" ] && [ -n "$guardas_lote" ] || fallo "resultado inválido al comprobar el alcance de injectar-guardas"
-  [ "$guardas_totales" = "$guardas_lote" ] || fallo "injectar-guardas también tocaría rutinas fuera de T1–T3 (sin guarda=$guardas_totales; lote=$guardas_lote)"
-  log "injectar-guardas: alcance previo limitado al lote T1–T3 ($guardas_lote)"
+  [[ "$guardas_totales" =~ ^[0-9]+$ && "$guardas_lote" =~ ^[0-9]+$ ]] || fallo "resultado inválido al comprobar el alcance de injectar-guardas"
+  [ "$guardas_totales" -ge "$guardas_lote" ] || fallo "conteo inconsistente al comprobar el alcance de injectar-guardas"
+  log "injectar-guardas: alcance limitado al lote T1–T3 (sin guarda=$guardas_lote; fuera del lote=$((guardas_totales - guardas_lote)))"
 
   mariadb-dump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" --single-transaction \
     --routines --triggers --events --no-data --default-character-set=utf8mb4 \
@@ -208,6 +242,7 @@ preflight() {
 
   DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_ADMIN_USER="$DB_ADMIN_USER" \
     DB_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD" python3 db/injectar-guardas.py "$DB_NAME" \
+    --solo-rutinas "$(guardas_t1_t3_csv)" \
     > "$PASE_DIR/pf-guardas.log" 2>&1 || fallo "injectar-guardas.py en modo informe falló; ver $PASE_DIR/pf-guardas.log"
   log "injectar-guardas.py en modo informe: OK"
   confirmar_app_cerrada
@@ -231,7 +266,9 @@ verificar_final() {
   [ "$esquema" = "$APLICADO" ] || { echo "estado final de esquema inesperado: $esquema"; return 1; }
   grants=$(estado_grants) || return 1
   [ "$grants" = 8 ] || { echo "EXECUTE de balbu_app en rutinas públicas nuevas: $grants de 8"; return 1; }
-  guardas=$(sqla "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ('45_SP_VALIDAR_DESCUENTO_PROMOCION','45_SP_CREAR_PROMOCION_INTERNA','45_SP_EDITAR_PROMOCION_INTERNA','45_SP_CREAR_PROMOCION_V2','45_SP_EDITAR_PROMOCION_V2','45_SP_CREAR_PROMOCION_V3','45_SP_EDITAR_PROMOCION_V3','45_SP_CREAR_PROMOCION','45_SP_EDITAR_PROMOCION','45_SP_LISTAR_PROMOCIONES','45_SP_LEER_PROMOCION','SP_AGREGAR_DETALLE_VENTA_INTERNA','SP_AGREGAR_DETALLE_VENTA','SP_AGREGAR_DETALLE_VENTA_PROMO','SP_REGISTRAR_DEVOLUCION','45_SP_PUEDE_CAMBIAR_PROMOCION','45_SP_LISTAR_PROMOS_VENTA_PRODUCTO') AND LOCATE('SP_EXIGIR_PERMISO(', ROUTINE_DEFINITION) > 0") || return 1
+  local rutinas_sql
+  rutinas_sql=$(guardas_t1_t3_sql)
+  guardas=$(sqla "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$DB_NAME' AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME IN ($rutinas_sql) AND LOCATE('SP_EXIGIR_PERMISO(', ROUTINE_DEFINITION) > 0") || return 1
   [ "$guardas" = 17 ] || { echo "guardas SP_EXIGIR_PERMISO en rutinas modificadas: $guardas de 17"; return 1; }
   permisos=$(sqla "SELECT CONCAT(
       (SELECT COUNT(*) FROM PERMISO_POR_RUTINA WHERE RUTINA IN ('45_SP_CREAR_PROMOCION_V3','45_SP_EDITAR_PROMOCION_V3') AND PERMISO='CREDITO_POLITICAS' AND EXIGIR=1), '|',
@@ -280,11 +317,12 @@ main() {
   done
   guardas_scope=$(alcance_guardas) || fallo "no se pudo comprobar el alcance de injectar-guardas"
   IFS='|' read -r guardas_totales guardas_lote <<< "$guardas_scope"
-  [ -n "$guardas_totales" ] && [ -n "$guardas_lote" ] || fallo "resultado inválido al comprobar el alcance de injectar-guardas"
-  [ "$guardas_totales" = "$guardas_lote" ] || fallo "injectar-guardas modificaría rutinas fuera de T1–T3 (sin guarda=$guardas_totales; lote=$guardas_lote)"
-  log "injectar-guardas: solo quedan rutinas sin guarda dentro del lote T1–T3 ($guardas_lote)"
+  [[ "$guardas_totales" =~ ^[0-9]+$ && "$guardas_lote" =~ ^[0-9]+$ ]] || fallo "resultado inválido al comprobar el alcance de injectar-guardas"
+  [ "$guardas_totales" -ge "$guardas_lote" ] || fallo "conteo inconsistente al comprobar el alcance de injectar-guardas"
+  log "injectar-guardas: lote T1–T3 limitado (sin guarda=$guardas_lote; fuera del lote=$((guardas_totales - guardas_lote)))"
   DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_ADMIN_USER="$DB_ADMIN_USER" \
-    DB_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD" python3 db/injectar-guardas.py "$DB_NAME" --aplicar \
+    DB_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD" python3 db/injectar-guardas.py "$DB_NAME" \
+    --solo-rutinas "$(guardas_t1_t3_csv)" --aplicar \
     > "$PASE_DIR/guardas.log" 2>&1 || fallo "injectar-guardas.py --aplicar falló"
   log "Guardas de permisos aplicadas"
 

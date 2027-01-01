@@ -19,10 +19,11 @@ No pongas contraseñas en la línea de comandos, el historial del shell ni este 
 
 ## Ensayo seguro
 
-La prueba offline no conecta a MariaDB:
+Las pruebas offline no conectan a MariaDB:
 
 ```bash
 python3 db/test-pase-promociones-venta-offline.py
+python3 db/test-injectar-guardas-scope-offline.py
 ```
 
 El pase solo permite un ensayo de base de datos en `127.0.0.1:3310/BALBU_TECH_TEST_LAB`. En modo laboratorio, la ruta de grants usa el socket local `$HOME/.local/share/balbutech-lab/run/mariadb.sock` y comprueba que corresponde al servidor en el directorio `$HOME/.local/share/balbutech-lab/data` escuchando en el puerto 3310; no intenta autenticar `root` por TCP.
@@ -61,10 +62,10 @@ Nunca corras esas pruebas contra `BALBU_TECH`.
 | 1 | `db/migraciones/2027-01-08-promocion-descuento.sql` | Tipo/valor de descuento y rutinas V3 de promoción. |
 | 2 | `db/migraciones/2027-01-09-venta-promocion.sql` | Descuento unitario y promoción guardada en la línea de venta. |
 | 3 | `db/migraciones/2027-01-10-promos-venta-carrito.sql` | Selector de promociones aplicables en el carrito de contado. |
-| 4 | `db/injectar-guardas.py` | Reinyecta guardas después de reemplazar rutinas. |
+| 4 | `db/injectar-guardas.py` | Reinyecta guardas solo en las 17 rutinas del lote, mediante `--solo-rutinas`; sin esa opción conserva el alcance global usado por los otros pases. |
 | 5 | Los tres archivos `*-grants.sql` del lote | Otorga `EXECUTE` solo a las rutinas públicas nuevas, para `balbu_app@localhost` y `balbu_app@%`. En el laboratorio el pase adapta el nombre de esquema al destino de ensayo. |
 
-Antes de escribir, el preflight exige conexión administrativa con `ALL PRIVILEGES` sobre la base, las dos cuentas `balbu_app` esperadas, cero turnos abiertos, dump de prueba disponible, estado completamente pendiente y confirmación de app cerrada. También comprueba que `injectar-guardas.py` no alcanzaría rutinas ajenas al lote. Cualquier estado parcial, ya aplicado o con guardas fuera de alcance detiene el pase sin ejecutar migraciones.
+Antes de escribir, el preflight exige conexión administrativa con `ALL PRIVILEGES` sobre la base, las dos cuentas `balbu_app` esperadas, cero turnos abiertos, dump de prueba disponible, estado completamente pendiente y confirmación de app cerrada. El pase entrega explícitamente a `injectar-guardas.py` la lista de las 17 rutinas T1–T3; rutinas no incluidas quedan fuera aunque no tengan guarda. El inyector mantiene su comportamiento global cuando otros pases no especifican `--solo-rutinas`. Cualquier estado parcial, ya aplicado o una rutina objetivo faltante detiene el pase sin ejecutar migraciones.
 
 Después de respaldar la base completa en un directorio privado (`umask 077`, permisos `0700`), aplica los archivos en el orden mostrado y verifica estructura, mapa de permisos, guardas, los ocho grants públicos esperados, cantidad de promociones y huella agregada de las líneas de venta (cantidad e importes). El respaldo y los logs quedan en el directorio privado `~/pase-promociones-venta-<fecha>-<pid>/`.
 
