@@ -430,6 +430,21 @@ class DeploymentTest(unittest.TestCase):
         self.assertNotIn("guards:apply", events)
         self.assertNotIn("grant:BALBU_TECH_TEST_LAB", events)
 
+    def test_failure_removes_option_files_and_never_prints_secret(self):
+        secret = "s3cret-must-not-leak"
+        root, result, _ = self.run_case("migration_failure", {
+            "DB_ADMIN_PASSWORD": secret, "DB_ROOT_PASSWORD": secret,
+        })
+        self.assertEqual(result.returncode, 1, result.stdout)
+        auth_events = (root / "auth_events").read_text().splitlines()
+        paths = [Path(line.split(":", 1)[1]) for line in auth_events if line.startswith("client-option-file-path:")]
+        self.assertTrue(paths)
+        self.assertTrue(all(not path.exists() for path in paths))
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        logs = list(root.glob("pase-promociones-venta-*/*.log"))
+        self.assertTrue(logs)
+        self.assertTrue(all(secret not in log.read_text() for log in logs))
+
 
 if __name__ == "__main__":
     unittest.main()

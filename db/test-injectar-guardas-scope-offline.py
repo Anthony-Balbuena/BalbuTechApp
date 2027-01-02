@@ -50,6 +50,8 @@ if option_arg:
 else:
     record("client-option-file:missing")
 
+if os.environ.get("FAKE_CLIENT_FAIL"):
+    sys.exit(1)
 if "-e" in sys.argv:
     query = sys.argv[sys.argv.index("-e") + 1]
     record("query:" + query)
@@ -113,6 +115,18 @@ class GuardInjectionScopeTest(unittest.TestCase):
         self.assertNotIn("client-env-admin-password:present", events)
         self.assertNotIn("client-argv-password:present", events)
         paths = [Path(line.split(":", 1)[1]) for line in events if line.startswith("client-option-file-path:")]
+        self.assertTrue(paths)
+        self.assertTrue(all(not path.exists() for path in paths))
+
+    def test_client_failure_removes_option_file_and_never_prints_secret(self):
+        secret = "s3cret-must-not-leak"
+        self.env["DB_ADMIN_PASSWORD"] = secret
+        self.env["FAKE_CLIENT_FAIL"] = "1"
+        result = self.run_injector()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+        paths = [Path(line.split(":", 1)[1]) for line in self.events().splitlines()
+                 if line.startswith("client-option-file-path:")]
         self.assertTrue(paths)
         self.assertTrue(all(not path.exists() for path in paths))
 
