@@ -25,12 +25,30 @@ FUTURE_ROUTINES = (
 CLIENT = r'''#!/usr/bin/env python3
 import os
 from pathlib import Path
+import stat
 import sys
 
 events = Path(os.environ["FAKE_EVENTS"])
 def record(text):
     with events.open("a", encoding="utf-8") as stream:
         stream.write(text + "\n")
+
+option_arg = next((arg.split("=", 1)[1] for arg in sys.argv[1:]
+                   if arg.startswith("--defaults-extra-file=")), None)
+record("client-env-mysql-pwd:" + ("present" if "MYSQL_PWD" in os.environ else "absent"))
+record("client-env-admin-password:" + ("present" if "DB_ADMIN_PASSWORD" in os.environ else "absent"))
+record("client-argv-password:" + ("present" if any(
+    arg.startswith("-p") and not arg.startswith("--") for arg in sys.argv[1:]
+) else "absent"))
+if option_arg:
+    options_path = Path(option_arg)
+    record("client-option-file-mode:" + format(stat.S_IMODE(options_path.stat().st_mode), "04o"))
+    record("client-option-file-password:" + (
+        "present" if 'password="fake-only"' in options_path.read_text(encoding="utf-8") else "absent"
+    ))
+    record("client-option-file-path:" + str(options_path))
+else:
+    record("client-option-file:missing")
 
 if "-e" in sys.argv:
     query = sys.argv[sys.argv.index("-e") + 1]
@@ -83,6 +101,48 @@ class GuardInjectionScopeTest(unittest.TestCase):
 
     def events(self):
         return self.events_path.read_text(encoding="utf-8")
+
+    def test_mariadb_password_uses_private_temporary_option_file(self):
+        self.env["MYSQL_PWD"] = "must-not-reach-client"
+        result = self.run_injector()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        events = self.events().splitlines()
+        self.assertIn("client-option-file-mode:0600", events)
+        self.assertIn("client-option-file-password:present", events)
+        self.assertNotIn("client-env-mysql-pwd:present", events)
+        self.assertNotIn("client-env-admin-password:present", events)
+        self.assertNotIn("client-argv-password:present", events)
+        paths = [Path(line.split(":", 1)[1]) for line in events if line.startswith("client-option-file-path:")]
+        self.assertTrue(paths)
+        self.assertTrue(all(not path.exists() for path in paths))
+
+    def test_uses_callers_private_option_file_without_owning_cleanup(self):
+        option_file = self.root / "client.cnf"
+        option_file.write_text('[client]\npassword="fake-only"\n', encoding="utf-8")
+        option_file.chmod(0o600)
+        self.env.pop("DB_ADMIN_PASSWORD")
+        self.env["DB_ADMIN_CLIENT_FILE"] = str(option_file)
+        self.env["MYSQL_PWD"] = "must-not-reach-client"
+        result = self.run_injector()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        events = self.events().splitlines()
+        self.assertIn("client-option-file-password:present", events)
+        self.assertIn("client-option-file-path:" + str(option_file), events)
+        self.assertNotIn("client-env-mysql-pwd:present", events)
+        self.assertNotIn("client-env-admin-password:present", events)
+        self.assertNotIn("client-argv-password:present", events)
+        self.assertTrue(option_file.exists())
+
+    def test_insecure_callers_option_file_fails_before_database_access(self):
+        option_file = self.root / "insecure.cnf"
+        option_file.write_text('[client]\npassword="fake-only"\n', encoding="utf-8")
+        option_file.chmod(0o644)
+        self.env.pop("DB_ADMIN_PASSWORD")
+        self.env["DB_ADMIN_CLIENT_FILE"] = str(option_file)
+        result = self.run_injector()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("0600", result.stdout)
+        self.assertEqual(self.events(), "")
 
     def test_default_dry_run_keeps_global_selection(self):
         result = self.run_injector()

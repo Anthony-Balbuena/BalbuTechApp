@@ -51,15 +51,41 @@ GUARDAS_T1_T3_FUTURAS = (
 CLIENT = r'''#!/usr/bin/env python3
 import os
 from pathlib import Path
+import stat
 import sys
 
 root = Path(os.environ["FAKE_STATE"])
 case = os.environ["FAKE_CASE"]
 events = root / "events"
+auth_events = root / "auth_events"
 
 def event(name):
     with events.open("a") as stream:
         stream.write(name + "\n")
+
+def auth_event(name):
+    with auth_events.open("a") as stream:
+        stream.write(name + "\n")
+
+def record_auth():
+    auth_event("client-env-mysql-pwd:" + ("present" if "MYSQL_PWD" in os.environ else "absent"))
+    auth_event("client-env-admin-password:" + ("present" if "DB_ADMIN_PASSWORD" in os.environ else "absent"))
+    auth_event("client-env-root-password:" + ("present" if "DB_ROOT_PASSWORD" in os.environ else "absent"))
+    option_arg = next((arg for arg in sys.argv[1:] if arg.startswith((
+        "--defaults-extra-file=", "--defaults-file="
+    ))), None)
+    if not option_arg:
+        auth_event("client-option-file:missing")
+        return
+    option_path = Path(option_arg.split("=", 1)[1])
+    auth_event("client-option-file-first:" + ("yes" if option_arg == sys.argv[1] else "no"))
+    auth_event("client-option-file-mode:" + format(stat.S_IMODE(option_path.stat().st_mode), "04o"))
+    auth_event("client-option-file-password:" + (
+        "present" if 'password="fake-only"' in option_path.read_text() else "absent"
+    ))
+    auth_event("client-option-file-path:" + str(option_path))
+
+record_auth()
 
 def root_route():
     socket_route = "--protocol=socket" in sys.argv and any(
@@ -146,6 +172,30 @@ else:
 '''
 
 DUMP = r'''#!/usr/bin/env bash
+if [[ "${MYSQL_PWD+x}" == x ]]; then
+  printf '%s\n' 'dump-env-mysql-pwd:present' >> "$FAKE_STATE/auth_events"
+else
+  printf '%s\n' 'dump-env-mysql-pwd:absent' >> "$FAKE_STATE/auth_events"
+fi
+if [[ "${DB_ADMIN_PASSWORD+x}" == x ]]; then
+  printf '%s\n' 'dump-env-admin-password:present' >> "$FAKE_STATE/auth_events"
+else
+  printf '%s\n' 'dump-env-admin-password:absent' >> "$FAKE_STATE/auth_events"
+fi
+option_arg="${1:-}"
+if [[ "$option_arg" == --defaults-extra-file=* ]]; then
+  option_file="${option_arg#*=}"
+  printf '%s\n' 'dump-option-file-first:yes' >> "$FAKE_STATE/auth_events"
+  printf 'dump-option-file-mode:%s\n' "$(stat -c '%a' "$option_file")" >> "$FAKE_STATE/auth_events"
+  if grep -Fq 'password="fake-only"' "$option_file"; then
+    printf '%s\n' 'dump-option-file-password:present' >> "$FAKE_STATE/auth_events"
+  else
+    printf '%s\n' 'dump-option-file-password:absent' >> "$FAKE_STATE/auth_events"
+  fi
+  printf 'client-option-file-path:%s\n' "$option_file" >> "$FAKE_STATE/auth_events"
+else
+  printf '%s\n' 'dump-option-file:missing' >> "$FAKE_STATE/auth_events"
+fi
 if [[ " $* " == *" --no-data "* ]]; then
   printf '%s\n' '-- Dump completed'
 else
@@ -155,7 +205,31 @@ fi
 '''
 
 PYTHON = r'''#!/usr/bin/env bash
+if [[ "${1:-}" == "-c" ]]; then
+  [[ "${MYSQL_PWD+x}" == x ]] && printf '%s\n' 'writer-env-mysql-pwd:present' >> "$FAKE_STATE/auth_events" || printf '%s\n' 'writer-env-mysql-pwd:absent' >> "$FAKE_STATE/auth_events"
+  [[ "${DB_ADMIN_PASSWORD+x}" == x ]] && printf '%s\n' 'writer-env-admin-password:present' >> "$FAKE_STATE/auth_events" || printf '%s\n' 'writer-env-admin-password:absent' >> "$FAKE_STATE/auth_events"
+  [[ "${DB_ROOT_PASSWORD+x}" == x ]] && printf '%s\n' 'writer-env-root-password:present' >> "$FAKE_STATE/auth_events" || printf '%s\n' 'writer-env-root-password:absent' >> "$FAKE_STATE/auth_events"
+  [[ "${DB_CLIENT_FILE_PASSWORD+x}" == x ]] && printf '%s\n' 'writer-env-client-file-password:present' >> "$FAKE_STATE/auth_events" || printf '%s\n' 'writer-env-client-file-password:absent' >> "$FAKE_STATE/auth_events"
+  if [[ " $* " == *"fake-only"* ]]; then
+    printf '%s\n' 'writer-argv-password:present' >> "$FAKE_STATE/auth_events"
+  else
+    printf '%s\n' 'writer-argv-password:absent' >> "$FAKE_STATE/auth_events"
+  fi
+fi
 if [[ "${1:-}" == "db/injectar-guardas.py" ]]; then
+  [[ "${MYSQL_PWD+x}" == x ]] && printf '%s\n' 'guard-env-mysql-pwd:present' >> "$FAKE_STATE/auth_events" || printf '%s\n' 'guard-env-mysql-pwd:absent' >> "$FAKE_STATE/auth_events"
+  [[ "${DB_ADMIN_PASSWORD+x}" == x ]] && printf '%s\n' 'guard-env-admin-password:present' >> "$FAKE_STATE/auth_events" || printf '%s\n' 'guard-env-admin-password:absent' >> "$FAKE_STATE/auth_events"
+  if [[ -n "${DB_ADMIN_CLIENT_FILE:-}" && -f "$DB_ADMIN_CLIENT_FILE" ]]; then
+    printf 'client-option-file-path:%s\n' "$DB_ADMIN_CLIENT_FILE" >> "$FAKE_STATE/auth_events"
+    printf 'guard-option-file-mode:%s\n' "$(stat -c '%a' "$DB_ADMIN_CLIENT_FILE")" >> "$FAKE_STATE/auth_events"
+    if grep -Fq 'password="fake-only"' "$DB_ADMIN_CLIENT_FILE"; then
+      printf '%s\n' 'guard-option-file-password:present' >> "$FAKE_STATE/auth_events"
+    else
+      printf '%s\n' 'guard-option-file-password:absent' >> "$FAKE_STATE/auth_events"
+    fi
+  else
+    printf '%s\n' 'guard-option-file:missing' >> "$FAKE_STATE/auth_events"
+  fi
   mode=dry
   [[ " $* " == *" --aplicar "* ]] && mode=apply
   if [[ " $* " == *" --solo-rutinas "* ]]; then
@@ -188,6 +262,7 @@ class DeploymentTest(unittest.TestCase):
         shutil.copyfile(PASS_SOURCE, db / "pase-promociones-venta.sh")
         (root / "events").write_text("")
         (root / "routes").write_text("")
+        (root / "auth_events").write_text("")
         if create_lab_socket:
             lab_socket = root / ".local/share/balbutech-lab/run/mariadb.sock"
             lab_socket.parent.mkdir(parents=True)
@@ -219,7 +294,7 @@ class DeploymentTest(unittest.TestCase):
         return root, result, events
 
     def test_normal_path_orders_migrations_guards_grants_and_targets_lab(self):
-        root, result, events = self.run_case("normal")
+        root, result, events = self.run_case("normal", {"MYSQL_PWD": "stale-env"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("PASE PROMOCIONES-VENTA TERMINADO", result.stdout)
         self.assertEqual(events, [
@@ -233,6 +308,33 @@ class DeploymentTest(unittest.TestCase):
             expected_scope, expected_future,
             expected_scope, "future=<none>",
         ])
+        auth_events = (root / "auth_events").read_text().splitlines()
+        self.assertNotIn("client-env-mysql-pwd:present", auth_events)
+        self.assertNotIn("client-env-admin-password:present", auth_events)
+        self.assertNotIn("client-env-root-password:present", auth_events)
+        self.assertNotIn("writer-env-mysql-pwd:present", auth_events)
+        self.assertNotIn("writer-env-admin-password:present", auth_events)
+        self.assertNotIn("writer-env-root-password:present", auth_events)
+        self.assertNotIn("writer-env-client-file-password:present", auth_events)
+        self.assertNotIn("writer-argv-password:present", auth_events)
+        self.assertNotIn("client-option-file:missing", auth_events)
+        self.assertIn("client-option-file-first:yes", auth_events)
+        self.assertIn("client-option-file-mode:0600", auth_events)
+        self.assertIn("client-option-file-password:present", auth_events)
+        self.assertNotIn("dump-env-mysql-pwd:present", auth_events)
+        self.assertNotIn("dump-env-admin-password:present", auth_events)
+        self.assertNotIn("dump-option-file:missing", auth_events)
+        self.assertNotIn("guard-env-mysql-pwd:present", auth_events)
+        self.assertNotIn("guard-env-admin-password:present", auth_events)
+        self.assertNotIn("guard-option-file:missing", auth_events)
+        self.assertIn("guard-option-file-mode:600", auth_events)
+        self.assertIn("guard-option-file-password:present", auth_events)
+        self.assertIn("dump-option-file-first:yes", auth_events)
+        self.assertIn("dump-option-file-mode:600", auth_events)
+        self.assertIn("dump-option-file-password:present", auth_events)
+        paths = [Path(line.split(":", 1)[1]) for line in auth_events if line.startswith("client-option-file-path:")]
+        self.assertTrue(paths)
+        self.assertTrue(all(not path.exists() for path in paths))
         self.assertNotIn("BALBU_TECH.", "\n".join(events))
         output = next(root.glob("pase-promociones-venta-*"))
         self.assertTrue(next(output.glob("respaldo-*.sql")).exists())
