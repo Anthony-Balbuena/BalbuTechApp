@@ -92,6 +92,10 @@ CALL SP_AGREGAR_DETALLE_VENTA_PROMO(@v1, @pa, 3, @emp, @pm)//
 SELECT IF((SELECT ID_PROMOCION = @pm AND DESCUENTO_UNITARIO = 100.00 AND PORCENTAJE_DESCUENTO = 0.00 AND PRECIO_UNITARIO = 1000.00
            AND SUBTOTAL = 2700.00 AND MONTO_ITBIS = ROUND(2700.00 * @tasa / 100, 2) AND MONTO_GANANCIA = 2700.00 - 1200.00
            FROM DETALLES_VENTA WHERE ID_VENTA = @v1 AND ID_PRODUCTO = @pa), 'OK: monto por unidad', 'FALLO: monto por unidad')//
+-- La lectura de factura devuelve el descuento fijo como ultima columna.
+SELECT 'FACTURA_MONTO_BEGIN'//
+CALL SP_VENTA_LINEAS(@v1)//
+SELECT 'FACTURA_MONTO_END'//
 -- PORCENTAJE (promo de la marca): 2 x 1000 x 90 % = 1800.
 INSERT INTO VENTAS (ESTADO, ID_EMPLEADO, ID_CLIENTE, TOTAL, FACTURA, FECHA) VALUES ('EN_PROCESO', @emp, @cli, 0.00, CONCAT('ZZVP', LEFT(@run, 12)), NOW())//
 SET @v2 = LAST_INSERT_ID()//
@@ -171,6 +175,8 @@ check() { if [[ $2 == "$3" ]]; then echo "OK: $1"; else echo "FALLO: $1 (obtenid
 grep -E '^(OK|FALLO): ' <<<"$out"
 fallos=$((fallos + $(grep -c '^FALLO: ' <<<"$out")))
 check "aserciones SQL" "$(grep -c '^OK: ' <<<"$out")" 14
+factura_monto="$(awk '/^FACTURA_MONTO_BEGIN$/ {capturando=1; next} /^FACTURA_MONTO_END$/ {capturando=0} capturando' <<<"$out")"
+check "factura devuelve descuento unitario MONTO" "$(awk -F '\t' 'NF == 8 && $8 == "100.00" {n++} END {print n+0}' <<<"$factura_monto")" 1
 selector_pa="$(awk '/^SELECTOR_PA_BEGIN$/ {capturando=1; next} /^SELECTOR_PA_END$/ {capturando=0} capturando' <<<"$out")"
 selector_pb="$(awk '/^SELECTOR_PB_BEGIN$/ {capturando=1; next} /^SELECTOR_PB_END$/ {capturando=0} capturando' <<<"$out")"
 check "selector @pa incluye promo de producto y marca" "$(grep -Ec 'ZZ VPRO (MONTO|PCT) ' <<<"$selector_pa" || true)" 2

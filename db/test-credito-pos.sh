@@ -81,8 +81,43 @@ restaurar_selector_promo() {
     SELECTOR_PROMO_DROPPED=0
 }
 
+SELECTOR_FIADO_DROPPED=0
+restaurar_selector_fiado() {
+    local existe cuerpo
+    existe=$(N "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME='45_SP_LISTAR_PROMOS_FIADO_PRODUCTO';") || {
+        echo 'FALLO: no se pudo comprobar el selector de promociones fiadas' >&2; return 1;
+    }
+    if [ "$existe" = 0 ]; then
+        SELECTOR_FIADO_DROPPED=1
+        # Extraer solo este CREATE, no ejecutar las demas rutinas de la migracion.
+        cuerpo=$(awk '
+            /^CREATE PROCEDURE 45_SP_LISTAR_PROMOS_FIADO_PRODUCTO\(/ { n++; dentro=1; print "DELIMITER //" }
+            dentro { print }
+            dentro && /^END \/\/$/ { dentro=0; terminado++; print "DELIMITER ;" }
+            END { if (n != 1 || terminado != 1 || dentro) exit 1 }
+        ' db/migraciones/2027-01-11-promos-venta-fiado.sql) || {
+            echo 'FALLO: no se pudo extraer el selector de promociones fiadas' >&2; return 1;
+        }
+        M <<< "$cuerpo" >/dev/null || {
+            echo 'FALLO: no se pudo recrear el selector de promociones fiadas' >&2; return 1;
+        }
+    elif [ "$existe" != 1 ]; then
+        echo 'FALLO: resultado invalido al comprobar el selector de promociones fiadas' >&2; return 1
+    fi
+    if [ "$SELECTOR_FIADO_DROPPED" = 1 ]; then
+        M < db/migraciones/2027-01-11-promos-venta-fiado-grants.sql >/dev/null || {
+            echo 'FALLO: no se pudieron restaurar los grants del selector fiado' >&2; return 1;
+        }
+    fi
+    existe=$(N "SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() AND ROUTINE_TYPE='PROCEDURE' AND ROUTINE_NAME='45_SP_LISTAR_PROMOS_FIADO_PRODUCTO';") || {
+        echo 'FALLO: no se pudo verificar el selector de promociones fiadas' >&2; return 1;
+    }
+    [ "$existe" = 1 ] || { echo 'FALLO: falta el selector de promociones fiadas tras restaurarlo' >&2; return 1; }
+    SELECTOR_FIADO_DROPPED=0
+}
+
 # Los IDs se asignan inmediatamente al crear cada fila; cero no identifica fixtures.
-cli1=0 cli2=0 promo=0 cashpromo=0 tasa=0
+cli1=0 cli2=0 cli_promo=0 cli_solo_credito=0 promo=0 cashpromo=0 tasa=0 promo_fiado=0 tasa_fiado=0 promo_solo_credito=0 tasa_solo_credito=0
 limpiar_db() {
     # Cada sentencia apunta a una sola fila, para que una FK no frene las otras.
     M >/dev/null <<SQL
@@ -90,10 +125,16 @@ DELIMITER //
 BEGIN NOT ATOMIC
 DECLARE CONTINUE HANDLER FOR 1451 SET @fk_retenida=1;
 DELETE FROM TASAS_CREDITO WHERE ID_TASA=$tasa;
+DELETE FROM TASAS_CREDITO WHERE ID_TASA=$tasa_fiado;
+DELETE FROM TASAS_CREDITO WHERE ID_TASA=$tasa_solo_credito;
+DELETE FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION=$promo_solo_credito;
+DELETE FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION=$promo_fiado;
 DELETE FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION=$promo;
 DELETE FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION=$cashpromo;
 DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE=$cli1;
 DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE=$cli2;
+DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE=$cli_promo;
+DELETE FROM PERFIL_CREDITO_CLIENTE WHERE ID_CLIENTE=$cli_solo_credito;
 END //
 DELIMITER ;
 SQL
@@ -105,6 +146,7 @@ limpiar() {
     trap - EXIT
     trap '' INT TERM
     restaurar_selector_promo || rc=1
+    restaurar_selector_fiado || rc=1
     limpiar_db || { echo 'FALLO: limpieza de fixtures' >&2; rc=1; }
     local turno_error
     if ! turno_error=$(turno_prueba_limpiar 2>&1); then
@@ -146,6 +188,20 @@ fallo() {
     fi
 }
 igual() { if [ "$1" = "$2" ]; then ok "$3"; else fallo "$3" "obtenido '$1', esperado '$2'"; fi; }
+# La factura imprime nombres truncados a 25 columnas; exigir una sola
+# fila del producto dentro de la factura y devolver exclusivamente DESC.
+descuento_factura() {
+    sed 's/\x1b\[[0-9;]*m//g' "$1" | awk -F '|' -v nombre="$2" '
+        /--- FACTURA #/ { factura=1; next }
+        factura && NF == 7 {
+            producto=$1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", producto)
+            if (producto == substr(nombre, 1, 25)) {
+                desc=$4; gsub(/^[[:space:]]+|[[:space:]]+$/, "", desc); n++
+            }
+        }
+        END { if (n == 1) print desc }
+    '
+}
 
 # ---------------------------------------------------------------------------
 # Escenario: dos clientes con cedula, un celular de 30,000 (exento, para que
@@ -177,7 +233,6 @@ cashpromo=$(crear_id "INSERT INTO PROMOCIONES_CREDITO (NOMBRE,FECHA_INICIO,FECHA
 ok "escenario armado (producto #$prod, clientes #$cli1 y #$cli2)"
 
 # Politica sin promo: modulos/45-CREDITO.sql:1002-1009,1097-1112,1135-1140.
-# T4b agregara nuevamente el caso de promocion elegida en fiado.
 politica=$(N "SELECT CONCAT_WS('|', ID_POLITICA, INICIAL_MINIMA_PCT, PLAZO_MAXIMO_MESES, INCREMENTO_TASA_PUNTOS, INCREMENTO_TASA_MESES, CAPACIDAD_PCT, LIMITE_CLIENTE, TOPE_ESTANDAR) FROM POLITICAS_CREDITO WHERE VIGENTE=1;") || { echo 'FALLO: no se pudo leer la politica vigente' >&2; exit 1; }
 [[ -n $politica ]] || { echo 'SKIP: falta politica de credito vigente'; exit 3; }
 IFS='|' read -r politica_id politica_inicial politica_plazo incremento_puntos incremento_meses capacidad_pct limite_general tope_estandar <<< "$politica"
@@ -257,6 +312,18 @@ esperar() {
     return 1
 }
 cerrar_app() { exec 3>&- 2>/dev/null || true; wait "$APP_PID" 2>/dev/null || true; }
+continuar_sin_promo() {
+    local out="$1" veces="${2:-1}" prompt='Promo: numero de linea (Enter = continuar): '
+    for _ in $(seq 1 150); do
+        if [ "$(grep -oF "$prompt" "$out" | wc -l)" -ge "$veces" ]; then
+            escribir '\n'
+            return $?
+        fi
+        sleep 0.2
+    done
+    fallo 'carrito fiado' 'no mostro el prompt de Promo'
+    return 1
+}
 recibir_inicial() {
     local out="$1" recibido="${2:-}"
     esperar "$out" "Monto recibido (Enter = " || { fallo "monto recibido" "no pidio el efectivo entregado"; return 1; }
@@ -299,6 +366,7 @@ cotizacion() {
     fi
     esperar "$out" "Producto: " || return 1
     escribir "$prod\n1\n\n\n"
+    continuar_sin_promo "$out" || return 1
     esperar "$out" "Inicial (RD\$): " || return 1
     if grep -qF 'Descuento % (Enter = 0): ' "$out"; then
         fallo "carrito fiado" "todavia ofrece descuento manual"
@@ -374,6 +442,7 @@ fi
 escribir '0\n0\n0\n'
 cerrar_app
 sed 's/\x1b\[[0-9;]*m//g' "$out1" > "$TMP/caso1.limpio"
+igual "$(descuento_factura "$out1" "ZZ POSCRED CELULAR $sufijo")" '-' 'S13 factura sin descuento muestra guion'
 
 venta1="$(N "SELECT MAX(ID_VENTA) FROM VENTAS WHERE ID_CLIENTE = $cli1;")"
 igual "$(N "SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE = $cli1;")" "1" "S10 una sola venta (la fiada no crea ventas extra)"
@@ -388,10 +457,148 @@ igual "$(N "SELECT CONCAT(COUNT(*), '|', IFNULL(SUM(MONTO), 0), '|', IFNULL(SUM(
 grep -qF "El monto recibido no puede ser menor que la inicial" "$TMP/caso1.limpio" && ok "no acepta efectivo menor que la inicial" || fallo "monto recibido" "acepto menos que la inicial"
 grep -qF "Entregado: RD\$$recibido" "$TMP/caso1.limpio" && ok "muestra el efectivo entregado" || fallo "monto recibido" "no mostro el monto recibido"
 grep -qE 'Devuelto: RD\$300\.00' "$TMP/caso1.limpio" && ok "muestra el vuelto" || fallo "cambio" "no mostro RD\$300.00"
-# T4b restaurara el caso de promocion elegida; por ahora la app no envia promo.
 igual "$(N "SELECT COALESCE(CAST(ID_PROMOCION AS CHAR),'SIN_PROMO') FROM FINANCIAMIENTO_LINEAS L JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO = L.ID_FINANCIAMIENTO WHERE F.ID_VENTA = ${venta1:-0};")" "SIN_PROMO" "S19 la linea usa la politica general sin promocion"
 igual "$(N "SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO = $prod;")" "9" "S10 el stock baja una sola vez"
 igual "$(N "SELECT COUNT(*) FROM VISTA_VENTAS_PENDIENTES_PAGO WHERE ID_VENTA = ${venta1:-0};")" "0" "S10 la venta fiada no aparece en pendientes de 48 h"
+
+# S3/S4/S7: cliente y producto independientes preservan los otros casos.
+echo "--- 1b. venta fiada con promocion elegida ---"
+prod_promo=$(crear_id "INSERT INTO PRODUCTOS (NOMBRE, DESCRIPCION, PRECIO, CODIGO, ID_MARCA, ID_CATEGORIA, ID_PROVEEDOR, EXENTO_ITBIS) VALUES ('ZZ POSCRED FIADO $sufijo', 'fixture promo fiada', 30000, 'ZF$sufijo', (SELECT MIN(ID_MARCA) FROM MARCAS), $cat, (SELECT MIN(ID_PROVEEDOR) FROM PROVEEDORES), 1)") || exit 1
+N "INSERT INTO INVENTARIO (ID_PRODUCTO, STOCK_ACTUAL, STOCK_MINIMO, UBICACION) VALUES ($prod_promo,10,1,'ZZ');" >/dev/null || exit 1
+cli_promo=$(crear_id "INSERT INTO CLIENTES (NOMBRE,CEDULA,TELEFONO,EMAIL) VALUES ('ZZ POSCRED PROMO','9${sufijo}03','8${sufijo}3','zz.poscredp.${sufijo}@correo.test')") || { cli_promo=0; exit 1; }
+N "INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA) VALUES ($cli_promo,100000,CURDATE()-INTERVAL 24 MONTH,$SESION_PRUEBA_ID_EMPLEADO);" >/dev/null || exit 1
+promo_fiado=$(crear_id "INSERT INTO PROMOCIONES_CREDITO (NOMBRE,FECHA_INICIO,FECHA_FIN,ESTADO,ID_PRODUCTO,TIPO_DESCUENTO,VALOR_DESCUENTO,INICIAL_MINIMA_PCT,PLAZO_MAXIMO_MESES) VALUES ('ZZ POSCRED FIADO PROMO',CURDATE()-INTERVAL 1 DAY,CURDATE()+INTERVAL 30 DAY,'ACTIVA',$prod_promo,'MONTO',3000,10,6)") || { promo_fiado=0; exit 1; }
+tasa_fiado=$(crear_id "INSERT INTO TASAS_CREDITO (ID_PROMOCION,PLAZO_MIN_MESES,PLAZO_MAX_MESES,INICIAL_MIN_PCT,INICIAL_MAX_PCT,TASA_ANUAL) VALUES ($promo_fiado,1,7,0,NULL,12)") || { tasa_fiado=0; exit 1; }
+# Como en L50, el incremento por plazo procede de la politica general.
+read -r precio_promo inicial_promo tasa_promo < <(python3 - "$incremento_puntos" "$incremento_meses" <<'PY'
+from decimal import Decimal, ROUND_HALF_UP
+import sys
+D = Decimal
+precio = D('30000') - D('3000')
+inicial = (precio * D('10') / 100).quantize(D('.01'), rounding=ROUND_HALF_UP)
+tasa = min(D('12') + (5 // int(sys.argv[2])) * D(sys.argv[1]), D('999.999999'))
+print(f'{precio:.2f} {inicial:.2f} {tasa:.6f}')
+PY
+)
+out_promo="$TMP/fiado-promo.txt"
+abrir_app "$out_promo"
+escribir '\n13\n20\n'
+if esperar "$out_promo" 'ID cliente: '; then
+    escribir "$cli_promo\n"
+    esperar "$out_promo" 'Actualizar perfil' && escribir 'n\n'
+    esperar "$out_promo" 'Producto: ' && escribir "$prod_promo\n1\n\n\n"
+    if esperar "$out_promo" 'Promo: numero de linea (Enter = continuar): '; then
+        escribir '1\n'
+        if esperar "$out_promo" 'Numero de promo (Enter = conservar actual): '; then
+            # La lista puede incluir promociones ajenas: elegir por ID de esta corrida.
+            opcion_promo=$(awk -v id="#$promo_fiado" '$2 == id { sub(/\./,"",$1); print $1; exit }' "$out_promo")
+            if [[ $opcion_promo =~ ^[1-9][0-9]*$ ]]; then
+                escribir "$opcion_promo\n"
+                continuar_sin_promo "$out_promo" 2 || fallo 'S4 promo' 'no volvio al prompt de Promo'
+                if esperar "$out_promo" 'Inicial (RD$): '; then
+                    escribir "$inicial_promo\n6\n1\n\n"
+                    if esperar "$out_promo" 'Tasa candidata'; then
+                        grep -qF "Precio total:   RD\$$precio_promo" "$out_promo" && ok 'S3/S4 cotizacion usa precio descontado' || fallo 'S3/S4 cotizacion' 'no mostro el precio descontado'
+                        grep -qF "Inicial minima: RD\$$inicial_promo" "$out_promo" && ok 'S3 inicial minima promocional' || fallo 'S3 inicial minima' 'no mostro la inicial promocional'
+                        grep -qF 'Plazo maximo:   6 meses' "$out_promo" && ok 'S3 plazo maximo promocional' || fallo 'S3 plazo maximo' 'no mostro el plazo promocional'
+                        escribir 'c\n'
+                        esperar "$out_promo" "Tasa seleccionada: $tasa_promo %" || fallo 'S3 tasa promocional' 'no selecciono la tasa promocional'
+                        esperar "$out_promo" 'ID metodo para la inicial: ' && escribir "$met\n"
+                        if recibir_inicial "$out_promo" && esperar "$out_promo" 'Confirmar la venta fiada? (s/n): '; then
+                            escribir 's\n'
+                            esperar "$out_promo" 'La venta queda EN_PROCESO hasta terminar de pagar.' || fallo 'S3/S4 cierre promo' 'no confirmo el contrato'
+                        else
+                            fallo 'S3/S4 cierre promo' 'no llego a la confirmacion'
+                        fi
+                    else
+                        fallo 'S3/S4 cotizacion promo' 'no llego a tasa candidata'
+                    fi
+                else
+                    fallo 'S3/S4 promo' 'no llego a la inicial'
+                fi
+            else
+                fallo 'S4 promo' 'no encontro la promocion fixture en la lista'
+            fi
+        else
+            fallo 'S4 promo' 'no mostro la lista de promociones'
+        fi
+    else
+        fallo 'S4 promo' 'no ofrecio Promo en el carrito fiado'
+    fi
+else
+    fallo 'S4 promo' 'no llego al cliente'
+fi
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(descuento_factura "$out_promo" "ZZ POSCRED FIADO $sufijo")" '3000.00' 'S13 factura muestra descuento fijo en DESC'
+igual "$(N "SELECT CONCAT_WS('|', F.PRECIO_TOTAL,F.INICIAL,F.PLAZO_MESES,F.TASA_ANUAL) FROM FINANCIAMIENTOS F WHERE F.ID_CLIENTE=$cli_promo;")" "$precio_promo|$inicial_promo|6|$tasa_promo" 'S3/S7 contrato usa condiciones de la promo'
+igual "$(N "SELECT CONCAT_WS('|',D.ID_PROMOCION,D.DESCUENTO_UNITARIO) FROM DETALLES_VENTA D JOIN VENTAS V ON V.ID_VENTA=D.ID_VENTA WHERE V.ID_CLIENTE=$cli_promo AND D.ID_PRODUCTO=$prod_promo;")" "$promo_fiado|3000.00" 'S4 detalle guarda promo y descuento unitario'
+
+# S3/S5: ambas promociones aplican al mismo producto; se elige la que solo
+# tiene credito. Otro cliente evita interferir con el contrato anterior.
+echo '--- 1c. promo solo credito y varias promos aplicables ---'
+cli_solo_credito=$(crear_id "INSERT INTO CLIENTES (NOMBRE,CEDULA,TELEFONO,EMAIL) VALUES ('ZZ POSCRED SOLO CREDITO','9${sufijo}04','8${sufijo}4','zz.poscredsc.${sufijo}@correo.test')") || { cli_solo_credito=0; exit 1; }
+N "INSERT INTO PERFIL_CREDITO_CLIENTE (ID_CLIENTE, INGRESO_NETO_MENSUAL, FECHA_INICIO_EMPLEO, ID_EMPLEADO_ACTUALIZA) VALUES ($cli_solo_credito,100000,CURDATE()-INTERVAL 24 MONTH,$SESION_PRUEBA_ID_EMPLEADO);" >/dev/null || exit 1
+promo_solo_credito=$(crear_id "INSERT INTO PROMOCIONES_CREDITO (NOMBRE,FECHA_INICIO,FECHA_FIN,ESTADO,ID_PRODUCTO,TIPO_DESCUENTO,VALOR_DESCUENTO,INICIAL_MINIMA_PCT,PLAZO_MAXIMO_MESES) VALUES ('ZZ POSCRED SOLO CREDITO',CURDATE()-INTERVAL 1 DAY,CURDATE()+INTERVAL 30 DAY,'ACTIVA',$prod_promo,'NINGUNO',NULL,20,6)") || { promo_solo_credito=0; exit 1; }
+tasa_solo_credito=$(crear_id "INSERT INTO TASAS_CREDITO (ID_PROMOCION,PLAZO_MIN_MESES,PLAZO_MAX_MESES,INICIAL_MIN_PCT,INICIAL_MAX_PCT,TASA_ANUAL) VALUES ($promo_solo_credito,1,7,0,NULL,15)") || { tasa_solo_credito=0; exit 1; }
+tasa_solo_esperada=$(python3 - "$incremento_puntos" "$incremento_meses" <<'PY'
+from decimal import Decimal
+import sys
+tasa = min(Decimal('15') + (5 // int(sys.argv[2])) * Decimal(sys.argv[1]), Decimal('999.999999'))
+print(f'{tasa:.6f}')
+PY
+) || exit 1
+out_solo_credito="$TMP/fiado-solo-credito.txt"
+abrir_app "$out_solo_credito"
+escribir '\n13\n20\n'
+if esperar "$out_solo_credito" 'ID cliente: '; then
+    escribir "$cli_solo_credito\n"
+    esperar "$out_solo_credito" 'Actualizar perfil' && escribir 'n\n'
+    esperar "$out_solo_credito" 'Producto: ' && escribir "$prod_promo\n1\n\n\n"
+    if esperar "$out_solo_credito" 'Promo: numero de linea (Enter = continuar): '; then
+        escribir '1\n'
+        if esperar "$out_solo_credito" 'Numero de promo (Enter = conservar actual): '; then
+            grep -qF "#$promo_fiado ZZ POSCRED FIADO PROMO" "$out_solo_credito" && ok 'S5 lista promo con descuento' || fallo 'S5 lista' 'falta promo con descuento'
+            grep -qF "#$promo_solo_credito ZZ POSCRED SOLO CREDITO" "$out_solo_credito" && ok 'S5 lista promo solo credito' || fallo 'S5 lista' 'falta promo solo credito'
+            opcion_solo_credito=$(awk -v id="#$promo_solo_credito" '$2 == id { sub(/\./,"",$1); print $1; exit }' "$out_solo_credito")
+            if [[ $opcion_solo_credito =~ ^[1-9][0-9]*$ ]]; then
+                escribir "$opcion_solo_credito\n"
+                continuar_sin_promo "$out_solo_credito" 2 || fallo 'S5 promo' 'no volvio al prompt de Promo'
+                if esperar "$out_solo_credito" 'Inicial (RD$): '; then
+                    escribir '6000\n6\n1\n\n'
+                    if esperar "$out_solo_credito" 'Tasa candidata'; then
+                        grep -qF 'Precio total:   RD$30000.00' "$out_solo_credito" && ok 'S3 promo solo credito sin descuento' || fallo 'S3 precio' 'no mostro el precio sin descuento'
+                        grep -qF 'Inicial minima: RD$6000.00' "$out_solo_credito" && ok 'S3 inicial solo credito' || fallo 'S3 inicial' 'no mostro la inicial de la promo'
+                        grep -qF 'Plazo maximo:   6 meses' "$out_solo_credito" && ok 'S3 plazo solo credito' || fallo 'S3 plazo' 'no mostro el plazo de la promo'
+                        escribir 'c\n'
+                        esperar "$out_solo_credito" "Tasa seleccionada: $tasa_solo_esperada %" || fallo 'S3 tasa solo credito' 'no selecciono la tasa de la promo'
+                        esperar "$out_solo_credito" 'ID metodo para la inicial: ' && escribir "$met\n"
+                        if recibir_inicial "$out_solo_credito" && esperar "$out_solo_credito" 'Confirmar la venta fiada? (s/n): '; then
+                            escribir 's\n'
+                            esperar "$out_solo_credito" 'La venta queda EN_PROCESO hasta terminar de pagar.' || fallo 'S3 cierre solo credito' 'no confirmo el contrato'
+                        else
+                            fallo 'S3 cierre solo credito' 'no llego a la confirmacion'
+                        fi
+                    else
+                        fallo 'S3 cotizacion solo credito' 'no llego a tasa candidata'
+                    fi
+                else
+                    fallo 'S3 promo solo credito' 'no llego a la inicial'
+                fi
+            else
+                fallo 'S5 promo' 'no encontro la promo solo credito de esta corrida'
+            fi
+        else
+            fallo 'S5 lista' 'no mostro la lista de promociones'
+        fi
+    else
+        fallo 'S5 promo' 'no ofrecio Promo en el carrito fiado'
+    fi
+else
+    fallo 'S3 promo solo credito' 'no llego al cliente'
+fi
+escribir '0\n0\n0\n'; cerrar_app
+igual "$(N "SELECT CONCAT_WS('|',F.PRECIO_TOTAL,F.INICIAL,F.PLAZO_MESES,F.TASA_ANUAL) FROM FINANCIAMIENTOS F WHERE F.ID_CLIENTE=$cli_solo_credito;")" "30000.00|6000.00|6|$tasa_solo_esperada" 'S3 contrato usa condiciones solo credito'
+igual "$(N "SELECT CONCAT_WS('|',D.ID_PROMOCION,D.DESCUENTO_UNITARIO,D.SUBTOTAL) FROM DETALLES_VENTA D JOIN VENTAS V ON V.ID_VENTA=D.ID_VENTA WHERE V.ID_CLIENTE=$cli_solo_credito AND D.ID_PRODUCTO=$prod_promo;")" "$promo_solo_credito|0.00|30000.00" 'S3 detalle guarda promo sin descuento'
 
 # ===========================================================================
 # CASO 2: falla el alta dentro del cierre -> no queda nada (criterio 5)
@@ -453,6 +660,7 @@ if esperar "$out9" "ID cliente: "; then
     escribir "$cli2\n"
     esperar "$out9" "Actualizar perfil" && escribir 'n\n'
     esperar "$out9" "Producto: " && escribir "$prod\n1\n\n\n"
+    continuar_sin_promo "$out9"
     esperar "$out9" "Inicial (RD\$): " && escribir "30000\n$plazo\n1\n\n"
     esperar "$out9" "No se puede financiar" || fallo "S25 inicial" "no informo el motivo"
     for _ in $(seq 1 50); do [ "$(grep -o 'Inicial (RD\$): ' "$out9" | wc -l)" -ge 2 ] && break; sleep 0.2; done
@@ -516,6 +724,7 @@ if esperar "$out10" "ID cliente: "; then
     escribir "$cli2\n"
     esperar "$out10" "Actualizar perfil" && escribir 'n\n'
     esperar "$out10" "Producto: " && escribir "$prod\n1\n\n\n"
+    continuar_sin_promo "$out10"
     esperar "$out10" "Inicial (RD\$): " && escribir "$inicial\n$plazo\n1\n\n"
     esperar "$out10" "SUPERA LA CAPACIDAD MENSUAL DEL CLIENTE" || fallo "S24 capacidad" "no mostro el motivo de capacidad"
     for _ in $(seq 1 50); do [ "$(grep -o 'Inicial (RD\$): ' "$out10" | wc -l)" -ge 2 ] && break; sleep 0.2; done
@@ -534,6 +743,50 @@ N "UPDATE PERFIL_CREDITO_CLIENTE SET INGRESO_NETO_MENSUAL=100000, FECHA_INICIO_E
       SET C.VENCIMIENTO=DATE_SUB(CURDATE(), INTERVAL (F.DIAS_GRACIA + 1) DAY)
     WHERE F.ID_VENTA=$venta2 AND F.ESTADO='ACTIVO' AND C.NUMERO=1;" >/dev/null
 igual "$(N "SELECT COUNT(*) FROM CUOTAS C JOIN FINANCIAMIENTOS F ON F.ID_FINANCIAMIENTO=C.ID_FINANCIAMIENTO WHERE F.ID_CLIENTE=$cli2 AND F.ESTADO='ACTIVO' AND C.ESTADO <> 'PAGADA' AND C.VENCIMIENTO + INTERVAL F.DIAS_GRACIA DAY < CURDATE();")" 1 "S18 cuota vencida requiere excepcion gerencial"
+
+# S7: la app pide aprobacion despues de confirmar y cierra inmediatamente;
+# no permite cambiar la promo entre ambas operaciones. Reproducir el cierre
+# con las rutinas publicas en una sola transaccion, como hace la app.
+# A y B no descuentan el precio; todos los demas datos de la huella coinciden.
+marca_s7="POSCRED-S7-$sufijo"
+salida_s7=$(M -N -B <<SQL
+START TRANSACTION;
+$(sesion_prueba_sql "$marca_s7" ADMIN)
+SET @lineas_a=JSON_ARRAY(JSON_OBJECT('producto',$prod_promo,'monto','30000.00','promo',$promo));
+CALL 45_SP_AUTORIZAR_CREDITO(@usr,'dk-$marca_s7',$cli2,@lineas_a,27000.00,1,'MENSUAL',15.000000,'ZZ POSCRED S7');
+SET @aut_s7=(SELECT TOKEN FROM AUTORIZACIONES_CREDITO WHERE ID_USUARIO=@id_u AND MOTIVO='ZZ POSCRED S7' AND ID_FINANCIAMIENTO IS NULL);
+SELECT CONCAT('S7_TOKEN|',IF(@aut_s7 IS NOT NULL,1,0));
+CALL 21_SP_INICIAR_VENTA(@emp,$cli2,@venta_s7);
+CALL SP_AGREGAR_DETALLE_VENTA_PROMO(@venta_s7,$prod_promo,1,@emp,$promo_solo_credito);
+CALL 24_SP_REGISTRAR_PAGO(@venta_s7,$met,27000.00,@emp,27000.00,UUID());
+SELECT CONCAT('S7_PREVIO|',COUNT(*),'|',COALESCE(MAX(ID_PROMOCION),0),'|',COALESCE(MAX(SUBTOTAL+MONTO_ITBIS),0)) FROM DETALLES_VENTA WHERE ID_VENTA=@venta_s7;
+SELECT CONCAT('S7_PAGO_PREVIO|',COUNT(*)) FROM PAGOS WHERE ID_VENTA=@venta_s7;
+SET @cuotas_s7=JSON_ARRAY(JSON_OBJECT('numero',1,'vencimiento',DATE_ADD(CURDATE(),INTERVAL 1 MONTH),'capital',3000.00,'interes',37.50));
+SET @error_s7=NULL;
+DELIMITER //
+BEGIN NOT ATOMIC
+ DECLARE CONTINUE HANDLER FOR SQLEXCEPTION GET DIAGNOSTICS CONDITION 1 @error_s7=MESSAGE_TEXT;
+ CALL 45_SP_CREAR_FINANCIAMIENTO(@venta_s7,27000.00,1,'MENSUAL',15.000000,@cuotas_s7,@aut_s7,@emp,0);
+END //
+DELIMITER ;
+SELECT CONCAT('S7_ERROR|',IFNULL(@error_s7,'SIN ERROR'));
+SELECT CONCAT('S7_TOKEN_INTACTO|',COUNT(*)) FROM AUTORIZACIONES_CREDITO WHERE TOKEN=@aut_s7 AND ID_FINANCIAMIENTO IS NULL;
+ROLLBACK;
+SELECT CONCAT('S7_RESTANTES|',
+ (SELECT COUNT(*) FROM VENTAS WHERE ID_VENTA=@venta_s7),'|',
+ (SELECT COUNT(*) FROM DETALLES_VENTA WHERE ID_VENTA=@venta_s7),'|',
+ (SELECT COUNT(*) FROM PAGOS WHERE ID_VENTA=@venta_s7),'|',
+ (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_VENTA=@venta_s7));
+SQL
+) || fallo 'S7 cierre con promo cambiada' 'fallo la preparacion SQL o la transaccion'
+valor_s7() { printf '%s\n' "$salida_s7" | awk -F'|' -v clave="$1" '$1==clave {sub(/^[^|]*\|/, ""); print; exit}'; }
+igual "$(valor_s7 S7_TOKEN)" 1 'S7 se obtuvo autorizacion para promo A'
+igual "$(valor_s7 S7_PREVIO)" "1|$promo_solo_credito|30000.00" 'S7 detalle previo usa promo B con el mismo monto'
+igual "$(valor_s7 S7_PAGO_PREVIO)" 1 'S7 inicial registrada antes de validar autorizacion'
+igual "$(valor_s7 S7_ERROR)" 'ERROR: LA AUTORIZACION GERENCIAL NO ES VALIDA PARA ESTA COTIZACION (VENCIDA, USADA O DISTINTA).' 'S7 rechazo exacto por promo cambiada'
+igual "$(valor_s7 S7_TOKEN_INTACTO)" 1 'S7 rechazo no consume autorizacion'
+igual "$(valor_s7 S7_RESTANTES)" '0|0|0|0' 'S7 cierre revertido sin venta, detalle, pago ni contrato'
+
 # Cancelar en "Confirmar la venta fiada?" no deja venta ni autorizacion:
 # la clave del gerente se pide recien despues de confirmar.
 tok0="$(N "SELECT COUNT(*) FROM AUTORIZACIONES_CREDITO WHERE ID_USUARIO=$SESION_PRUEBA_ID_USUARIO;")"
@@ -581,6 +834,41 @@ igual "$(N "SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2 AND ID_E
 venta_ex=$(N "SELECT ID_VENTA FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli2 AND ID_EMPLEADO_APRUEBA=$SESION_PRUEBA_ID_EMPLEADO;") || exit 1
 [[ $venta_ex =~ ^[1-9][0-9]*$ ]] || { echo 'FALLO: venta de excepcion no identificada' >&2; exit 1; }
 ventas_liquidar="$ventas_liquidar,$venta_ex"
+
+# R3-001 fiado: ante un error de lista se cancela antes de cotizar o cerrar.
+# La foto solo incluye el cliente y producto creados por esta corrida.
+foto_fiado_sql="SELECT CONCAT_WS('|', (SELECT COUNT(*) FROM VENTAS WHERE ID_CLIENTE=$cli1), (SELECT COUNT(*) FROM DETALLES_VENTA D JOIN VENTAS V ON V.ID_VENTA=D.ID_VENTA WHERE V.ID_CLIENTE=$cli1), (SELECT COUNT(*) FROM PAGOS P JOIN VENTAS V ON V.ID_VENTA=P.ID_VENTA WHERE V.ID_CLIENTE=$cli1), (SELECT COUNT(*) FROM FINANCIAMIENTOS WHERE ID_CLIENTE=$cli1), (SELECT STOCK_ACTUAL FROM INVENTARIO WHERE ID_PRODUCTO=$prod_promo));"
+foto_fiado_antes=$(N "$foto_fiado_sql") || { fallo 'fiado promo fallo cerrado' 'no pudo tomar foto inicial'; exit 1; }
+SELECTOR_FIADO_DROPPED=1
+if ! M -e 'DROP PROCEDURE 45_SP_LISTAR_PROMOS_FIADO_PRODUCTO;' >/dev/null; then
+    fallo 'fiado promo fallo cerrado' 'no pudo provocar el error del selector'; exit 1
+fi
+out_fiado_fail="$TMP/fiado-promo-falla.txt"
+abrir_app "$out_fiado_fail"
+escribir '\n13\n20\n'
+if esperar "$out_fiado_fail" 'ID cliente: '; then
+    escribir "$cli1\n"
+    esperar "$out_fiado_fail" 'Actualizar perfil' && escribir 'n\n'
+    esperar "$out_fiado_fail" 'Producto: ' && escribir "$prod_promo\n1\n\n\n"
+    if esperar "$out_fiado_fail" 'Promo: numero de linea (Enter = continuar): '; then
+        escribir '1\n'
+        esperar "$out_fiado_fail" 'No se pudieron listar las promociones' && ok 'fiado promo fallo cerrado: informa error' || fallo 'fiado promo fallo cerrado' 'no informo el error'
+        esperar "$out_fiado_fail" 'Venta cancelada: no se pudo validar la promocion seleccionada.' && ok 'fiado promo fallo cerrado: cancela' || fallo 'fiado promo fallo cerrado' 'no cancelo el carrito'
+    else
+        fallo 'fiado promo fallo cerrado' 'no llego a Promo'
+    fi
+else
+    fallo 'fiado promo fallo cerrado' 'no llego al cliente'
+fi
+escribir '\n0\n0\n0\n'; cerrar_app
+if grep -qF 'Confirmar la venta fiada? (s/n): ' "$out_fiado_fail"; then
+    fallo 'fiado promo fallo cerrado' 'permitio confirmar la venta'
+else
+    ok 'fiado promo fallo cerrado: no ofrece confirmar'
+fi
+foto_fiado_despues=$(N "$foto_fiado_sql") || { fallo 'fiado promo fallo cerrado' 'no pudo tomar foto final'; exit 1; }
+igual "$foto_fiado_despues" "$foto_fiado_antes" 'fiado promo fallo cerrado: sin venta, detalle, pago, contrato ni cambio de stock'
+restaurar_selector_fiado || fallo 'fiado promo fallo cerrado' 'no restauro el selector'
 
 # R3-001: una consulta fallida no puede continuar y cerrar una venta sin la promo elegida.
 SELECTOR_PROMO_DROPPED=1

@@ -11,6 +11,7 @@
 #include <cppconn/statement.h>
 #include "colores.h"
 #include "database.h"
+#include "dinero.h"
 #include "seguridad.h"
 #include "paginacion.h"
 #include "caja.h"
@@ -297,6 +298,14 @@ static void avisoStockCritico(int idProducto, int cantPorDescontar) {
     }
 }
 
+static double precioNetoUnitario(const LineaCarrito &l) {
+    if (l.idPromocion > 0 && l.tipoDescuentoPromocion == "PORCENTAJE")
+        return l.precio * (100.0 - l.valorDescuentoPromocion) / 100.0;
+    if (l.idPromocion > 0 && l.tipoDescuentoPromocion == "MONTO")
+        return l.precio - l.valorDescuentoPromocion;
+    return l.precio * (100.0 - l.descuento) / 100.0;
+}
+
 static void mostrarCarrito(const vector<LineaCarrito> &carrito, double tasa) {
     cout << "\n--- CARRITO ---" << endl;
     double total = 0.0;
@@ -308,11 +317,7 @@ static void mostrarCarrito(const vector<LineaCarrito> &carrito, double tasa) {
         // ya no cobra.
         const double tasaLinea = l.exento ? 0.0 : tasa;
         // Bruto con descuento; ITBIS redondeado por linea (igual que la base).
-        double unitNeto = l.precio * (100.0 - l.descuento) / 100.0;
-        if (l.idPromocion > 0 && l.tipoDescuentoPromocion == "PORCENTAJE")
-            unitNeto = l.precio * (100.0 - l.valorDescuentoPromocion) / 100.0;
-        else if (l.idPromocion > 0 && l.tipoDescuentoPromocion == "MONTO")
-            unitNeto = l.precio - l.valorDescuentoPromocion;
+        double unitNeto = precioNetoUnitario(l);
         double neto = round(unitNeto * l.cantidad * 100.0) / 100.0;
         double parcial = neto + round(neto * tasaLinea) / 100.0;
         double unitIVA = round(unitNeto * (100.0 + tasaLinea) * 100.0) / 10000.0;
@@ -502,9 +507,9 @@ static string validacionDetalle(const string &error) {
     return "";
 }
 
-static bool asignarPromocion(LineaCarrito &linea);
+static bool asignarPromocion(LineaCarrito &linea, bool fiado = false);
 
-static bool corregirLinea(vector<LineaCarrito> &carrito, size_t indice, const string &mensaje) {
+static bool corregirLinea(vector<LineaCarrito> &carrito, size_t indice, const string &mensaje, bool fiado) {
     LineaCarrito &l = carrito[indice];
     cout << "Linea con problema: " << l.nombre << " x" << l.cantidad
          << (l.idPromocion > 0 ? " (promo #" + to_string(l.idPromocion) + ")" : " (descuento " + to_string(l.descuento) + "%): ")
@@ -528,7 +533,7 @@ static bool corregirLinea(vector<LineaCarrito> &carrito, size_t indice, const st
         l.cantidad = cantidad;
         return true;
     }
-    if ((opcion == "p" || opcion == "P") && conPromo) return asignarPromocion(l);
+    if ((opcion == "p" || opcion == "P") && conPromo) return asignarPromocion(l, fiado);
     return false;
 }
 
@@ -624,7 +629,7 @@ static CierreVenta cerrarVenta(vector<LineaCarrito> &carrito, int idClienteFijo 
                 cout << "No se registró nada: la venta #" << idVenta
                      << " se revirtió completa (el stock volvió solo)." << endl;
                 if (!mensajeFallo.empty() && tx.revertir()) {
-                    bool cambio = corregirLinea(carrito, indiceFallo, mensajeFallo);
+                    bool cambio = corregirLinea(carrito, indiceFallo, mensajeFallo, idClienteFijo > 0);
                     if (corregida) *corregida = cambio;
                 }
                 return out;
@@ -788,9 +793,9 @@ static vector<LineaFiado> lineasCredito(const vector<LineaCarrito> &carrito, dou
     for (const auto &l : carrito) {
         // El mismo redondeo de la vista y del cierre de venta existente.
         const double tasaLinea = l.exento ? 0.0 : tasa;
-        const Centavos neto = llround(l.precio * l.cantidad * (100.0 - l.descuento));
+        const Centavos neto = llround(precioNetoUnitario(l) * l.cantidad * 100.0);
         const Centavos itbis = llround((double)neto * tasaLinea / 100.0);
-        lineas.push_back({l.idProducto, l.nombre, neto + itbis});
+        lineas.push_back({l.idProducto, l.nombre, neto + itbis, l.idPromocion});
     }
     return lineas;
 }
@@ -801,11 +806,12 @@ struct PromocionVentaUI {
     double valor = 0.0;
 };
 
-static bool asignarPromocion(LineaCarrito &linea) {
+static bool asignarPromocion(LineaCarrito &linea, bool fiado) {
     vector<PromocionVentaUI> promociones;
     try {
         std::unique_ptr<sql::PreparedStatement> pstmt(globalCon->prepareStatement(
-            "CALL 45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(?)"));
+            fiado ? "CALL 45_SP_LISTAR_PROMOS_FIADO_PRODUCTO(?)"
+                  : "CALL 45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(?)"));
         pstmt->setInt(1, linea.idProducto);
         std::unique_ptr<sql::ResultSet> res(pstmt->executeQuery());
         while (res->next()) {
@@ -934,6 +940,17 @@ static void cotizarFinanciamientoUI() {
             mostrarCarrito(carrito, tasa);
         }
         while (true) {
+            while (true) {
+                const double continuar = -1;
+                const int indicePromo = static_cast<int>(leerNumeroConIntentos(
+                    "Promo: numero de linea (Enter = continuar): ", 1, static_cast<double>(carrito.size()), &continuar));
+                if (indicePromo < 0) break;
+                if (!asignarPromocion(carrito[static_cast<size_t>(indicePromo - 1)], true)) {
+                    cout << ROJO << "Venta cancelada: no se pudo validar la promocion seleccionada." << RESET << endl;
+                    return;
+                }
+                mostrarCarrito(carrito, tasa);
+            }
             PlanFiado plan;
             if (!cotizarFinanciamiento(lineasCredito(carrito, tasa), cliente, plan)) return;
             bool corregida = false;
@@ -977,7 +994,7 @@ static void mostrarFactura(int idVenta) {
             "CALL SP_VENTA_LINEAS(?)"));
         pl->setInt(1, idVenta);
         std::unique_ptr<sql::ResultSet> rl(pl->executeQuery());
-        const size_t W_PROD = 25, W_CANT = 4, W_PUNIT = 10, W_DESC = 7,
+        const size_t W_PROD = 25, W_CANT = 4, W_PUNIT = 10, W_DESC = 8,
                      W_ITBIS = 10, W_SUB = 10, W_TOT = 10;
         const size_t ANCHO = W_PROD + W_CANT + W_PUNIT + W_DESC + W_ITBIS +
                              W_SUB + W_TOT + 6 * 3;
@@ -992,9 +1009,16 @@ static void mostrarFactura(int idVenta) {
              << tablaLinea(ANCHO) << "\n";
         while (rl->next()) {
             double pct = rl->getDouble("PORCENTAJE_DESCUENTO");
-            char descCol[16];
-            if (pct > 0) snprintf(descCol, sizeof(descCol), "-%.4g%%", pct);
-            else snprintf(descCol, sizeof(descCol), "%s", "-");
+            string descCol = "-";
+            if (pct > 0) {
+                char porcentaje[16];
+                snprintf(porcentaje, sizeof(porcentaje), "-%.4g%%", pct);
+                descCol = porcentaje;
+            } else {
+                Centavos descuento = 0;
+                if (parsearDecimal(rl->getString("DESCUENTO_UNITARIO"), 2, descuento) && descuento > 0)
+                    descCol = formatearMonto(descuento);
+            }
             char pUnit[24], itbis[24], sub[24], tot[24];
             snprintf(pUnit, sizeof(pUnit), "%.2f", (double)rl->getDouble("PRECIO_UNITARIO"));
             snprintf(itbis, sizeof(itbis), "%.2f", (double)rl->getDouble("MONTO_ITBIS"));
