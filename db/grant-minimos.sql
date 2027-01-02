@@ -91,6 +91,7 @@ GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_PUBLICAR_BORRADOR_POLITICA` TO 'balbu
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_LISTAR_PROMOCIONES` TO 'balbu_app'@'__HOST__';
 -- (promociones-venta T3) El vendedor lista sus promos elegibles desde el carrito de contado.
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_LISTAR_PROMOS_VENTA_PRODUCTO` TO 'balbu_app'@'__HOST__';
+GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_LISTAR_PROMOS_FIADO_PRODUCTO` TO 'balbu_app'@'__HOST__';
 GRANT EXECUTE ON PROCEDURE `__DB__`.`45_SP_LEER_PROMOCION` TO 'balbu_app'@'__HOST__';
 -- (promociones-venta T2) La pantalla crea y edita solo con V3 (tipo y valor de descuento); las
 -- versiones anteriores quedan en la base para otros llamadores, sin EXECUTE para la app.

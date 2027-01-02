@@ -139,7 +139,9 @@ string lineasJson(const vector<LineaFiado> &lineas)
     for (size_t i = 0; i < lineas.size(); ++i) {
         if (i > 0) out += ",";
         out += "{\"producto\":" + to_string(lineas[i].idProducto) +
-               ",\"monto\":\"" + formatearMonto(lineas[i].monto) + "\"}";
+               ",\"monto\":\"" + formatearMonto(lineas[i].monto) + "\"";
+        if (lineas[i].idPromocion > 0) out += ",\"promo\":" + to_string(lineas[i].idPromocion);
+        out += "}";
     }
     return out + "]";
 }

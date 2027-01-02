@@ -26,6 +26,7 @@ struct LineaFiado {
     int idProducto = 0;
     std::string nombre;
     Centavos monto = 0; // total de la linea con descuento e ITBIS
+    int idPromocion = 0; // 0 = politica general
 };
 
 struct PlanFiado {
