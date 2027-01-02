@@ -81,6 +81,92 @@ SQL
     [[ ${SESION_PRUEBA_ID_USUARIO:-} =~ ^[1-9][0-9]*$ && ${SESION_PRUEBA_ID_EMPLEADO:-} =~ ^[1-9][0-9]*$ && ${SESION_PRUEBA_USUARIO:-} =~ ^zzt[0-9a-f]{24}$ ]]
 }
 
+# Crea una cuenta para el login real. El llamador exporta BALBU_PASS y define
+# sesion_prueba_db; la clave nunca se pasa en argumentos ni en SQL.
+# Reutiliza el alta transaccional de empleado y usuario de esta biblioteca.
+sesion_prueba_poscred_crear() {
+    local marca=${1:?Falta marca} hash nombre anterior
+    [[ -n ${BALBU_PASS:-} ]] || return 1
+    hash=$(python3 -c '
+import base64, hashlib, os
+password = os.environ["BALBU_PASS"].encode()
+salt = os.urandom(16)
+dk = hashlib.pbkdf2_hmac("sha256", password, salt, 100000, 32)
+print("pbkdf2$100000${}${}".format(base64.b64encode(salt).decode(), base64.b64encode(dk).decode()))
+') || return 1
+    [[ $hash =~ ^pbkdf2\$100000\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$ ]] || return 1
+    sesion_prueba_usuario_crear "$marca" ADMIN || return 1
+    anterior=$SESION_PRUEBA_USUARIO
+    nombre="zzposcred${anterior#zzt}"
+    sesion_prueba_db <<SQL >/dev/null || return 1
+START TRANSACTION;
+UPDATE USUARIOS SET USUARIO='$nombre', CONTRASENA='$hash', SALT_LOGIN=NULL,
+ ITER_LOGIN=NULL, CLAVE_SERVIDOR=NULL
+ WHERE ID_USUARIO=$SESION_PRUEBA_ID_USUARIO AND ID_EMPLEADO=$SESION_PRUEBA_ID_EMPLEADO
+   AND USUARIO='$anterior';
+SET @poscred_actualizados=ROW_COUNT();
+DELIMITER //
+BEGIN NOT ATOMIC
+ IF @poscred_actualizados <> 1 THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='No se actualizo el usuario fixture';
+ END IF;
+END //
+DELIMITER ;
+DELETE FROM LOG_USUARIOS WHERE ID_USUARIO=$SESION_PRUEBA_ID_USUARIO
+ AND ACCION='CAMBIO_USUARIO' AND VALOR_ANTERIOR='$anterior' AND VALOR_NUEVO='$nombre';
+COMMIT;
+SQL
+    SESION_PRUEBA_USUARIO=$nombre
+}
+
+# El empleado puede estar referenciado por ventas y se conserva. La cuenta se
+# elimina o, si una FK la retiene, queda inactiva con credenciales aleatorias.
+sesion_prueba_poscred_borrar() {
+    local u=${SESION_PRUEBA_ID_USUARIO:-} e=${SESION_PRUEBA_ID_EMPLEADO:-} nombre=${SESION_PRUEBA_USUARIO:-} azar sal clave resultado
+    [[ -z $u && -z $e ]] && return 0
+    [[ -z $u ]] && { sesion_prueba_usuario_borrar; return $?; }
+    [[ $u =~ ^[1-9][0-9]*$ && $e =~ ^[1-9][0-9]*$ && $nombre =~ ^(zzposcred|zzt)[0-9a-f]{24}$ ]] || return 1
+    azar=$(python3 -c 'import base64, os; print(base64.b64encode(os.urandom(16)).decode(), os.urandom(32).hex())') || return 1
+    read -r sal clave <<< "$azar"
+    [[ $sal =~ ^[A-Za-z0-9+/=]+$ && $clave =~ ^[0-9a-f]{64}$ ]] || return 1
+    resultado=$(sesion_prueba_db <<SQL
+START TRANSACTION;
+DELIMITER //
+BEGIN NOT ATOMIC
+ DECLARE retenido BOOL DEFAULT FALSE;
+ IF EXISTS (SELECT 1 FROM USUARIOS WHERE ID_USUARIO=$u
+            AND (ID_EMPLEADO<>$e OR USUARIO<>'$nombre')) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Usuario fixture no coincide';
+ END IF;
+ DELETE FROM SESIONES WHERE ID_USUARIO=$u AND EXISTS
+  (SELECT 1 FROM USUARIOS WHERE ID_USUARIO=$u AND ID_EMPLEADO=$e AND USUARIO='$nombre');
+ DELETE FROM LOG_ACCESOS WHERE ID_USUARIO=$u AND USUARIO_INTENTADO='$nombre' AND EXISTS
+  (SELECT 1 FROM USUARIOS WHERE ID_USUARIO=$u AND ID_EMPLEADO=$e AND USUARIO='$nombre');
+ BEGIN
+  DECLARE CONTINUE HANDLER FOR 1451 SET retenido=TRUE;
+  DELETE FROM USUARIOS WHERE ID_USUARIO=$u AND ID_EMPLEADO=$e AND USUARIO='$nombre';
+ END;
+ IF retenido THEN
+  UPDATE USUARIOS SET ESTADO='INACTIVO', CONTRASENA='$clave', SALT_LOGIN='$sal',
+   ITER_LOGIN=100000, CLAVE_SERVIDOR='$clave'
+   WHERE ID_USUARIO=$u AND ID_EMPLEADO=$e AND USUARIO='$nombre';
+ END IF;
+ IF EXISTS (SELECT 1 FROM SESIONES WHERE ID_USUARIO=$u)
+    OR EXISTS (SELECT 1 FROM USUARIOS WHERE ID_USUARIO=$u AND
+      (ID_EMPLEADO<>$e OR USUARIO<>'$nombre' OR ESTADO<>'INACTIVO'
+       OR NOT (CONTRASENA <=> '$clave') OR NOT (SALT_LOGIN <=> '$sal')
+       OR NOT (CLAVE_SERVIDOR <=> '$clave'))) THEN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Cuenta fixture no quedo segura';
+ END IF;
+END //
+DELIMITER ;
+COMMIT;
+SELECT 'CUENTA_FIXTURE_SEGURA';
+SQL
+) || return 1
+    [[ $resultado == CUENTA_FIXTURE_SEGURA ]]
+}
+
 sesion_prueba_login_sql() {
     local marca=${1:?Falta marca}
     [[ $marca == "${SESION_PRUEBA_MARCA:-}" && ${SESION_PRUEBA_ID_USUARIO:-} =~ ^[1-9][0-9]*$ && ${SESION_PRUEBA_ID_EMPLEADO:-} =~ ^[1-9][0-9]*$ && ${SESION_PRUEBA_USUARIO:-} =~ ^zzt[0-9a-f]{24}$ ]] || return 1

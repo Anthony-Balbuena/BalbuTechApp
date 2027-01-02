@@ -14,10 +14,13 @@
 #   - el selector del carrito devuelve todas las promociones activas/vigentes con descuento aplicables,
 #     y excluye las solo credito, futuras, de otro producto o con monto fijo mayor al precio.
 # Toda la fixture vive en una transaccion que se revierte al final (ROLLBACK).
-# Uso: DB_HOST=127.0.0.1 DB_PORT=3310 DB_NAME=BALBU_TECH_TEST_LAB DB_ADMIN_USER=... DB_ADMIN_PASSWORD=... bash db/test-venta-promocion.sh
+# Uso: PERMITIR_BALBU_TECH=1 DB_ADMIN_USER=... DB_ADMIN_PASSWORD=... bash db/test-venta-promocion.sh
 set -u
-if [[ ${DB_HOST-} != 127.0.0.1 || ${DB_PORT-} != 3310 || ${DB_NAME-} != BALBU_TECH_TEST_LAB ]]; then
-    echo 'ERROR: configurar explicitamente 127.0.0.1:3310/BALBU_TECH_TEST_LAB.' >&2
+DB_HOST=${DB_HOST:-127.0.0.1}
+DB_PORT=${DB_PORT:-3306}
+DB_NAME=${DB_NAME:-BALBU_TECH}
+if [[ $DB_NAME != BALBU_TECH || ${PERMITIR_BALBU_TECH:-} != 1 ]]; then
+    echo 'ERROR: solo BALBU_TECH con PERMITIR_BALBU_TECH=1.' >&2
     exit 2
 fi
 : "${DB_ADMIN_USER:?Falta DB_ADMIN_USER}" "${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD}"
