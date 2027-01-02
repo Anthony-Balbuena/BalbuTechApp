@@ -20,7 +20,9 @@
     // fuerza a 127.0.0.1 porque en .env vale "db", que solo resuelve dentro
     // del contenedor; el binario corre en el host. Se envuelve en bash -c para
     // que funcione en cualquier shell.
+    // (02/01/2027) Run usa ejecutar-viva.sh: carga solo las lineas CLAVE=valor
+    // del .env (no ejecuta lineas sueltas) y fuerza 127.0.0.1 y BALBU_TECH.
     "code-runner.executorMap": {
-        "cpp": "cd $dir && bash -c 'set -a; . ./.env; set +a; export DB_HOST=127.0.0.1; bash build.sh && ./output/app'"
+        "cpp": "cd $workspaceRoot && bash ejecutar-viva.sh"
     }
 }
