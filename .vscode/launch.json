@@ -10,9 +10,14 @@
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
             "envFile": "${workspaceFolder}/.vscode/.env.run",
+            "environment": [
+                {"name": "DB_NAME", "value": "BALBU_TECH"},
+                {"name": "BALBU_ALLOW_DEV_LOGIN", "value": "0"}
+            ],
             "externalConsole": false,
             "MIMode": "gdb",
             "miDebuggerPath": "/usr/bin/gdb",
+            "miDebuggerArgs": "-iex \"set debuginfod enabled off\"",
             "preLaunchTask": "Nativo: compilar con build.sh (Linux)"
         },
         {

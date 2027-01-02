@@ -25,7 +25,7 @@
             }
         },
         {
-            "type": "shell",
+            "type": "process",
             "label": "Env local: generar .vscode/.env.run",
             "detail": "Copia .env para el depurador con DB_HOST=127.0.0.1 (por si el .env tiene otro host).",
             "command": "bash",
@@ -55,6 +55,16 @@
                 "reveal": "always",
                 "panel": "shared"
             },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "type": "process",
+            "label": "Ejecutar BalbuTechApp (viva, sin depurador)",
+            "detail": "Compila y abre la app contra BALBU_TECH en 127.0.0.1 (ejecutar-viva.sh).",
+            "command": "bash",
+            "args": ["ejecutar-viva.sh"],
+            "options": {"cwd": "${workspaceFolder}"},
+            "presentation": {"reveal": "always", "focus": true, "panel": "dedicated", "clear": true},
             "problemMatcher": ["$gcc"]
         },
         {
