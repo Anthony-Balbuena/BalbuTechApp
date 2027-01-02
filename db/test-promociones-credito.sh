@@ -7,34 +7,39 @@
 #     INACTIVA y USADA).
 #   - S2: con una linea financiada la promocion no se edita, no cambia su tabla ni se borra;
 #     desactivar y acortar siguen permitidos. Activa: datos y tabla no se cambian (desactivar antes).
-#   - S3: activar se rechaza si otra ACTIVA del mismo nivel (mismo producto, misma categoria o
-#     ambas generales) tiene fechas que se pisan (mensaje con su id y nombre); niveles distintos
-#     pueden solaparse; fecha de fin ya pasada se rechaza.
+#   - S8: permite activar promociones solapadas, incluso del mismo alcance;
+#     la fecha de fin ya pasada se rechaza.
 #   - S4: tabla propia completa (sin huecos ni solapes en plazo 1..maximo efectivo e inicial
 #     minima efectiva..100); sin tabla propia = valida (usa la politica); el efectivo hereda de
 #     la politica vigente cuando la promocion lo deja en NULL.
 #   - S6: alta con empleado y fecha de creacion; activar y desactivar guardan quien y cuando.
-#   - S7: la seleccion al cotizar no cambia: promocion general < categoria < producto, y al
-#     desactivar todas la cotizacion vuelve a la de antes.
+#   - S3/S5/S7: la promocion elegida aporta condiciones; sin seleccion se usa la politica.
+#     Una promocion invalida se rechaza y no hay seleccion automatica.
 #   - Permisos: VENDEDOR rechazado en cada procedimiento publico sin cambios; GERENTE y ADMIN pasan.
 #
-# Toda la fixture vive en UNA transaccion que se revierte al final (ROLLBACK). Las fechas de
-# las pruebas de solape son de 2031 y las categorias/productos son ZZPR: no chocan con las
-# promociones de la base (categorias 1, 2 y 89 activas hoy).
-# Solo corre contra BALBU_TECH_TEST o BALBU_TECH_TEST_LAB.
-# Uso: DB_HOST=127.0.0.1 DB_PORT=3310 DB_NAME=BALBU_TECH_TEST_LAB DB_ADMIN_USER=... DB_ADMIN_PASSWORD=... bash db/test-promociones-credito.sh
+# Toda la fixture vive en UNA transaccion que se revierte al final (ROLLBACK): las rutinas
+# solo abren transaccion propia si @@in_transaction = 0, asi que no confirman la de la prueba.
+# Las fechas de solape son de 2031 y las categorias/productos usan el marcador ZZPR.
+# Solo corre contra BALBU_TECH con confirmacion explicita y respaldo previo.
+# Uso: PERMITIR_BALBU_TECH=1 DB_NAME=BALBU_TECH DB_ADMIN_USER=... DB_ADMIN_PASSWORD=... bash db/test-promociones-credito.sh
 set -u
 
 DB_HOST="${DB_HOST:-db}"
 DB_PORT="${DB_PORT:-3306}"
-DB_NAME="${DB_NAME:-BALBU_TECH_TEST}"
-DB_USER="${DB_ADMIN_USER:?Falta DB_ADMIN_USER}"
-DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD}"
+DB_NAME="${DB_NAME:-BALBU_TECH}"
 
 case "$DB_NAME" in
-    BALBU_TECH_TEST|BALBU_TECH_TEST_LAB) ;;
-    *) echo "NO correr este test contra $DB_NAME. Usa BALBU_TECH_TEST o BALBU_TECH_TEST_LAB." >&2; exit 2 ;;
+    BALBU_TECH)
+        if [ "${PERMITIR_BALBU_TECH:-}" != 1 ]; then
+            echo 'NO correr este test sin PERMITIR_BALBU_TECH=1 y un respaldo previo.' >&2
+            exit 2
+        fi ;;
+    *) echo "NO correr este test contra $DB_NAME. Solo se permite BALBU_TECH con PERMITIR_BALBU_TECH=1." >&2; exit 2 ;;
 esac
+
+
+DB_USER="${DB_ADMIN_USER:?Falta DB_ADMIN_USER}"
+DB_PASSWORD="${DB_ADMIN_PASSWORD:?Falta DB_ADMIN_PASSWORD}"
 
 # --force: un error esperado no corta la corrida; cada asercion queda en su linea.
 M() {
@@ -115,7 +120,7 @@ M_PLAZO='ERROR: EL PLAZO MAXIMO DEBE ESTAR ENTRE 1 Y 600 MESES.'
 M_SOLAPE_TASA='ERROR: EL RANGO DE PLAZO E INICIAL SE SOLAPA CON OTRA FILA DE LA MISMA TABLA DE TASAS.'
 M_TASA_RANGO='ERROR: EL PLAZO DESDE DEBE SER DE 1 MES O MAS.'
 
-# ---------- Fixture (se revierte al final) ----------
+# ---------- Fixture ----------
 s "CALL SP_INSERTAR_EMPLEADO('ZZ PR VENDEDOR', '00266600001', 'VENDEDOR', 15000.00, '8097770031', 'zzpr-ven@test.local', NULL)"
 s "SET @emp_v = (SELECT ID_EMPLEADO FROM EMPLEADOS WHERE CEDULA = '00266600001')"
 s "CALL SP_INSERTAR_EMPLEADO('ZZ PR GERENTE', '00266600002', 'GERENTE', 40000.00, '8097770032', 'zzpr-ger@test.local', NULL)"
@@ -240,9 +245,8 @@ try ACT_A "CALL 45_SP_ACTIVAR_PROMOCION(@pa)"
 rd ACT_A_ESTADO "SELECT ESTADO FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pa"
 try CRE_B "CALL 45_SP_CREAR_PROMOCION('ZZPR B', '2031-05-15', '2031-06-15', NULL, NULL, NULL, NULL)"
 s "SET @pb = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR B')"
-s "SET @S_ACT_B = $SNAP"
 try ACT_B "CALL 45_SP_ACTIVAR_PROMOCION(@pb)"
-rd ACT_B_SIN_CAMBIO "SELECT IF($SNAP = @S_ACT_B, 'SAME', 'DIFERENTE')"
+rd ACT_B_ESTADO "SELECT ESTADO FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pb"
 try CRE_C "CALL 45_SP_CREAR_PROMOCION('ZZPR C', '2031-05-15', '2031-06-15', NULL, @prod, NULL, NULL)"
 s "SET @pc = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR C')"
 rd CRE_C_ID "SELECT @pc"
@@ -254,14 +258,12 @@ try ACT_D "CALL 45_SP_ACTIVAR_PROMOCION(@pd)"
 rd ACT_D_ESTADO "SELECT ESTADO FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pd"
 try CRE_E "CALL 45_SP_CREAR_PROMOCION('ZZPR E', '2031-06-10', '2031-06-20', NULL, @prod, NULL, NULL)"
 s "SET @pe = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR E')"
-s "SET @S_ACT_E = $SNAP"
 try ACT_E "CALL 45_SP_ACTIVAR_PROMOCION(@pe)"
-rd ACT_E_SIN_CAMBIO "SELECT IF($SNAP = @S_ACT_E, 'SAME', 'DIFERENTE')"
+rd ACT_E_ESTADO "SELECT ESTADO FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pe"
 try CRE_F "CALL 45_SP_CREAR_PROMOCION('ZZPR F', '2031-05-31', '2031-06-10', NULL, NULL, NULL, NULL)"
 s "SET @pf = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR F')"
-s "SET @S_ACT_F = $SNAP"
 try ACT_F "CALL 45_SP_ACTIVAR_PROMOCION(@pf)"
-rd ACT_F_SIN_CAMBIO "SELECT IF($SNAP = @S_ACT_F, 'SAME', 'DIFERENTE')"
+rd ACT_F_ESTADO "SELECT ESTADO FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pf"
 try CRE_G "CALL 45_SP_CREAR_PROMOCION('ZZPR G', '2031-06-01', '2031-06-10', NULL, NULL, NULL, NULL)"
 s "SET @pg = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR G')"
 try ACT_G "CALL 45_SP_ACTIVAR_PROMOCION(@pg)"
@@ -317,28 +319,83 @@ rd ACT_LOCK "SELECT LOCATE('SELECT COUNT(*) INTO v_bloqueo FROM POLITICAS_CREDIT
 # ---------- S6: quien y cuando al activar y al desactivar ----------
 rd ACT_A_AUDITORIA "SELECT CONCAT(ID_EMPLEADO_ESTADO = @emp_g, '|', IFNULL(FECHA_ESTADO, 'NULL')) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pa"
 
-# ---------- S7: la seleccion al cotizar (general < categoria < producto) ----------
+# ---------- S7: condiciones de la promocion elegida ----------
 try CRE_GEN "CALL 45_SP_CREAR_PROMOCION('ZZPR GEN HOY', CURDATE() - INTERVAL 1 DAY, CURDATE() + INTERVAL 30 DAY, NULL, NULL, 10.00, 12)"
 s "SET @pgen = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR GEN HOY')"
 try AG_GEN "CALL 45_SP_AGREGAR_TASA_PROMOCION(@pgen, 1, 13, 10.00, NULL, 6.000000)"
 try ACT_GEN "CALL 45_SP_ACTIVAR_PROMOCION(@pgen)"
 mk Q_GEN
-s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00')), @cli, 3000.00, 6, 'MENSUAL')"
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pgen)), @cli, 3000.00, 6, 'MENSUAL')"
 s "SELECT 'M|Q_GEN_FIN'"
 try CRE_CAT "CALL 45_SP_CREAR_PROMOCION('ZZPR CAT HOY', CURDATE() - INTERVAL 1 DAY, CURDATE() + INTERVAL 30 DAY, @cat, NULL, 20.00, 18)"
 s "SET @pcat = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR CAT HOY')"
 try AG_CAT "CALL 45_SP_AGREGAR_TASA_PROMOCION(@pcat, 1, 19, 20.00, NULL, 9.500000)"
 try ACT_CAT "CALL 45_SP_ACTIVAR_PROMOCION(@pcat)"
 mk Q_CAT
-s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00')), @cli, 3000.00, 6, 'MENSUAL')"
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pcat)), @cli, 3000.00, 6, 'MENSUAL')"
 s "SELECT 'M|Q_CAT_FIN'"
 try CRE_PROD "CALL 45_SP_CREAR_PROMOCION('ZZPR PROD HOY', CURDATE() - INTERVAL 1 DAY, CURDATE() + INTERVAL 30 DAY, NULL, @prod, 5.00, 24)"
 s "SET @pprod = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR PROD HOY')"
 try AG_PROD "CALL 45_SP_AGREGAR_TASA_PROMOCION(@pprod, 1, 25, 5.00, NULL, 7.000000)"
 try ACT_PROD "CALL 45_SP_ACTIVAR_PROMOCION(@pprod)"
 mk Q_PROD
-s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00')), @cli, 3000.00, 6, 'MENSUAL')"
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pprod)), @cli, 3000.00, 6, 'MENSUAL')"
 s "SELECT 'M|Q_PROD_FIN'"
+# S3/S5/S7/S8: otra promocion vigente del mismo producto; ninguna se elige automaticamente.
+try CRE_PROD2 "CALL 45_SP_CREAR_PROMOCION('ZZPR PROD 2 HOY', CURDATE() - INTERVAL 1 DAY, CURDATE() + INTERVAL 30 DAY, NULL, @prod, 15.00, 12)"
+s "SET @pprod2 = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR PROD 2 HOY')"
+try ACT_PROD2 "CALL 45_SP_ACTIVAR_PROMOCION(@pprod2)"
+rd PROD2_ESTADO "SELECT ESTADO FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pprod2"
+mk Q_SIN
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00')), @cli, 3000.00, 6, 'MENSUAL')"
+s "SELECT 'M|Q_SIN_FIN'"
+# Interfaz publica de condiciones: promo explicita NULL tambien usa la politica.
+mk Q_PROMO_NULL
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', NULL)), @cli, 3000.00, 6, 'MENSUAL')"
+s "SELECT 'M|Q_PROMO_NULL_FIN'"
+mk Q_PRIMERA_SOLAPADA
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pprod)), @cli, 3000.00, 6, 'MENSUAL')"
+s "SELECT 'M|Q_PRIMERA_SOLAPADA_FIN'"
+mk Q_GEN_ELEGIDA
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pgen)), @cli, 3000.00, 6, 'MENSUAL')"
+s "SELECT 'M|Q_GEN_ELEGIDA_FIN'"
+mk Q_PROD2
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pprod2)), @cli, 3000.00, 6, 'MENSUAL')"
+s "SELECT 'M|Q_PROD2_FIN'"
+# S7: dos propuestas identicas salvo la promocion deben ligar huellas distintas.
+mk AUTH_PRIMERA
+s "CALL 45_SP_AUTORIZAR_CREDITO('zzpr_ger', 'dk-zzpr', @cli, JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pprod)), 3000.00, 6, 'MENSUAL', 10.000000, 'ZZPR HUELLA A')"
+s "SELECT 'M|AUTH_PRIMERA_FIN'"
+mk AUTH_SEGUNDA
+s "CALL 45_SP_AUTORIZAR_CREDITO('zzpr_ger', 'dk-zzpr', @cli, JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pprod2)), 3000.00, 6, 'MENSUAL', 10.000000, 'ZZPR HUELLA B')"
+s "SELECT 'M|AUTH_SEGUNDA_FIN'"
+rd AUTH_HUELLAS "SELECT IF(COUNT(*) = 2 AND COUNT(DISTINCT HUELLA) = 2, 'DISTINTAS', 'INVALIDO') FROM AUTORIZACIONES_CREDITO WHERE MOTIVO IN ('ZZPR HUELLA A', 'ZZPR HUELLA B') AND ID_EMPLEADO = @emp_g"
+mk TASA_ELEGIDA
+s "CALL 45_SP_EVALUAR_TASA_CANDIDATA(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pprod)), @cli, 3000.00, 6, 'MENSUAL', 7.000000)"
+s "SELECT 'M|TASA_ELEGIDA_FIN'"
+try CRE_SIN_COND "CALL 45_SP_CREAR_PROMOCION('ZZPR SIN COND', CURDATE() - INTERVAL 1 DAY, CURDATE() + INTERVAL 30 DAY, NULL, @prod, NULL, NULL)"
+s "SET @psin = (SELECT ID_PROMOCION FROM PROMOCIONES_CREDITO WHERE NOMBRE = 'ZZPR SIN COND')"
+try ACT_SIN_COND "CALL 45_SP_ACTIVAR_PROMOCION(@psin)"
+mk Q_SIN_COND
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @psin)), @cli, 3000.00, 6, 'MENSUAL')"
+s "SELECT 'M|Q_SIN_COND_FIN'"
+mk PREVIAS_ELEGIDA
+s "CALL 45_SP_CONDICIONES_PREVIAS(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pprod)), @cli)"
+s "SELECT 'M|PREVIAS_ELEGIDA_FIN'"
+mk DETALLE_ELEGIDA
+s "CALL 45_SP_DETALLE_COTIZACION(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pprod)), @cli, 3000.00, 6, 'MENSUAL')"
+s "SELECT 'M|DETALLE_ELEGIDA_FIN'"
+rd PROD_ELEGIDA_ID "SELECT @pprod"
+mk LISTA_FIADO
+s "CALL 45_SP_LISTAR_PROMOS_FIADO_PRODUCTO(@prod)"
+s "SELECT 'M|LISTA_FIADO_FIN'"
+mk LISTA_CONTADO
+s "CALL 45_SP_LISTAR_PROMOS_VENTA_PRODUCTO(@prod)"
+s "SELECT 'M|LISTA_CONTADO_FIN'"
+rechazo PROMO_INEXISTENTE "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', 999999999)), @cli, 3000.00, 6, 'MENSUAL')"
+rechazo PROMO_OTRO_PRODUCTO "CALL 45_SP_CONDICIONES_PREVIAS(JSON_ARRAY(JSON_OBJECT('producto', @prod2, 'monto', '10000.00', 'promo', @pprod)), @cli)"
+rechazo PROMO_FUTURA "CALL 45_SP_DETALLE_COTIZACION(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pc)), @cli, 3000.00, 6, 'MENSUAL')"
+
 # Listado con las cuatro promociones de prueba ya activas (VIGENTE, FUTURA, VENCIDA, INACTIVA).
 s "UPDATE PROMOCIONES_CREDITO SET ESTADO = 'ACTIVA' WHERE ID_PROMOCION = @pv"
 mk LST
@@ -354,14 +411,22 @@ mk LEER_PROD
 s "CALL 45_SP_LEER_PROMOCION(@pcp)"
 s "SELECT 'M|LEER_PROD_FIN'"
 try DES_PROD "CALL 45_SP_DESACTIVAR_PROMOCION(@pprod)"
+rechazo PROMO_INACTIVA "CALL 45_SP_EVALUAR_TASA_CANDIDATA(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pprod)), @cli, 3000.00, 6, 'MENSUAL', 10.000000)"
 mk Q_CAT2
-s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00')), @cli, 3000.00, 6, 'MENSUAL')"
+s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00', 'promo', @pcat)), @cli, 3000.00, 6, 'MENSUAL')"
 s "SELECT 'M|Q_CAT2_FIN'"
 try DES_CAT "CALL 45_SP_DESACTIVAR_PROMOCION(@pcat)"
 try DES_GEN "CALL 45_SP_DESACTIVAR_PROMOCION(@pgen)"
 mk Q_FIN
 s "CALL 45_SP_COTIZAR_FINANCIAMIENTO(JSON_ARRAY(JSON_OBJECT('producto', @prod, 'monto', '10000.00')), @cli, 3000.00, 6, 'MENSUAL')"
 s "SELECT 'M|Q_FIN_FIN'"
+
+# ADMIN lee la promocion antes de las pruebas de escritura del vendedor. Una conexion
+# root/balbu_admin omite la guarda SP_EXIGIR_PERMISO y esas pruebas pueden borrarla.
+login zzpr_adm "@emp_a"
+mk LEER_ADMIN
+try LEER_ADMIN_CALL "CALL 45_SP_LEER_PROMOCION(@g1)"
+s "SELECT 'M|LEER_ADMIN_FIN'"
 
 # ---------- S5: VENDEDOR rechazado en cada procedimiento publico, sin cambios ----------
 login zzpr_ven "@emp_v"
@@ -380,9 +445,6 @@ rechazo V_LEER "CALL 45_SP_LEER_PROMOCION(@g1)"
 
 # ADMIN: tambien tiene CREDITO_POLITICAS y su empleado queda en la desactivacion.
 login zzpr_adm "@emp_a"
-mk LEER_ADMIN
-s "CALL 45_SP_LEER_PROMOCION(@g1)"
-s "SELECT 'M|LEER_ADMIN_FIN'"
 try DES_ADMIN "CALL 45_SP_DESACTIVAR_PROMOCION(@pg)"
 rd DES_ADMIN_QUIEN "SELECT CONCAT(ID_EMPLEADO_ESTADO = @emp_a, '|', IFNULL(FECHA_ESTADO, 'NULL')) FROM PROMOCIONES_CREDITO WHERE ID_PROMOCION = @pg"
 try BOR_ADMIN "CALL 45_SP_BORRAR_PROMOCION(@pv)"
@@ -397,7 +459,7 @@ DELIMITER ;
 
 OUT=$(printf '%s' "$SQL" | M)
 rc=$?
-# Encabezados de columna (corrida sin -N, mismo guion y mismo ROLLBACK): el nombre de la columna es lo que lee la app.
+# Encabezados de columna: segunda corrida, tambien revertida.
 OUT_H=$(printf '%s' "$SQL" | MH)
 # cabecera <etiqueta>: linea de encabezados del primer resultado que sigue al marcador M|<etiqueta>.
 cabecera() {
@@ -488,20 +550,17 @@ esperar "S2 usada: desactivar sin error" "$(err USO_DESACTIVAR)" "NULL"
 esperar "S2 usada: queda INACTIVA" "$(val USO_DESACTIVADA)" "INACTIVA"
 rech USO_DESACTIVAR_DOS "$M_YA_INACTIVA" "S2 usada: desactivar dos veces"
 
-# S3 solapes del mismo nivel
-esperar "S3 activar A (general) sin error" "$(err ACT_A)" "NULL"
-esperar "S3 A queda ACTIVA" "$(val ACT_A_ESTADO)" "ACTIVA"
-esperar "S3 B (general, se pisa con A): rechazada con la otra promocion" \
-    "$(err ACT_B)" "ERROR: SE PISA CON LA PROMOCION $(val CRE_A_ID) (ZZPR A)."
-esperar "S3 B: no cambia datos" "$(val ACT_B_SIN_CAMBIO)" "SAME"
-esperar "S3 C (producto, otro nivel que A): activa" "$(val ACT_C_ESTADO)" "ACTIVA"
-esperar "S3 D (categoria, otro nivel que A): activa" "$(val ACT_D_ESTADO)" "ACTIVA"
-esperar "S3 E (mismo producto que C y se pisa): rechazada con C" \
-    "$(err ACT_E)" "ERROR: SE PISA CON LA PROMOCION $(val CRE_C_ID) (ZZPR C)."
-esperar "S3 E: no cambia datos" "$(val ACT_E_SIN_CAMBIO)" "SAME"
-esperar "S3 F (toca el ultimo dia de A): rechazada con A" \
-    "$(err ACT_F)" "ERROR: SE PISA CON LA PROMOCION $(val CRE_A_ID) (ZZPR A)."
-esperar "S3 F: no cambia datos" "$(val ACT_F_SIN_CAMBIO)" "SAME"
+# S8: promociones solapadas pueden activarse, incluso en el mismo alcance.
+esperar "S8 activar A" "$(err ACT_A)" "NULL"
+esperar "S8 A activa" "$(val ACT_A_ESTADO)" "ACTIVA"
+esperar "S8 activar B general solapada" "$(err ACT_B)" "NULL"
+esperar "S8 B activa" "$(val ACT_B_ESTADO)" "ACTIVA"
+esperar "S8 C producto activa" "$(val ACT_C_ESTADO)" "ACTIVA"
+esperar "S8 D categoria activa" "$(val ACT_D_ESTADO)" "ACTIVA"
+esperar "S8 activar E mismo producto" "$(err ACT_E)" "NULL"
+esperar "S8 E activa" "$(val ACT_E_ESTADO)" "ACTIVA"
+esperar "S8 activar F ultimo dia inclusivo" "$(err ACT_F)" "NULL"
+esperar "S8 F activa" "$(val ACT_F_ESTADO)" "ACTIVA"
 esperar "S3 G (empieza el dia despues de A): activa" "$(val ACT_G_ESTADO)" "ACTIVA"
 rech ACT_V "$M_VENCIDA" "S3 fecha de fin ya pasada"
 rech ACT_YA "$M_YA_ACTIVA" "S3 activar una ya activa"
@@ -528,21 +587,42 @@ esperar "R3-003: activar bloquea la politica vigente antes del chequeo de solape
 esperar "S6 activar A: quien (gerente) y cuando (fecha de activacion)" \
     "$(val ACT_A_AUDITORIA | grep -cE '^1\|20[0-9]{2}-')" "1"
 
-# S7: general < categoria < producto; al desactivar todas, la cotizacion vuelve a la de antes.
+# S3/S5/S7: se usan las condiciones de la promocion elegida, sin prioridad automatica.
 Q_GEN_V=$(fila Q_GEN 1,4,6,7)
 Q_CAT_V=$(fila Q_CAT 1,4,6,7)
 Q_PROD_V=$(fila Q_PROD 1,4,6,7)
 Q_CAT2_V=$(fila Q_CAT2 1,4,6,7)
 Q_FIN_V=$(fila Q_FIN 1,4,6,7)
-esperar "S7 general: inicial minima de la general (1000.00) y plazo 12" \
+esperar "S7 general elegida: inicial minima 1000.00 y plazo 12" \
     "$(printf '%s' "$Q_GEN_V" | cut -d'|' -f1,2,4)" "OK|1000.00|12"
-esperar "S7 categoria: gana a la general (inicial 2000.00, plazo 18)" \
+esperar "S7 categoria elegida: inicial 2000.00, plazo 18" \
     "$(printf '%s' "$Q_CAT_V" | cut -d'|' -f1,2,4)" "OK|2000.00|18"
-esperar "S7 producto: gana a la categoria (inicial 500.00, plazo 24)" \
+esperar "S7 producto elegido: inicial 500.00, plazo 24" \
     "$(printf '%s' "$Q_PROD_V" | cut -d'|' -f1,2,4)" "OK|500.00|24"
 esperar "S7 cotizaciones devuelven fila (no pasan vacias)" "$(printf '%s\n' "$Q_BASE_V" "$Q_GEN_V" "$Q_CAT_V" "$Q_PROD_V" | grep -c '|')" "4"
-esperar "S7 producto apagado: vuelve a la categoria" "$Q_CAT2_V" "$Q_CAT_V"
+esperar "S7 categoria explicitamente elegida tras apagar producto" "$Q_CAT2_V" "$Q_CAT_V"
 esperar "S7 todo apagado: igual a la cotizacion de antes" "$Q_FIN_V" "$Q_BASE_V"
+esperar "S8 segunda promo del producto se activa" "$(err ACT_PROD2)" "NULL"
+esperar "S8 segunda promo queda activa" "$(val PROD2_ESTADO)" "ACTIVA"
+esperar "S7 sin promo no selecciona aun con dos promos" "$(fila Q_SIN 1,4,6,7)" "$Q_BASE_V"
+esperar "S7 promo NULL explicita usa politica general" "$(fila Q_PROMO_NULL 1,4,6,7)" "$Q_BASE_V"
+esperar "S7 general elegida no pierde contra producto" "$(fila Q_GEN_ELEGIDA 1,4,6,7)" "$Q_GEN_V"
+esperar "S5 primera promo elegida con solape conserva condiciones" "$(fila Q_PRIMERA_SOLAPADA 1,4,6,7)" "$Q_PROD_V"
+esperar "S5 segunda promo elegida aplica su inicial y plazo" "$(fila Q_PROD2 1,4,7)" "OK|1500.00|12"
+esperar "S7 autorizar primera promocion" "$(fila AUTH_PRIMERA 1)" "OK"
+esperar "S7 autorizar segunda promocion" "$(fila AUTH_SEGUNDA 1)" "OK"
+esperar "S7 huella cambia al elegir otra promocion" "$(val AUTH_HUELLAS)" "DISTINTAS"
+esperar "S3 promo sin condiciones activa" "$(err ACT_SIN_COND)" "NULL"
+esperar "S3 promo sin condiciones usa politica" "$(fila Q_SIN_COND 1,4,6,7)" "$Q_BASE_V"
+esperar "S7 evaluar usa tasa recomendada de promo elegida" "$(fila TASA_ELEGIDA 4)" "$(printf '%s' "$Q_PROD_V" | cut -d'|' -f3)"
+esperar "S7 previas conserva promo elegida" "$(fila PREVIAS_ELEGIDA 3)" "$(val PROD_ELEGIDA_ID)"
+esperar "S7 detalle conserva promo elegida" "$(fila DETALLE_ELEGIDA 3)" "$(val PROD_ELEGIDA_ID)"
+esperar "S3 lista fiado incluye promo solo credito" "$(columna LISTA_FIADO 'ZZPR PROD HOY' 3)" "NINGUNO"
+esperar "S3 lista contado excluye promo solo credito" "$(columna LISTA_CONTADO 'ZZPR PROD HOY' 3)" ""
+rech PROMO_INEXISTENTE "ERROR: LA PROMOCION NO ESTA ACTIVA, VIGENTE O NO APLICA AL PRODUCTO." "S7 promo inexistente"
+rech PROMO_OTRO_PRODUCTO "ERROR: LA PROMOCION NO ESTA ACTIVA, VIGENTE O NO APLICA AL PRODUCTO." "S7 promo fuera de alcance"
+rech PROMO_FUTURA "ERROR: LA PROMOCION NO ESTA ACTIVA, VIGENTE O NO APLICA AL PRODUCTO." "S7 promo futura"
+rech PROMO_INACTIVA "ERROR: LA PROMOCION NO ESTA ACTIVA, VIGENTE O NO APLICA AL PRODUCTO." "S7 promo inactiva"
 # La tasa de cada promocion se suma al mismo aumento por plazo de la politica (plazo 6 en todas).
 inc_g=$(awk -v g="$(printf '%s' "$Q_GEN_V" | cut -d'|' -f3)" 'BEGIN { printf "%.6f", g - 6 }')
 inc_c=$(awk -v c="$(printf '%s' "$Q_CAT_V" | cut -d'|' -f3)" 'BEGIN { printf "%.6f", c - 9.5 }')
@@ -564,6 +644,7 @@ esperar "S1 alcance: leer producto = nombre del producto" "$(fila LEER_PROD 15)"
 esperar "S7 listado: ACTIVA la de producto antes de apagarla" "$(columna LST 'ZZPR PROD HOY' 5)" "ACTIVA"
 
 # S5: VENDEDOR y ADMIN
+esperar "S5 ADMIN: leer sin error" "$(err LEER_ADMIN_CALL)" "NULL"
 esperar "S5 ADMIN: lee la promocion" "$(fila LEER_ADMIN 1,2)" "$(val CRE1_ID)|ZZPR G1 EDITADA"
 esperar "S6 ADMIN desactiva: queda su empleado y la fecha" \
     "$(val DES_ADMIN_QUIEN | grep -cE '^1\|20[0-9]{2}-')" "1"

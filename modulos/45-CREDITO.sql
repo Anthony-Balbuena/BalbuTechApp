@@ -936,17 +936,17 @@ END //
 Calcula las condiciones de credito de las lineas cargadas en la tabla
 temporal TMP_CREDITO_LINEAS (la crean 45_SP_COTIZAR_FINANCIAMIENTO y
 45_SP_CREAR_FINANCIAMIENTO). Es la UNICA copia de las reglas de politica:
-  - cada linea toma su promocion vigente mas especifica (producto >
-    categoria > general; dos al mismo nivel = configuracion ambigua) o la
-    politica; su tasa sale de la matriz de su promocion si la promocion
+  - cada linea usa su promocion elegida, activa, vigente y aplicable, o la
+    politica si no eligio promocion; una promocion invalida se rechaza.
+    Su tasa sale de la matriz de su promocion si la promocion
     tiene matriz propia, si no de la de la politica (S15, S19);
   - inicial minima = suma de monto x % de cada linea; plazo maximo = el
     menor; tasa = promedio ponderado por monto, half-up a 6 decimales;
   - el tope del cliente (manual o de categoria), la antiguedad y la capacidad son
     limites sin excepcion;
     la mora admite excepcion; el historial de 12 meses define la banda de tasa.
-No lanza errores de negocio: P_MOTIVO contiene rechazos absolutos y
-P_MOTIVO_EXCEPCION identifica un caso que requiere autorizacion.
+P_MOTIVO contiene rechazos absolutos y P_MOTIVO_EXCEPCION identifica un caso
+que requiere autorizacion. Una promocion seleccionada invalida lanza SIGNAL.
 */
 DROP PROCEDURE IF EXISTS 45_SP_CONDICIONES_CREDITO //
 CREATE PROCEDURE 45_SP_CONDICIONES_CREDITO(
@@ -1064,43 +1064,20 @@ proc_label: BEGIN
         LEAVE proc_label;
     END IF;
 
-    -- 4. Regla de cada linea: la promocion vigente mas especifica o la politica.
-    UPDATE TMP_CREDITO_LINEAS L
-      JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
-       SET L.ID_CATEGORIA = P.ID_CATEGORIA, L.ID_MARCA = P.ID_MARCA;
-    UPDATE TMP_CREDITO_LINEAS L
-       SET L.NIVEL = (
-           SELECT MAX(CASE WHEN PR.ID_PRODUCTO = L.ID_PRODUCTO THEN 4
-                           WHEN PR.ID_MARCA = L.ID_MARCA THEN 3
-                           WHEN PR.ID_CATEGORIA = L.ID_CATEGORIA THEN 2 ELSE 1 END)
-             FROM PROMOCIONES_CREDITO PR
-            WHERE PR.ESTADO = 'ACTIVA' AND P_FECHA BETWEEN PR.FECHA_INICIO AND PR.FECHA_FIN
-              AND (PR.ID_PRODUCTO = L.ID_PRODUCTO OR PR.ID_MARCA = L.ID_MARCA OR PR.ID_CATEGORIA = L.ID_CATEGORIA
-                   OR (PR.ID_PRODUCTO IS NULL AND PR.ID_CATEGORIA IS NULL AND PR.ID_MARCA IS NULL)));
-    UPDATE TMP_CREDITO_LINEAS L
-       SET L.CANT = (
-           SELECT COUNT(*) FROM PROMOCIONES_CREDITO PR
-            WHERE PR.ESTADO = 'ACTIVA' AND P_FECHA BETWEEN PR.FECHA_INICIO AND PR.FECHA_FIN
-              AND CASE WHEN PR.ID_PRODUCTO = L.ID_PRODUCTO THEN 4
-                       WHEN PR.ID_MARCA = L.ID_MARCA THEN 3
-                       WHEN PR.ID_CATEGORIA = L.ID_CATEGORIA THEN 2
-                       WHEN PR.ID_PRODUCTO IS NULL AND PR.ID_CATEGORIA IS NULL AND PR.ID_MARCA IS NULL THEN 1
-                       ELSE 0 END = L.NIVEL),
-           L.ID_PROMOCION = (
-           SELECT MIN(PR.ID_PROMOCION) FROM PROMOCIONES_CREDITO PR
-            WHERE PR.ESTADO = 'ACTIVA' AND P_FECHA BETWEEN PR.FECHA_INICIO AND PR.FECHA_FIN
-              AND CASE WHEN PR.ID_PRODUCTO = L.ID_PRODUCTO THEN 4
-                       WHEN PR.ID_MARCA = L.ID_MARCA THEN 3
-                       WHEN PR.ID_CATEGORIA = L.ID_CATEGORIA THEN 2
-                       WHEN PR.ID_PRODUCTO IS NULL AND PR.ID_CATEGORIA IS NULL AND PR.ID_MARCA IS NULL THEN 1
-                       ELSE 0 END = L.NIVEL);
-    SELECT MIN(P.NOMBRE) INTO v_producto
-      FROM TMP_CREDITO_LINEAS L JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
-     WHERE L.CANT > 1;
-    IF v_producto IS NOT NULL THEN
-        SET P_MOTIVO = CONCAT('HAY DOS PROMOCIONES VIGENTES DEL MISMO NIVEL PARA ', v_producto,
-                              '; CORRIJA LAS PROMOCIONES.');
-        LEAVE proc_label;
+    -- 4. Valida la promocion elegida; sin promocion se usa la politica.
+    IF EXISTS (
+        SELECT 1 FROM TMP_CREDITO_LINEAS L
+        JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
+        LEFT JOIN PROMOCIONES_CREDITO PR ON PR.ID_PROMOCION = L.ID_PROMOCION
+        WHERE L.ID_PROMOCION IS NOT NULL
+          AND (PR.ID_PROMOCION IS NULL OR PR.ESTADO <> 'ACTIVA'
+               OR P_FECHA NOT BETWEEN PR.FECHA_INICIO AND PR.FECHA_FIN
+               OR NOT ((PR.ID_PRODUCTO IS NOT NULL AND PR.ID_PRODUCTO = P.ID_PRODUCTO) OR
+                       (PR.ID_MARCA IS NOT NULL AND PR.ID_MARCA <=> P.ID_MARCA) OR
+                       (PR.ID_CATEGORIA IS NOT NULL AND PR.ID_CATEGORIA <=> P.ID_CATEGORIA) OR
+                       (PR.ID_PRODUCTO IS NULL AND PR.ID_MARCA IS NULL AND PR.ID_CATEGORIA IS NULL)))
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA PROMOCION NO ESTA ACTIVA, VIGENTE O NO APLICA AL PRODUCTO.';
     END IF;
     UPDATE TMP_CREDITO_LINEAS L
       LEFT JOIN PROMOCIONES_CREDITO PR ON PR.ID_PROMOCION = L.ID_PROMOCION
@@ -1269,11 +1246,12 @@ BEGIN
         MATRIZ_PROMO TINYINT NOT NULL DEFAULT 0, INICIAL_PCT DECIMAL(5, 2) NULL,
         PLAZO_MAX INT NULL, ID_TASA INT NULL, TASA DECIMAL(9, 6) NULL
     );
-    INSERT INTO TMP_CREDITO_LINEAS (ID_PRODUCTO, MONTO)
-    SELECT J.PRODUCTO, J.MONTO
+    INSERT INTO TMP_CREDITO_LINEAS (ID_PRODUCTO, MONTO, ID_PROMOCION)
+    SELECT J.PRODUCTO, J.MONTO, J.PROMO
       FROM JSON_TABLE(P_LINEAS, '$[*]' COLUMNS (
                PRODUCTO INT PATH '$.producto',
-               MONTO DECIMAL(12, 2) PATH '$.monto')) J;
+               MONTO DECIMAL(12, 2) PATH '$.monto',
+               PROMO INT PATH '$.promo')) J;
     IF EXISTS (SELECT 1 FROM TMP_CREDITO_LINEAS L
                 LEFT JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
                WHERE P.ID_PRODUCTO IS NULL OR L.MONTO IS NULL OR L.MONTO <= 0) THEN
@@ -1341,11 +1319,12 @@ BEGIN
         PLAZO_MAX INT NULL, ID_TASA INT NULL, TASA DECIMAL(9, 6) NULL
     );
     SET v_temporal_creada = 1;
-    INSERT INTO TMP_CREDITO_LINEAS (ID_PRODUCTO, MONTO)
-    SELECT J.PRODUCTO, J.MONTO
+    INSERT INTO TMP_CREDITO_LINEAS (ID_PRODUCTO, MONTO, ID_PROMOCION)
+    SELECT J.PRODUCTO, J.MONTO, J.PROMO
       FROM JSON_TABLE(P_LINEAS, '$[*]' COLUMNS (
                PRODUCTO INT PATH '$.producto',
-               MONTO DECIMAL(12, 2) PATH '$.monto')) J;
+               MONTO DECIMAL(12, 2) PATH '$.monto',
+               PROMO INT PATH '$.promo')) J;
     IF EXISTS (SELECT 1 FROM TMP_CREDITO_LINEAS L
                 LEFT JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
                WHERE P.ID_PRODUCTO IS NULL OR L.MONTO IS NULL OR L.MONTO <= 0) THEN
@@ -1413,11 +1392,12 @@ BEGIN
         PLAZO_MAX INT NULL, ID_TASA INT NULL, TASA DECIMAL(9, 6) NULL
     );
     SET v_temporal_creada = 1;
-    INSERT INTO TMP_CREDITO_LINEAS (ID_PRODUCTO, MONTO)
-    SELECT J.PRODUCTO, J.MONTO
+    INSERT INTO TMP_CREDITO_LINEAS (ID_PRODUCTO, MONTO, ID_PROMOCION)
+    SELECT J.PRODUCTO, J.MONTO, J.PROMO
       FROM JSON_TABLE(P_LINEAS, '$[*]' COLUMNS (
                PRODUCTO INT PATH '$.producto',
-               MONTO DECIMAL(12, 2) PATH '$.monto')) J;
+               MONTO DECIMAL(12, 2) PATH '$.monto',
+               PROMO INT PATH '$.promo')) J;
     IF EXISTS (SELECT 1 FROM TMP_CREDITO_LINEAS L
                 LEFT JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
                WHERE P.ID_PRODUCTO IS NULL OR L.MONTO IS NULL OR L.MONTO <= 0) THEN
@@ -1432,41 +1412,20 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: CONDICIONES NO DISPONIBLES.';
     END IF;
 
-    -- 4. Regla de cada linea: la promocion vigente mas especifica o la politica.
-    UPDATE TMP_CREDITO_LINEAS L
-      JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
-       SET L.ID_CATEGORIA = P.ID_CATEGORIA, L.ID_MARCA = P.ID_MARCA;
-    UPDATE TMP_CREDITO_LINEAS L
-       SET L.NIVEL = (
-           SELECT MAX(CASE WHEN PR.ID_PRODUCTO = L.ID_PRODUCTO THEN 4
-                           WHEN PR.ID_MARCA = L.ID_MARCA THEN 3
-                           WHEN PR.ID_CATEGORIA = L.ID_CATEGORIA THEN 2 ELSE 1 END)
-             FROM PROMOCIONES_CREDITO PR
-            WHERE PR.ESTADO = 'ACTIVA' AND v_fecha BETWEEN PR.FECHA_INICIO AND PR.FECHA_FIN
-              AND (PR.ID_PRODUCTO = L.ID_PRODUCTO OR PR.ID_MARCA = L.ID_MARCA OR PR.ID_CATEGORIA = L.ID_CATEGORIA
-                   OR (PR.ID_PRODUCTO IS NULL AND PR.ID_CATEGORIA IS NULL AND PR.ID_MARCA IS NULL)));
-    UPDATE TMP_CREDITO_LINEAS L
-       SET L.CANT = (
-           SELECT COUNT(*) FROM PROMOCIONES_CREDITO PR
-            WHERE PR.ESTADO = 'ACTIVA' AND v_fecha BETWEEN PR.FECHA_INICIO AND PR.FECHA_FIN
-              AND CASE WHEN PR.ID_PRODUCTO = L.ID_PRODUCTO THEN 4
-                       WHEN PR.ID_MARCA = L.ID_MARCA THEN 3
-                       WHEN PR.ID_CATEGORIA = L.ID_CATEGORIA THEN 2
-                       WHEN PR.ID_PRODUCTO IS NULL AND PR.ID_CATEGORIA IS NULL AND PR.ID_MARCA IS NULL THEN 1
-                       ELSE 0 END = L.NIVEL),
-           L.ID_PROMOCION = (
-           SELECT MIN(PR.ID_PROMOCION) FROM PROMOCIONES_CREDITO PR
-            WHERE PR.ESTADO = 'ACTIVA' AND v_fecha BETWEEN PR.FECHA_INICIO AND PR.FECHA_FIN
-              AND CASE WHEN PR.ID_PRODUCTO = L.ID_PRODUCTO THEN 4
-                       WHEN PR.ID_MARCA = L.ID_MARCA THEN 3
-                       WHEN PR.ID_CATEGORIA = L.ID_CATEGORIA THEN 2
-                       WHEN PR.ID_PRODUCTO IS NULL AND PR.ID_CATEGORIA IS NULL AND PR.ID_MARCA IS NULL THEN 1
-                       ELSE 0 END = L.NIVEL);
-    SELECT MIN(P.NOMBRE) INTO v_producto
-      FROM TMP_CREDITO_LINEAS L JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
-     WHERE L.CANT > 1;
-    IF v_producto IS NOT NULL THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: PROMOCIONES AMBIGUAS.';
+    -- 4. Valida la promocion elegida; sin promocion se usa la politica.
+    IF EXISTS (
+        SELECT 1 FROM TMP_CREDITO_LINEAS L
+        JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
+        LEFT JOIN PROMOCIONES_CREDITO PR ON PR.ID_PROMOCION = L.ID_PROMOCION
+        WHERE L.ID_PROMOCION IS NOT NULL
+          AND (PR.ID_PROMOCION IS NULL OR PR.ESTADO <> 'ACTIVA'
+               OR v_fecha NOT BETWEEN PR.FECHA_INICIO AND PR.FECHA_FIN
+               OR NOT ((PR.ID_PRODUCTO IS NOT NULL AND PR.ID_PRODUCTO = P.ID_PRODUCTO) OR
+                       (PR.ID_MARCA IS NOT NULL AND PR.ID_MARCA <=> P.ID_MARCA) OR
+                       (PR.ID_CATEGORIA IS NOT NULL AND PR.ID_CATEGORIA <=> P.ID_CATEGORIA) OR
+                       (PR.ID_PRODUCTO IS NULL AND PR.ID_MARCA IS NULL AND PR.ID_CATEGORIA IS NULL)))
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: LA PROMOCION NO ESTA ACTIVA, VIGENTE O NO APLICA AL PRODUCTO.';
     END IF;
     UPDATE TMP_CREDITO_LINEAS L
       LEFT JOIN PROMOCIONES_CREDITO PR ON PR.ID_PROMOCION = L.ID_PROMOCION
@@ -1553,11 +1512,12 @@ BEGIN
         MATRIZ_PROMO TINYINT NOT NULL DEFAULT 0, INICIAL_PCT DECIMAL(5, 2) NULL,
         PLAZO_MAX INT NULL, ID_TASA INT NULL, TASA DECIMAL(9, 6) NULL
     );
-    INSERT INTO TMP_CREDITO_LINEAS (ID_PRODUCTO, MONTO)
-    SELECT J.PRODUCTO, J.MONTO
+    INSERT INTO TMP_CREDITO_LINEAS (ID_PRODUCTO, MONTO, ID_PROMOCION)
+    SELECT J.PRODUCTO, J.MONTO, J.PROMO
       FROM JSON_TABLE(P_LINEAS, '$[*]' COLUMNS (
                PRODUCTO INT PATH '$.producto',
-               MONTO DECIMAL(12, 2) PATH '$.monto')) J;
+               MONTO DECIMAL(12, 2) PATH '$.monto',
+               PROMO INT PATH '$.promo')) J;
     IF EXISTS (SELECT 1 FROM TMP_CREDITO_LINEAS L
                 LEFT JOIN PRODUCTOS P ON P.ID_PRODUCTO = L.ID_PRODUCTO
                WHERE P.ID_PRODUCTO IS NULL OR L.MONTO IS NULL OR L.MONTO <= 0) THEN
@@ -1747,17 +1707,19 @@ proc: BEGIN
             -- Misma huella que recalcula 45_SP_CREAR_FINANCIAMIENTO.
             DROP TEMPORARY TABLE IF EXISTS TMP_AUTORIZACION_LINEAS;
             CREATE TEMPORARY TABLE TMP_AUTORIZACION_LINEAS (
-                ID_PRODUCTO INT NULL, MONTO DECIMAL(12, 2) NULL
+                ID_PRODUCTO INT NULL, MONTO DECIMAL(12, 2) NULL, ID_PROMOCION INT NULL
             );
-            INSERT INTO TMP_AUTORIZACION_LINEAS (ID_PRODUCTO, MONTO)
-            SELECT J.PRODUCTO, J.MONTO
+            INSERT INTO TMP_AUTORIZACION_LINEAS (ID_PRODUCTO, MONTO, ID_PROMOCION)
+            SELECT J.PRODUCTO, J.MONTO, J.PROMO
               FROM JSON_TABLE(P_LINEAS, '$[*]' COLUMNS (
                        PRODUCTO INT PATH '$.producto',
-                       MONTO DECIMAL(12, 2) PATH '$.monto')) J;
+                       MONTO DECIMAL(12, 2) PATH '$.monto',
+                       PROMO INT PATH '$.promo')) J;
             -- Un carrito que no entra en group_concat_max_len no se puede ligar:
             -- falla cerrado en vez de firmar un prefijo truncado.
-            SELECT IFNULL(GROUP_CONCAT(CONCAT(ID_PRODUCTO, ':', MONTO)
-                                       ORDER BY ID_PRODUCTO, MONTO SEPARATOR ','), '')
+            SELECT IFNULL(GROUP_CONCAT(CONCAT(ID_PRODUCTO, ':', MONTO,
+                                       IF(ID_PROMOCION IS NULL, '', CONCAT(':', ID_PROMOCION)))
+                                       ORDER BY ID_PRODUCTO, MONTO, ID_PROMOCION SEPARATOR ','), '')
               INTO v_lineas FROM TMP_AUTORIZACION_LINEAS;
             DROP TEMPORARY TABLE IF EXISTS TMP_AUTORIZACION_LINEAS;
             IF v_lineas_cortadas = 1 OR CHAR_LENGTH(v_lineas) >= @@SESSION.group_concat_max_len THEN
@@ -1902,8 +1864,8 @@ BEGIN
         MATRIZ_PROMO TINYINT NOT NULL DEFAULT 0, INICIAL_PCT DECIMAL(5, 2) NULL,
         PLAZO_MAX INT NULL, ID_TASA INT NULL, TASA DECIMAL(9, 6) NULL
     );
-    INSERT INTO TMP_CREDITO_LINEAS (ID_DETALLE_VENTA, ID_PRODUCTO, MONTO)
-    SELECT ID_DETALLE_VENTA, ID_PRODUCTO, SUBTOTAL + MONTO_ITBIS
+    INSERT INTO TMP_CREDITO_LINEAS (ID_DETALLE_VENTA, ID_PRODUCTO, MONTO, ID_PROMOCION)
+    SELECT ID_DETALLE_VENTA, ID_PRODUCTO, SUBTOTAL + MONTO_ITBIS, ID_PROMOCION
       FROM DETALLES_VENTA WHERE ID_VENTA = P_ID_VENTA;
 
     CALL 45_SP_CONDICIONES_CREDITO(v_cliente, P_INICIAL, P_PLAZO, P_FRECUENCIA, CURDATE(),
@@ -2094,8 +2056,9 @@ BEGIN
             SIGNAL SQLSTATE '45000'
                 SET MESSAGE_TEXT = 'ERROR: ESTE CREDITO REQUIERE UNA AUTORIZACION GERENCIAL LIGADA A LA COTIZACION.';
         END IF;
-        SELECT IFNULL(GROUP_CONCAT(CONCAT(ID_PRODUCTO, ':', MONTO)
-                                   ORDER BY ID_PRODUCTO, MONTO SEPARATOR ','), '')
+        SELECT IFNULL(GROUP_CONCAT(CONCAT(ID_PRODUCTO, ':', MONTO,
+                                   IF(ID_PROMOCION IS NULL, '', CONCAT(':', ID_PROMOCION)))
+                                   ORDER BY ID_PRODUCTO, MONTO, ID_PROMOCION SEPARATOR ','), '')
           INTO v_lineas FROM TMP_CREDITO_LINEAS;
         -- Lineas truncadas por group_concat_max_len: sin huella, ningun token coincide.
         IF v_lineas_cortadas = 0 AND CHAR_LENGTH(v_lineas) < @@SESSION.group_concat_max_len THEN
@@ -3962,9 +3925,8 @@ BEGIN
 END //
 
 /*
-45_SP_ACTIVAR_PROMOCION (S3, S4, S6): activa la promocion si no tiene fecha de fin pasada, no se pisa
-con otra ACTIVA del mismo nivel (mismo producto, misma categoria o ambas generales; el mensaje nombra
-la otra) y su tabla propia, si la tiene, cubre sin huecos ni solapes. Guarda quien y cuando.
+45_SP_ACTIVAR_PROMOCION: activa si no vencio y su tabla propia, si la tiene,
+cubre sin huecos ni solapes. Permite promociones simultaneas. Guarda quien y cuando.
 Exige CREDITO_POLITICAS.
 */
 DROP PROCEDURE IF EXISTS 45_SP_ACTIVAR_PROMOCION //
@@ -3976,8 +3938,6 @@ proc: BEGIN
     DECLARE v_prod INT DEFAULT NULL;
     DECLARE v_cat INT DEFAULT NULL;
     DECLARE v_marca INT DEFAULT NULL;
-    DECLARE v_otra INT DEFAULT NULL;
-    DECLARE v_nombre_otra VARCHAR(80) DEFAULT NULL;
     DECLARE v_huecos INT DEFAULT 0;
     DECLARE v_solapes INT DEFAULT 0;
     DECLARE v_bloqueo INT DEFAULT 0;
@@ -3998,10 +3958,7 @@ proc: BEGIN
         SET v_propia = 1;
     END IF;
 
-    -- Serializa activaciones (R3-003): la politica vigente siempre existe, asi que su fila es un
-    -- bloqueo que cubre tambien las promociones generales (sin producto ni categoria, que el nivel
-    -- no bloquea). Va antes de cualquier lectura de la transaccion: una segunda activacion espera
-    -- a que termine la primera y su chequeo de solapes ve la promocion ya ACTIVA.
+    -- Bloquea la politica vigente antes de validar la cobertura de la tabla de tasas.
     SELECT COUNT(*) INTO v_bloqueo FROM POLITICAS_CREDITO WHERE VIGENTE = 1 FOR UPDATE;
 
     SELECT ESTADO, FECHA_FIN, ID_PRODUCTO, ID_CATEGORIA, ID_MARCA
@@ -4024,15 +3981,8 @@ proc: BEGIN
     SELECT COUNT(IF(TIPO = 'HUECO', 1, NULL)), COUNT(IF(TIPO = 'SOLAPE', 1, NULL))
       INTO v_huecos, v_solapes
       FROM TMP_CHOQUES_PROMOCION;
-    SELECT ID_PROMOCION_OTRA, NOMBRE_OTRA INTO v_otra, v_nombre_otra
-      FROM TMP_CHOQUES_PROMOCION WHERE TIPO = 'PROMOCION'
-     ORDER BY ID_PROMOCION_OTRA LIMIT 1;
     DROP TEMPORARY TABLE IF EXISTS TMP_CHOQUES_PROMOCION;
 
-    IF v_otra IS NOT NULL THEN
-        SET v_msg = CONCAT('ERROR: SE PISA CON LA PROMOCION ', v_otra, ' (', v_nombre_otra, ').');
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
-    END IF;
     IF v_huecos + v_solapes > 0 THEN
         SET v_msg = CONCAT('ERROR: NO SE ACTIVA: LA TABLA DE TASAS TIENE ', v_huecos, ' HUECO(S) Y ',
                            v_solapes, ' SOLAPE(S). VEA LA VALIDACION.');
@@ -4209,6 +4159,30 @@ BEGIN
      WHERE PR.ESTADO = 'ACTIVA'
        AND CURDATE() BETWEEN PR.FECHA_INICIO AND PR.FECHA_FIN
        AND PR.TIPO_DESCUENTO <> 'NINGUNO' -- promociones solo de credito no se ofrecen en contado
+       AND (PR.TIPO_DESCUENTO <> 'MONTO' OR PR.VALOR_DESCUENTO <= P.PRECIO)
+       AND (PR.ID_PRODUCTO = P.ID_PRODUCTO OR PR.ID_MARCA = P.ID_MARCA
+            OR PR.ID_CATEGORIA = P.ID_CATEGORIA
+            OR (PR.ID_PRODUCTO IS NULL AND PR.ID_MARCA IS NULL AND PR.ID_CATEGORIA IS NULL))
+     ORDER BY PR.NOMBRE, PR.ID_PROMOCION;
+END //
+
+/* Lista para fiado: incluye tambien promociones solo de credito. */
+DROP PROCEDURE IF EXISTS 45_SP_LISTAR_PROMOS_FIADO_PRODUCTO //
+CREATE PROCEDURE 45_SP_LISTAR_PROMOS_FIADO_PRODUCTO(IN P_ID_PRODUCTO INT)
+BEGIN
+    CALL SP_EXIGIR_PERMISO('GESTIONAR_VENTAS');
+    IF P_ID_PRODUCTO IS NULL OR NOT EXISTS (SELECT 1 FROM PRODUCTOS WHERE ID_PRODUCTO = P_ID_PRODUCTO AND ESTADO = 'ACTIVO') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'ERROR: EL PRODUCTO NO EXISTE.';
+    END IF;
+    SELECT PR.ID_PROMOCION, PR.NOMBRE, PR.TIPO_DESCUENTO, PR.VALOR_DESCUENTO,
+           CASE WHEN PR.ID_PRODUCTO IS NOT NULL THEN 'Producto'
+                WHEN PR.ID_MARCA IS NOT NULL THEN 'Marca'
+                WHEN PR.ID_CATEGORIA IS NOT NULL THEN 'Categoria'
+                ELSE 'General' END AS ALCANCE
+      FROM PROMOCIONES_CREDITO PR
+      JOIN PRODUCTOS P ON P.ID_PRODUCTO = P_ID_PRODUCTO
+     WHERE PR.ESTADO = 'ACTIVA'
+       AND CURDATE() BETWEEN PR.FECHA_INICIO AND PR.FECHA_FIN
        AND (PR.TIPO_DESCUENTO <> 'MONTO' OR PR.VALOR_DESCUENTO <= P.PRECIO)
        AND (PR.ID_PRODUCTO = P.ID_PRODUCTO OR PR.ID_MARCA = P.ID_MARCA
             OR PR.ID_CATEGORIA = P.ID_CATEGORIA
