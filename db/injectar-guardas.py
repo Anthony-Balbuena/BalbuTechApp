@@ -19,6 +19,7 @@ junto con `--solo-rutinas` en informe; esas rutinas pueden faltar antes de sus m
 """
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -68,9 +69,38 @@ HOST = os.environ.get("DB_HOST", "db")
 PORT = os.environ.get("DB_PORT", "3306")
 USER = os.environ.get("DB_ADMIN_USER", "balbu_admin")
 PASS = os.environ.get("DB_ADMIN_PASSWORD")
-if not PASS:
-    print("Falta DB_ADMIN_PASSWORD")
+CLIENT_FILE = os.environ.get("DB_ADMIN_CLIENT_FILE")
+if not CLIENT_FILE and not PASS:
+    print("Falta DB_ADMIN_PASSWORD o DB_ADMIN_CLIENT_FILE")
     sys.exit(1)
+if CLIENT_FILE:
+    try:
+        client_stat = os.stat(CLIENT_FILE, follow_symlinks=False)
+    except OSError:
+        print("ERROR: DB_ADMIN_CLIENT_FILE debe ser archivo regular privado (modo 0600)")
+        sys.exit(1)
+    if (not stat.S_ISREG(client_stat.st_mode) or client_stat.st_uid != os.geteuid()
+            or stat.S_IMODE(client_stat.st_mode) != 0o600):
+        print("ERROR: DB_ADMIN_CLIENT_FILE debe ser archivo regular del usuario actual (modo 0600)")
+        sys.exit(1)
+
+
+def escribir_opciones_temporales(password):
+    if any(character in password for character in "\r\n\0"):
+        raise ValueError("la contraseña no puede contener CR, LF ni NUL")
+    escaped = password.replace("\\", "\\\\").replace('"', '\\"')
+    fd, path = tempfile.mkstemp(prefix="balbutech-mariadb-", suffix=".cnf")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as options:
+            options.write('[client]\npassword="' + escaped + '"\n')
+    except Exception:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        raise
+    return path
 
 # Rutinas que no llevan guarda: son las del propio control de acceso.
 EXCLUIR = {
@@ -92,10 +122,28 @@ GUARDA = "    CALL SP_EXIGIR_PERMISO('{nombre}');\n"
 
 
 def maria(args, stdin=None):
-    return subprocess.run(
-        ["mariadb", "-h", HOST, "-P", PORT, "-u", USER, "-p" + PASS] + args,
-        input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
+    options_path = CLIENT_FILE
+    owns_options_file = False
+    if not options_path:
+        try:
+            options_path = escribir_opciones_temporales(PASS)
+            owns_options_file = True
+        except (OSError, ValueError) as error:
+            print("ERROR preparando credenciales MariaDB: " + str(error))
+            sys.exit(1)
+    env = os.environ.copy()
+    for variable in ("MYSQL_PWD", "DB_ADMIN_PASSWORD", "DB_ADMIN_CLIENT_FILE"):
+        env.pop(variable, None)
+    try:
+        return subprocess.run(
+            ["mariadb", "--defaults-extra-file=" + options_path,
+             "-h", HOST, "-P", PORT, "-u", USER] + args,
+            input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=env,
+        )
+    finally:
+        if owns_options_file:
+            os.unlink(options_path)
 
 
 def rutinas():

@@ -60,6 +60,8 @@ CAMBIOS_INICIADOS=0
 RESPALDO=""
 PROMOS_ANTES=""
 DETALLES_ANTES=""
+DB_ADMIN_OPTIONS=""
+DB_ROOT_OPTIONS=""
 
 log() {
   local linea
@@ -68,8 +70,21 @@ log() {
   if [ -d "$PASE_DIR" ]; then printf '%s\n' "$linea" >> "$LOG"; fi
 }
 
+limpiar_opciones_cliente() {
+  local file
+  for file in "$DB_ADMIN_OPTIONS" "$DB_ROOT_OPTIONS"; do
+    [ -n "$file" ] || continue
+    rm -f -- "$file" || return 1
+  done
+}
+
+trap 'limpiar_opciones_cliente || printf "%s\\n" "ERROR: no se pudo limpiar un archivo temporal de credenciales" >&2' EXIT
+
 fallo() {
   log "ERROR: $*"
+  if ! limpiar_opciones_cliente; then
+    log "ERROR: no se pudo eliminar un archivo temporal de credenciales"
+  fi
   if [ "$CAMBIOS_INICIADOS" = 1 ]; then
     log "La base pudo quedar parcialmente modificada. No vuelvas a ejecutar el pase ni hagas rollback/drop automático."
     log "Dejá la app cerrada; preservá respaldo y logs para que el dueño evalúe la recuperación."
@@ -82,16 +97,43 @@ fallo() {
 }
 trap 'fallo "interrumpido por el usuario o por una señal"' INT TERM HUP
 
+crear_opciones_cliente() {
+  local destino=$1 password=$2
+  printf '%s' "$password" | python3 -c '
+import os
+import sys
+
+path = sys.argv[1]
+password = sys.stdin.read()
+if not password or any(ord(character) in (0, 10, 13) for character in password):
+    sys.exit("ERROR: contraseña vacía o con CR, LF o NUL")
+backslash = chr(92)
+quote = chr(34)
+escaped = password.replace(backslash, backslash * 2).replace(quote, backslash + quote)
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+try:
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as options:
+        options.write("[client]" + chr(10) + "password=" + quote + escaped + quote + chr(10))
+except Exception:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    raise
+' "$destino"
+}
+
 sqla() {
-  mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" \
-    --default-character-set=utf8mb4 -N -B "$DB_NAME" -e "$1"
+  mariadb --defaults-extra-file="$DB_ADMIN_OPTIONS" -h "$DB_HOST" -P "$DB_PORT" \
+    -u "$DB_ADMIN_USER" --default-character-set=utf8mb4 -N -B "$DB_NAME" -e "$1"
 }
 
 root_sql() {
   if [ "$GRANTS_VIA" = sudo ]; then
     sudo mariadb -N -B -e "$1"
   else
-    MYSQL_PWD="$DB_ROOT_PASSWORD" mariadb --no-defaults --protocol=socket \
+    mariadb --defaults-file="$DB_ROOT_OPTIONS" --protocol=socket \
       --socket="$LAB_ROOT_SOCKET" -u root -N -B -e "$1"
   fi
 }
@@ -102,7 +144,7 @@ root_file() {
     sed "s/BALBU_TECH/$DB_NAME/g" "$file" | sudo mariadb --default-character-set=utf8mb4
   else
     sed "s/BALBU_TECH/$DB_NAME/g" "$file" | \
-      MYSQL_PWD="$DB_ROOT_PASSWORD" mariadb --no-defaults --protocol=socket \
+      mariadb --defaults-file="$DB_ROOT_OPTIONS" --protocol=socket \
         --socket="$LAB_ROOT_SOCKET" -u root --default-character-set=utf8mb4
   fi
 }
@@ -244,9 +286,9 @@ preflight() {
   [ "$guardas_totales" -ge "$guardas_lote" ] || fallo "conteo inconsistente al comprobar el alcance de injectar-guardas"
   log "injectar-guardas: alcance limitado al lote T1–T3 (sin guarda=$guardas_lote; fuera del lote=$((guardas_totales - guardas_lote)))"
 
-  mariadb-dump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" --single-transaction \
-    --routines --triggers --events --no-data --default-character-set=utf8mb4 \
-    "$DB_NAME" > "$PASE_DIR/pf-dump.sql" 2>"$PASE_DIR/pf-dump.err" \
+  mariadb-dump --defaults-extra-file="$DB_ADMIN_OPTIONS" -h "$DB_HOST" -P "$DB_PORT" \
+    -u "$DB_ADMIN_USER" --single-transaction --routines --triggers --events --no-data \
+    --default-character-set=utf8mb4 "$DB_NAME" > "$PASE_DIR/pf-dump.sql" 2>"$PASE_DIR/pf-dump.err" \
     || fallo "mariadb-dump de prueba falló: $(head -c 240 "$PASE_DIR/pf-dump.err")"
   [[ "$(tail -n 1 "$PASE_DIR/pf-dump.sql")" == "-- Dump completed"* ]] \
     || fallo "el dump de prueba no terminó correctamente"
@@ -254,7 +296,7 @@ preflight() {
   log "mariadb-dump de prueba sin datos: OK"
 
   DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_ADMIN_USER="$DB_ADMIN_USER" \
-    DB_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD" python3 db/injectar-guardas.py "$DB_NAME" \
+    DB_ADMIN_CLIENT_FILE="$DB_ADMIN_OPTIONS" python3 db/injectar-guardas.py "$DB_NAME" \
     --solo-rutinas "$(guardas_t1_t3_csv)" \
     --rutinas-futuras "$(guardas_t1_t3_futuras_csv)" \
     > "$PASE_DIR/pf-guardas.log" 2>&1 || fallo "injectar-guardas.py en modo informe falló; ver $PASE_DIR/pf-guardas.log"
@@ -265,8 +307,8 @@ preflight() {
 
 aplicar_migracion() {
   local migration=$1
-  mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" \
-    --default-character-set=utf8mb4 "$DB_NAME" < "$MIG_DIR/$migration"
+  mariadb --defaults-extra-file="$DB_ADMIN_OPTIONS" -h "$DB_HOST" -P "$DB_PORT" \
+    -u "$DB_ADMIN_USER" --default-character-set=utf8mb4 "$DB_NAME" < "$MIG_DIR/$migration"
 }
 
 aplicar_grants() {
@@ -301,24 +343,37 @@ verificar_final() {
 }
 
 main() {
-  local migration guardas_scope guardas_totales guardas_lote
+  local migration guardas_scope guardas_totales guardas_lote admin_password root_password
   validar_parametros
   log "PASE PROMOCIONES-VENTA de $DB_NAME en $DB_HOST:$DB_PORT"
-  if [ -z "${DB_ADMIN_PASSWORD:-}" ]; then
+  admin_password="${DB_ADMIN_PASSWORD:-}"
+  if [ -z "$admin_password" ]; then
     [ -t 0 ] || fallo "falta DB_ADMIN_PASSWORD y no hay terminal para pedirla"
-    read -r -s -p "Contraseña de $DB_ADMIN_USER (no se muestra): " DB_ADMIN_PASSWORD
+    read -r -s -p "Contraseña de $DB_ADMIN_USER (no se muestra): " admin_password
     printf '\n'
   fi
-  [ -n "${DB_ADMIN_PASSWORD:-}" ] || fallo "contraseña de $DB_ADMIN_USER vacía"
-  export DB_ADMIN_PASSWORD MYSQL_PWD="$DB_ADMIN_PASSWORD" DB_HOST DB_PORT DB_ADMIN_USER DB_NAME DB_APP_USER
+  [ -n "$admin_password" ] || fallo "contraseña de $DB_ADMIN_USER vacía"
+  root_password=""
+  if [ "$GRANTS_VIA" = clave ]; then
+    root_password="${DB_ROOT_PASSWORD:-}"
+    [ -n "$root_password" ] || fallo "falta DB_ROOT_PASSWORD para el laboratorio"
+  fi
+  unset DB_ADMIN_PASSWORD DB_ROOT_PASSWORD DB_CLIENT_FILE_PASSWORD MYSQL_PWD
+  DB_ADMIN_OPTIONS="$PASE_DIR/mariadb-admin.cnf"
+  crear_opciones_cliente "$DB_ADMIN_OPTIONS" "$admin_password" || fallo "no se pudo crear la configuración temporal de MariaDB"
+  if [ "$GRANTS_VIA" = clave ]; then
+    DB_ROOT_OPTIONS="$PASE_DIR/mariadb-root.cnf"
+    crear_opciones_cliente "$DB_ROOT_OPTIONS" "$root_password" || fallo "no se pudo crear la configuración temporal de root del laboratorio"
+  fi
+  export DB_HOST DB_PORT DB_ADMIN_USER DB_NAME DB_APP_USER
   preflight
 
   PROMOS_ANTES=$(sqla "SELECT COUNT(*) FROM PROMOCIONES_CREDITO") || fallo "no se pudo contar las promociones antes del pase"
   DETALLES_ANTES=$(huella_detalles) || fallo "no se pudo calcular la huella de importes de venta antes del pase"
   RESPALDO="$PASE_DIR/respaldo-$DB_NAME-$(date +%Y%m%d-%H%M%S).sql"
-  mariadb-dump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_ADMIN_USER" --single-transaction \
-    --routines --triggers --events --default-character-set=utf8mb4 \
-    "$DB_NAME" > "$RESPALDO" 2>"$PASE_DIR/respaldo.err" \
+  mariadb-dump --defaults-extra-file="$DB_ADMIN_OPTIONS" -h "$DB_HOST" -P "$DB_PORT" \
+    -u "$DB_ADMIN_USER" --single-transaction --routines --triggers --events \
+    --default-character-set=utf8mb4 "$DB_NAME" > "$RESPALDO" 2>"$PASE_DIR/respaldo.err" \
     || fallo "no se pudo crear el respaldo: $(head -c 240 "$PASE_DIR/respaldo.err")"
   [[ "$(tail -n 1 "$RESPALDO")" == "-- Dump completed"* ]] || fallo "el respaldo no terminó correctamente"
   log "Respaldo completo confirmado: $RESPALDO"
@@ -335,7 +390,7 @@ main() {
   [ "$guardas_totales" -ge "$guardas_lote" ] || fallo "conteo inconsistente al comprobar el alcance de injectar-guardas"
   log "injectar-guardas: lote T1–T3 limitado (sin guarda=$guardas_lote; fuera del lote=$((guardas_totales - guardas_lote)))"
   DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_ADMIN_USER="$DB_ADMIN_USER" \
-    DB_ADMIN_PASSWORD="$DB_ADMIN_PASSWORD" python3 db/injectar-guardas.py "$DB_NAME" \
+    DB_ADMIN_CLIENT_FILE="$DB_ADMIN_OPTIONS" python3 db/injectar-guardas.py "$DB_NAME" \
     --solo-rutinas "$(guardas_t1_t3_csv)" --aplicar \
     > "$PASE_DIR/guardas.log" 2>&1 || fallo "injectar-guardas.py --aplicar falló"
   log "Guardas de permisos aplicadas"
@@ -348,6 +403,7 @@ main() {
   done
   verificar_final > "$PASE_DIR/verificacion.log" 2>&1 || fallo "verificación final falló; ver $PASE_DIR/verificacion.log"
   log "$(cat "$PASE_DIR/verificacion.log")"
+  limpiar_opciones_cliente || fallo "no se pudieron eliminar los archivos temporales de credenciales"
   log "PASE PROMOCIONES-VENTA TERMINADO. La app puede volver a abrirse tras revisar este resultado."
 }
 

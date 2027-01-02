@@ -12,7 +12,7 @@ Este pase aplica las migraciones de descuentos y selección de promociones en el
    bash db/pase-promociones-venta.sh
    ```
 
-   El destino predeterminado y único de producción es `127.0.0.1:3306/BALBU_TECH`. El pase solicita la contraseña de `balbu_admin` sin mostrarla si no está ya disponible en el entorno, usa `sudo` para grants de root y pide confirmar que la app está cerrada.
+   El destino predeterminado y único de producción es `127.0.0.1:3306/BALBU_TECH`. El pase solicita la contraseña de `balbu_admin` sin mostrarla si no está ya disponible en el entorno, usa `sudo` para grants de root y pide confirmar que la app está cerrada. Para los clientes MariaDB, guarda las credenciales en archivos de opciones temporales `0600` dentro de un directorio `0700`; no usa `MYSQL_PWD` ni pone la contraseña en argv, y elimina esos archivos al salir.
 4. Leé el resumen y los archivos de verificación antes de reabrir la app. El pase no instala ni actualiza la aplicación.
 
 No pongas contraseñas en la línea de comandos, el historial del shell ni este documento. El script no lee `.env`.
@@ -37,7 +37,7 @@ set -a
 set +a
 ```
 
-Con `DB_ADMIN_PASSWORD` ya disponible en el entorno protegido y el secreto de root cargado desde el archivo del laboratorio, ejecutá los selectores no secretos:
+Con `DB_ADMIN_PASSWORD` ya disponible en el entorno protegido y el secreto de root cargado desde el archivo del laboratorio, ejecutá los selectores no secretos. El pase convierte ambos secretos en archivos temporales protegidos y borra esos archivos al terminar; no los pasa por `MYSQL_PWD` ni argv:
 
 ```bash
 PASE_ENSAYO=1 DB_HOST=127.0.0.1 DB_PORT=3310 DB_NAME=BALBU_TECH_TEST_LAB GRANTS_VIA=clave \
